@@ -1,0 +1,79 @@
+#pragma once
+
+#include <vector>
+
+#include "multi_uav/core/Types.hpp"
+
+namespace multi_uav
+{
+	namespace communication
+	{
+
+		/**
+		 * @brief 多无人机系统的通信抽象接口。
+		 *
+		 * 上层业务只依赖该接口，不直接依赖具体的通信中间件。
+		 *
+		 * 当前计划提供两种实现：
+		 * - MockCommunication：本地测试使用，不依赖 ZRDDS；
+		 * - ZrddsCommunication：正式联调时接入 ZRDDS。
+		 *
+		 * 这样冲突检测和避障算法无需关心底层使用哪种通信方式。
+		 */
+		class ICommunication
+		{
+		public:
+			/**
+			 * @brief 虚析构函数。
+			 *
+			 * 确保通过接口指针销毁具体通信对象时，
+			 * 能够正确调用子类的析构函数。
+			 */
+			virtual ~ICommunication() = default;
+
+			/**
+			 * @brief 启动当前无人机节点的通信服务。
+			 *
+			 * @param local_uav_id 当前节点对应的无人机编号。
+			 * @return 启动成功返回 true，否则返回 false。
+			 */
+			virtual bool start(core::UavId local_uav_id) = 0;
+
+			/**
+			 * @brief 停止通信并释放相关资源。
+			 */
+			virtual void stop() = 0;
+
+			/**
+			 * @brief 发布本机当前状态。
+			 *
+			 * @param state 要发布的位置、速度和时间戳信息。
+			 * @return 发布成功返回 true，否则返回 false。
+			 */
+			virtual bool publishState(
+				const core::UavState& state
+			) = 0;
+
+			/**
+			 * @brief 获取当前已经接收到的其他无人机状态。
+			 *
+			 * 调用后返回尚未处理的状态数据。
+			 * 具体的队列管理方式由通信实现类负责。
+			 *
+			 * @return 接收到的无人机状态集合。
+			 */
+			virtual std::vector<core::UavState> takeReceivedStates() = 0;
+
+			/**
+			 * @brief 发布本机生成的避障控制指令。
+			 *
+			 * @param command 避障模块计算得到的期望速度指令。
+			 * @return 发布成功返回 true，否则返回 false。
+			 */
+			virtual bool publishAvoidanceCommand(
+				const core::AvoidanceCommand& command
+			) = 0;
+		};
+
+	} // namespace communication
+} // namespace multi_uav

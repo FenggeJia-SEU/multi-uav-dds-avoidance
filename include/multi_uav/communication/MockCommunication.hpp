@@ -1,0 +1,73 @@
+#pragma once
+
+#include <mutex>
+#include <vector>
+
+#include "multi_uav/communication/ICommunication.hpp"
+
+namespace multi_uav
+{
+	namespace communication
+	{
+
+		/**
+		 * @brief 不依赖 ZRDDS 的本地模拟通信实现。
+		 *
+		 * 同一个进程中可以创建多个 MockCommunication 对象，
+		 * 每个对象表示一个无人机通信节点。
+		 *
+		 * 某个节点发布状态后，状态会通过内存模拟总线发送给
+		 * 其他已经启动的节点，用于前期算法开发和联调。
+		 */
+		class MockCommunication final : public ICommunication
+		{
+		public:
+			MockCommunication();
+
+			~MockCommunication() override;
+
+			// 通信对象包含互斥锁和节点注册状态，因此禁止复制。
+			MockCommunication(const MockCommunication&) = delete;
+			MockCommunication& operator=(const MockCommunication&) = delete;
+
+			bool start(core::UavId local_uav_id) override;
+
+			void stop() override;
+
+			bool publishState(
+				const core::UavState& state
+			) override;
+
+			std::vector<core::UavState> takeReceivedStates() override;
+
+			bool publishAvoidanceCommand(
+				const core::AvoidanceCommand& command
+			) override;
+
+		private:
+			/**
+			 * @brief 将其他节点发布的状态放入本节点接收队列。
+			 */
+			void enqueueState(const core::UavState& state);
+
+			// 当前节点对应的无人机编号。
+			core::UavId local_uav_id_;
+
+			// 当前通信节点是否已经启动。
+			bool running_;
+
+			// 保护本节点的状态接收队列。
+			std::mutex queue_mutex_;
+
+			// 等待上层处理的其他无人机状态。
+			std::vector<core::UavState> received_states_;
+
+			// 保护进程内模拟通信总线。
+			static std::mutex bus_mutex_;
+
+			// 当前已经启动的所有 Mock 通信节点。
+			static std::vector<MockCommunication*> nodes_;
+		};
+
+	} // namespace communication
+} // namespace multi_uav
