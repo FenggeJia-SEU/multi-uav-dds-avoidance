@@ -1,0 +1,165 @@
+/*
+ * AvoidanceCommand.idl
+ *
+ * 功能：
+ * 定义无人机避碰决策模块生成的避碰指令。
+ *
+ * 当 CollisionAlert 表明碰撞风险达到需要干预的等级时，
+ * 避碰模块根据本机状态、冲突目标状态和避碰规则，
+ * 生成速度、航向或高度调整指令。
+ *
+ * 指令执行模块订阅该消息，并在指令有效期内控制无人机运动。
+ *
+ * 单位：
+ * 速度：m/s
+ * 航向角：degree
+ * 高度：m
+ * 时间：s
+ * 时间戳：ms
+ */
+
+module uav_dds
+{
+    /*
+     * 避碰动作类型。
+     */
+    enum AvoidanceAction
+    {
+        /*
+         * 不执行避碰动作，保持当前飞行状态。
+         */
+        ACTION_NONE,
+
+        /*
+         * 调整飞行速度。
+         */
+        ACTION_CHANGE_SPEED,
+
+        /*
+         * 调整水平方向的航向角。
+         */
+        ACTION_CHANGE_HEADING,
+
+        /*
+         * 调整飞行高度。
+         */
+        ACTION_CHANGE_ALTITUDE,
+
+        /*
+         * 同时调整速度、航向或高度中的多个控制量。
+         */
+        ACTION_COMBINED,
+
+        /*
+         * 紧急悬停。
+         */
+        ACTION_EMERGENCY_HOVER
+    };
+
+    struct AvoidanceCommand
+    {
+        /*
+         * 本条避碰指令的唯一编号，也是 DDS 实例主键。
+         *
+         * 推荐格式：
+         * "uav_01_cmd_0001"
+         */
+        @key string<128> command_id;
+
+        /*
+         * 需要执行本条避碰指令的无人机编号。
+         */
+        string<64> uav_id;
+
+        /*
+         * 触发本条指令的碰撞预警编号。
+         *
+         * 该字段应与 CollisionAlert 中的 alert_id 对应，
+         * 便于追踪“预警—决策—执行”的完整过程。
+         */
+        string<128> related_alert_id;
+
+        /*
+         * 指令消息序号。
+         * 由生成该指令的避碰模块独立递增，
+         * 用于识别消息丢失、重复或乱序。
+         */
+        unsigned long sequence_id;
+
+        /*
+         * 指令生成时的 Unix 时间戳，单位为毫秒。
+         */
+        unsigned long long timestamp_ms;
+
+        /*
+         * 本次避碰动作的类型。
+         */
+        AvoidanceAction action;
+
+        /*
+         * 目标速度，单位为 m/s。
+         *
+         * 当 action 为 ACTION_CHANGE_SPEED
+         * 或 ACTION_COMBINED 时使用。
+         *
+         * 其他动作类型下可以填写当前速度。
+         */
+        double target_speed_mps;
+
+        /*
+         * 目标航向角，单位为度，推荐取值范围为 [0, 360)。
+         *
+         * 0 度表示正北，90 度表示正东，
+         * 航向角沿顺时针方向增加。
+         *
+         * 当 action 为 ACTION_CHANGE_HEADING
+         * 或 ACTION_COMBINED 时使用。
+         */
+        double target_heading_deg;
+
+        /*
+         * 目标高度，单位为米。
+         *
+         * 该高度对应局部 ENU 坐标系中的 z 坐标。
+         *
+         * 当 action 为 ACTION_CHANGE_ALTITUDE
+         * 或 ACTION_COMBINED 时使用。
+         */
+        double target_altitude_m;
+
+        /*
+         * 指令建议持续执行的时间，单位为秒。
+         *
+         * 超过该时间后，应重新根据最新状态和风险信息
+         * 计算是否继续执行避碰动作。
+         */
+        double duration_s;
+
+        /*
+         * 指令优先级，推荐取值范围为 0～255。
+         *
+         * 数值越大表示优先级越高。
+         * 紧急避碰指令应使用较高优先级。
+         */
+        octet priority;
+
+        /*
+         * 当前指令是否有效。
+         *
+         * true：无人机应执行该指令。
+         * false：指令已经完成、取消或失效。
+         */
+        boolean is_active;
+
+        /*
+         * 对本次避碰决策的简短说明。
+         *
+         * 示例：
+         * "减速并向右转，避让 uav_02"
+         *
+         * 主要用于日志记录、实验分析和结果展示，
+         * 不直接参与飞行控制。
+         */
+        string<256> reason;
+    };
+};

@@ -1,0 +1,93 @@
+# ============================================================
+# multi-uav-dds-avoidance 默认配置
+#
+# 说明：
+#   集中管理多无人机仿真、状态通信、碰撞检测和避碰参数。
+#   当前数值是项目初期的实验默认值，并非固定行业标准，
+#   后续需要通过不同场景实验进行调整。
+# ============================================================
+
+simulation:
+  # 仿真时间步长，单位：秒
+  time_step_s: 0.1
+
+  # 单次实验最长运行时间，单位：秒
+  duration_s: 300.0
+
+  # 默认参与仿真的无人机数量
+  uav_count: 4
+
+  # 局部 ENU 仿真区域范围，单位：米
+  area:
+    x_min_m: -500.0
+    x_max_m: 500.0
+    y_min_m: -500.0
+    y_max_m: 500.0
+    z_min_m: 20.0
+    z_max_m: 150.0
+
+communication:
+  # UAVState 状态发布频率，单位：Hz
+  state_publish_rate_hz: 10.0
+
+  # 超过该时间未收到状态，则认为对方状态已经过期
+  state_timeout_s: 1.0
+
+  # DDS Domain ID。
+  # 同一实验中的所有节点必须使用相同的 Domain ID。
+  domain_id: 42
+
+prediction:
+  # 轨迹预测时间范围，单位：秒
+  horizon_s: 10.0
+
+  # 预测轨迹的时间间隔，单位：秒
+  step_s: 0.5
+
+  # 初始阶段使用匀速运动模型
+  model: constant_velocity
+
+collision_detection:
+  # 水平安全距离阈值，单位：米
+  horizontal_safe_distance_m: 20.0
+
+  # 垂直安全距离阈值，单位：米
+  vertical_safe_distance_m: 10.0
+
+  # 只对该时间范围内可能发生的冲突进行预警
+  tcpa_warning_threshold_s: 10.0
+
+  # 紧急预警对应的时间阈值，单位：秒
+  emergency_tcpa_threshold_s: 3.0
+
+  # 每秒执行碰撞检测的次数
+  detection_rate_hz: 10.0
+
+avoidance:
+  # 默认优先采用水平方向避碰
+  preferred_method: horizontal
+
+  # 默认航向调整量，单位：度
+  heading_change_deg: 30.0
+
+  # 默认速度调整量，单位：m/s
+  speed_change_mps: 2.0
+
+  # 默认高度调整量，单位：米
+  altitude_change_m: 15.0
+
+  # 单条避碰指令的默认有效时间，单位：秒
+  command_duration_s: 5.0
+
+  # 是否在执行新指令前检查其预测轨迹是否安全
+  enable_safety_recheck: true
+
+logging:
+  # 可选值：DEBUG、INFO、WARNING、ERROR
+  level: INFO
+
+  # 是否将实验日志保存到文件
+  save_to_file: true
+
+  # 日志保存目录，相对于项目根目录
+  directory: logs
