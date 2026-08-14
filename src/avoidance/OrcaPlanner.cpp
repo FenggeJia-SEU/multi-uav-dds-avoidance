@@ -1,5 +1,7 @@
 #include "multi_uav/avoidance/OrcaPlanner.hpp"
 
+#include "OrcaSolver.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -135,7 +137,8 @@ namespace multi_uav
 			OrcaLine constructOrcaConstraint(
 				const AvoidancePlanningContext& context,
 				const NeighborAvoidanceInput& neighbor,
-				const OrcaConfig& config)
+				double safety_radius_m,
+				const detail::OrcaSolveParameters& config)
 			{
 				const Vec2 self_velocity = fromVelocity(context.self_state.velocity);
 				const Vec2 neighbor_velocity = fromVelocity(neighbor.state.velocity);
@@ -144,7 +147,7 @@ namespace multi_uav
 				const Vec2 relative_velocity =
 					subtract(self_velocity, neighbor_velocity);
 				const double distance_squared = lengthSquared(relative_position);
-				const double radius = std::max(config.safety_radius_m, config.epsilon);
+				const double radius = std::max(safety_radius_m, config.epsilon);
 				const double radius_squared = radius * radius;
 
 				Vec2 direction;
@@ -390,16 +393,18 @@ namespace multi_uav
 
 			Vec2 deterministicRecoveryVelocity(
 				const AvoidancePlanningContext& context,
+				const std::vector<detail::OrcaNeighborConstraintInput>& neighbors,
 				double horizontal_limit,
 				double epsilon)
 			{
 				Vec2 away_sum;
-				for (const NeighborAvoidanceInput& neighbor : context.neighbors)
+				for (const detail::OrcaNeighborConstraintInput& input : neighbors)
 				{
-					if (!isValidConflictingNeighbor(context, neighbor))
+					if (input.neighbor == nullptr)
 					{
 						continue;
 					}
+					const NeighborAvoidanceInput& neighbor = *input.neighbor;
 
 					const Vec2 toward_neighbor =
 						relativePosition(context.self_state, neighbor.state);
@@ -444,77 +449,112 @@ namespace multi_uav
 		{
 		}
 
+		namespace detail
+		{
+			core::AvoidanceCommand solveOrca(
+				const AvoidancePlanningContext& context,
+				const OrcaSolveParameters& parameters,
+				const std::vector<OrcaNeighborConstraintInput>& neighbors)
+			{
+				core::AvoidanceCommand command;
+				command.uav_id = context.self_state.uav_id;
+				command.timestamp_ms = context.now_ms;
+				command.active = false;
+
+				const double max_speed =
+					std::max(parameters.max_speed_mps, 0.0);
+				double up = context.preferred_velocity.up_mps;
+				if (!std::isfinite(up))
+				{
+					up = 0.0;
+				}
+				up = clamp(up, -max_speed, max_speed);
+				const double horizontal_limit = std::sqrt(std::max(
+					max_speed * max_speed - up * up,
+					0.0));
+				const Vec2 raw_preferred = fromVelocity(context.preferred_velocity);
+				const Vec2 preferred = limitToCircle(raw_preferred, horizontal_limit);
+
+				std::vector<OrcaLine> lines;
+				std::vector<OrcaNeighborConstraintInput> valid_neighbors;
+				for (const OrcaNeighborConstraintInput& input : neighbors)
+				{
+					if (input.neighbor == nullptr)
+					{
+						continue;
+					}
+					lines.push_back(constructOrcaConstraint(
+						context,
+						*input.neighbor,
+						input.safety_radius_m,
+						parameters));
+					valid_neighbors.push_back(input);
+				}
+
+				Vec2 result = preferred;
+				if (!lines.empty())
+				{
+					const bool feasible = solveLinearProgram(
+						lines,
+						horizontal_limit,
+						preferred,
+						parameters.epsilon,
+						result);
+
+					if (!feasible)
+					{
+						result = deterministicRecoveryVelocity(
+							context,
+							valid_neighbors,
+							horizontal_limit,
+							parameters.epsilon);
+						command.active = true;
+					}
+					else
+					{
+						command.active = !approximatelyEqual(
+							result,
+							preferred,
+							parameters.epsilon);
+					}
+				}
+
+				if (!isFinite(result))
+				{
+					result = Vec2{};
+					command.active = !lines.empty();
+				}
+
+				command.desired_velocity.east_mps = result.east;
+				command.desired_velocity.north_mps = result.north;
+				command.desired_velocity.up_mps = up;
+				return command;
+			}
+		}
+
 		core::AvoidanceCommand OrcaPlanner::plan(
 			const AvoidancePlanningContext& context)
 		{
-			core::AvoidanceCommand command;
-			command.uav_id = context.self_state.uav_id;
-			command.timestamp_ms = context.now_ms;
-			command.active = false;
+			detail::OrcaSolveParameters parameters;
+			parameters.time_horizon_s = config_.time_horizon_s;
+			parameters.collision_time_step_s = config_.collision_time_step_s;
+			parameters.max_speed_mps = config_.max_speed_mps;
+			parameters.epsilon = config_.epsilon;
 
-			const double max_speed =
-				std::max(config_.max_speed_mps, 0.0);
-			double up = context.preferred_velocity.up_mps;
-			if (!std::isfinite(up))
-			{
-				up = 0.0;
-			}
-			up = clamp(up, -max_speed, max_speed);
-			const double horizontal_limit = std::sqrt(std::max(
-				max_speed * max_speed - up * up,
-				0.0));
-			const Vec2 raw_preferred = fromVelocity(context.preferred_velocity);
-			const Vec2 preferred = limitToCircle(raw_preferred, horizontal_limit);
-
-			std::vector<OrcaLine> lines;
+			std::vector<detail::OrcaNeighborConstraintInput> neighbors;
 			for (const NeighborAvoidanceInput& neighbor : context.neighbors)
 			{
-				if (isValidConflictingNeighbor(context, neighbor))
+				if (!isValidConflictingNeighbor(context, neighbor))
 				{
-					lines.push_back(constructOrcaConstraint(
-						context,
-						neighbor,
-						config_));
+					continue;
 				}
+				detail::OrcaNeighborConstraintInput input;
+				input.neighbor = &neighbor;
+				input.safety_radius_m = config_.safety_radius_m;
+				neighbors.push_back(input);
 			}
 
-			Vec2 result = preferred;
-			if (!lines.empty())
-			{
-				const bool feasible = solveLinearProgram(
-					lines,
-					horizontal_limit,
-					preferred,
-					config_.epsilon,
-					result);
-
-				if (!feasible)
-				{
-					result = deterministicRecoveryVelocity(
-						context,
-						horizontal_limit,
-						config_.epsilon);
-					command.active = true;
-				}
-				else
-				{
-					command.active = !approximatelyEqual(
-						result,
-						preferred,
-						config_.epsilon);
-				}
-			}
-
-			if (!isFinite(result))
-			{
-				result = Vec2{};
-				command.active = !lines.empty();
-			}
-
-			command.desired_velocity.east_mps = result.east;
-			command.desired_velocity.north_mps = result.north;
-			command.desired_velocity.up_mps = up;
-			return command;
+			return detail::solveOrca(context, parameters, neighbors);
 		}
 
 		const char* OrcaPlanner::name() const
