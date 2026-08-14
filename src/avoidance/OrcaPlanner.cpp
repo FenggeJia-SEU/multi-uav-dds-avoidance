@@ -1,0 +1,531 @@
+#include "multi_uav/avoidance/OrcaPlanner.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <vector>
+
+namespace multi_uav
+{
+	namespace avoidance
+	{
+		namespace
+		{
+			struct Vec2
+			{
+				double east = 0.0;
+				double north = 0.0;
+			};
+
+			struct OrcaLine
+			{
+				Vec2 point;
+				Vec2 direction;
+			};
+
+			Vec2 add(const Vec2& lhs, const Vec2& rhs)
+			{
+				Vec2 result;
+				result.east = lhs.east + rhs.east;
+				result.north = lhs.north + rhs.north;
+				return result;
+			}
+
+			Vec2 subtract(const Vec2& lhs, const Vec2& rhs)
+			{
+				Vec2 result;
+				result.east = lhs.east - rhs.east;
+				result.north = lhs.north - rhs.north;
+				return result;
+			}
+
+			Vec2 scale(const Vec2& value, double factor)
+			{
+				Vec2 result;
+				result.east = value.east * factor;
+				result.north = value.north * factor;
+				return result;
+			}
+
+			double dot(const Vec2& lhs, const Vec2& rhs)
+			{
+				return lhs.east * rhs.east + lhs.north * rhs.north;
+			}
+
+			double determinant(const Vec2& lhs, const Vec2& rhs)
+			{
+				return lhs.east * rhs.north - lhs.north * rhs.east;
+			}
+
+			double lengthSquared(const Vec2& value)
+			{
+				return dot(value, value);
+			}
+
+			double length(const Vec2& value)
+			{
+				return std::sqrt(lengthSquared(value));
+			}
+
+			bool isFinite(const Vec2& value)
+			{
+				return std::isfinite(value.east) &&
+					std::isfinite(value.north);
+			}
+
+			Vec2 normalize(const Vec2& value, double epsilon)
+			{
+				const double value_length = length(value);
+				if (value_length <= epsilon || !std::isfinite(value_length))
+				{
+					return Vec2{};
+				}
+				return scale(value, 1.0 / value_length);
+			}
+
+			Vec2 fromVelocity(const core::Velocity3D& velocity)
+			{
+				Vec2 value;
+				value.east = velocity.east_mps;
+				value.north = velocity.north_mps;
+				return value;
+			}
+
+			Vec2 relativePosition(
+				const core::UavState& self_state,
+				const core::UavState& neighbor_state)
+			{
+				Vec2 value;
+				value.east = neighbor_state.position.east_m -
+					self_state.position.east_m;
+				value.north = neighbor_state.position.north_m -
+					self_state.position.north_m;
+				return value;
+			}
+
+			bool isValidConflictingNeighbor(
+				const AvoidancePlanningContext& context,
+				const NeighborAvoidanceInput& neighbor)
+			{
+				return neighbor.conflict.self_id == context.self_state.uav_id &&
+					neighbor.conflict.peer_id == neighbor.state.uav_id &&
+					neighbor.conflict.conflict;
+			}
+
+			Vec2 deterministicSeparationDirection(
+				core::UavId self_id,
+				core::UavId peer_id)
+			{
+				Vec2 direction;
+				if (self_id < peer_id)
+				{
+					direction.east = -1.0;
+				}
+				else if (self_id > peer_id)
+				{
+					direction.east = 1.0;
+				}
+				else
+				{
+					direction.north = 1.0;
+				}
+				return direction;
+			}
+
+			OrcaLine constructOrcaConstraint(
+				const AvoidancePlanningContext& context,
+				const NeighborAvoidanceInput& neighbor,
+				const OrcaConfig& config)
+			{
+				const Vec2 self_velocity = fromVelocity(context.self_state.velocity);
+				const Vec2 neighbor_velocity = fromVelocity(neighbor.state.velocity);
+				const Vec2 relative_position =
+					relativePosition(context.self_state, neighbor.state);
+				const Vec2 relative_velocity =
+					subtract(self_velocity, neighbor_velocity);
+				const double distance_squared = lengthSquared(relative_position);
+				const double radius = std::max(config.safety_radius_m, config.epsilon);
+				const double radius_squared = radius * radius;
+
+				Vec2 direction;
+				Vec2 correction;
+
+				if (distance_squared > radius_squared)
+				{
+					const double inverse_horizon =
+						1.0 / std::max(config.time_horizon_s, config.epsilon);
+					const Vec2 w = subtract(
+						relative_velocity,
+						scale(relative_position, inverse_horizon));
+					const double w_length_squared = lengthSquared(w);
+					const double projection = dot(w, relative_position);
+
+					if (projection < 0.0 &&
+						projection * projection >
+							radius_squared * w_length_squared)
+					{
+						const double w_length = std::sqrt(w_length_squared);
+						Vec2 unit_w = normalize(w, config.epsilon);
+						if (lengthSquared(unit_w) <= config.epsilon * config.epsilon)
+						{
+							unit_w = normalize(
+								scale(relative_position, -1.0),
+								config.epsilon);
+						}
+						direction.east = unit_w.north;
+						direction.north = -unit_w.east;
+						correction = scale(
+							unit_w,
+							radius * inverse_horizon - w_length);
+					}
+					else
+					{
+						const double leg = std::sqrt(std::max(
+							distance_squared - radius_squared,
+							0.0));
+
+						if (determinant(relative_position, w) > 0.0)
+						{
+							direction.east =
+								(relative_position.east * leg -
+									relative_position.north * radius) /
+								distance_squared;
+							direction.north =
+								(relative_position.east * radius +
+									relative_position.north * leg) /
+								distance_squared;
+						}
+						else
+						{
+							direction.east =
+								-(relative_position.east * leg +
+									relative_position.north * radius) /
+								distance_squared;
+							direction.north =
+								-(-relative_position.east * radius +
+									relative_position.north * leg) /
+								distance_squared;
+						}
+
+						const double projected_speed =
+							dot(relative_velocity, direction);
+						correction = subtract(
+							scale(direction, projected_speed),
+							relative_velocity);
+					}
+				}
+				else
+				{
+					const double inverse_time_step = 1.0 /
+						std::max(config.collision_time_step_s, config.epsilon);
+					const Vec2 w = subtract(
+						relative_velocity,
+						scale(relative_position, inverse_time_step));
+					const double w_length = length(w);
+					Vec2 unit_w = normalize(w, config.epsilon);
+
+					if (lengthSquared(unit_w) <= config.epsilon * config.epsilon)
+					{
+						unit_w = deterministicSeparationDirection(
+							context.self_state.uav_id,
+							neighbor.state.uav_id);
+					}
+
+					direction.east = unit_w.north;
+					direction.north = -unit_w.east;
+					correction = scale(
+						unit_w,
+						radius * inverse_time_step - w_length);
+				}
+
+				if (!isFinite(direction) || !isFinite(correction))
+				{
+					direction.east = 0.0;
+					direction.north = -1.0;
+					correction = scale(
+						deterministicSeparationDirection(
+							context.self_state.uav_id,
+							neighbor.state.uav_id),
+						radius / std::max(
+							config.collision_time_step_s,
+							config.epsilon));
+				}
+
+				OrcaLine line;
+				line.point = add(self_velocity, scale(correction, 0.5));
+				line.direction = normalize(direction, config.epsilon);
+				return line;
+			}
+
+			bool satisfies(const OrcaLine& line, const Vec2& velocity, double epsilon)
+			{
+				return determinant(
+					line.direction,
+					subtract(line.point, velocity)) <= epsilon;
+			}
+
+			Vec2 limitToCircle(const Vec2& value, double radius)
+			{
+				const double value_length = length(value);
+				if (!isFinite(value) || !std::isfinite(value_length))
+				{
+					return Vec2{};
+				}
+				if (value_length <= radius || value_length == 0.0)
+				{
+					return value;
+				}
+				return scale(value, radius / value_length);
+			}
+
+			bool solveOnLine(
+				const std::vector<OrcaLine>& lines,
+				std::size_t line_index,
+				double radius,
+				const Vec2& preferred,
+				double epsilon,
+				Vec2& result)
+			{
+				const OrcaLine& line = lines[line_index];
+				const double point_projection = dot(line.point, line.direction);
+				const double discriminant = point_projection * point_projection +
+					radius * radius - lengthSquared(line.point);
+
+				if (discriminant < -epsilon)
+				{
+					return false;
+				}
+
+				const double root = std::sqrt(std::max(discriminant, 0.0));
+				double left = -point_projection - root;
+				double right = -point_projection + root;
+
+				for (std::size_t index = 0; index < line_index; ++index)
+				{
+					const double denominator = determinant(
+						line.direction,
+						lines[index].direction);
+					const double numerator = determinant(
+						lines[index].direction,
+						subtract(line.point, lines[index].point));
+
+					if (std::fabs(denominator) <= epsilon)
+					{
+						if (numerator < -epsilon)
+						{
+							return false;
+						}
+						continue;
+					}
+
+					const double parameter = numerator / denominator;
+					if (denominator >= 0.0)
+					{
+						right = std::min(right, parameter);
+					}
+					else
+					{
+						left = std::max(left, parameter);
+					}
+
+					if (left > right + epsilon)
+					{
+						return false;
+					}
+				}
+
+				const double preferred_parameter = dot(
+					line.direction,
+					subtract(preferred, line.point));
+				const double selected = std::max(
+					left,
+					std::min(right, preferred_parameter));
+				result = add(line.point, scale(line.direction, selected));
+				return isFinite(result);
+			}
+
+			bool solveLinearProgram(
+				const std::vector<OrcaLine>& lines,
+				double radius,
+				const Vec2& preferred,
+				double epsilon,
+				Vec2& result)
+			{
+				result = limitToCircle(preferred, radius);
+				for (std::size_t index = 0; index < lines.size(); ++index)
+				{
+					if (satisfies(lines[index], result, epsilon))
+					{
+						continue;
+					}
+
+					const Vec2 previous = result;
+					if (!solveOnLine(
+							lines,
+							index,
+							radius,
+							preferred,
+							epsilon,
+							result))
+					{
+						result = previous;
+						return false;
+					}
+				}
+				return isFinite(result);
+			}
+
+			double clamp(double value, double minimum, double maximum)
+			{
+				return std::max(minimum, std::min(maximum, value));
+			}
+
+			bool approximatelyEqual(
+				const Vec2& lhs,
+				const Vec2& rhs,
+				double epsilon)
+			{
+				return lengthSquared(subtract(lhs, rhs)) <= epsilon * epsilon;
+			}
+
+			Vec2 deterministicRecoveryVelocity(
+				const AvoidancePlanningContext& context,
+				double horizontal_limit,
+				double epsilon)
+			{
+				Vec2 away_sum;
+				for (const NeighborAvoidanceInput& neighbor : context.neighbors)
+				{
+					if (!isValidConflictingNeighbor(context, neighbor))
+					{
+						continue;
+					}
+
+					const Vec2 toward_neighbor =
+						relativePosition(context.self_state, neighbor.state);
+					if (lengthSquared(toward_neighbor) > epsilon * epsilon &&
+						isFinite(toward_neighbor))
+					{
+						away_sum = add(away_sum, scale(toward_neighbor, -1.0));
+					}
+					else
+					{
+						away_sum = add(
+							away_sum,
+							deterministicSeparationDirection(
+								context.self_state.uav_id,
+								neighbor.state.uav_id));
+					}
+				}
+
+				Vec2 direction = normalize(away_sum, epsilon);
+				if (lengthSquared(direction) <= epsilon * epsilon)
+				{
+					direction = normalize(
+						scale(fromVelocity(context.preferred_velocity), -1.0),
+						epsilon);
+				}
+				if (lengthSquared(direction) <= epsilon * epsilon)
+				{
+					direction.east = -1.0;
+				}
+
+				return scale(direction, horizontal_limit);
+			}
+		}
+
+		OrcaPlanner::OrcaPlanner()
+			: config_()
+		{
+		}
+
+		OrcaPlanner::OrcaPlanner(const OrcaConfig& config)
+			: config_(config)
+		{
+		}
+
+		core::AvoidanceCommand OrcaPlanner::plan(
+			const AvoidancePlanningContext& context)
+		{
+			core::AvoidanceCommand command;
+			command.uav_id = context.self_state.uav_id;
+			command.timestamp_ms = context.now_ms;
+			command.active = false;
+
+			const double max_speed =
+				std::max(config_.max_speed_mps, 0.0);
+			double up = context.preferred_velocity.up_mps;
+			if (!std::isfinite(up))
+			{
+				up = 0.0;
+			}
+			up = clamp(up, -max_speed, max_speed);
+			const double horizontal_limit = std::sqrt(std::max(
+				max_speed * max_speed - up * up,
+				0.0));
+			const Vec2 raw_preferred = fromVelocity(context.preferred_velocity);
+			const Vec2 preferred = limitToCircle(raw_preferred, horizontal_limit);
+
+			std::vector<OrcaLine> lines;
+			for (const NeighborAvoidanceInput& neighbor : context.neighbors)
+			{
+				if (isValidConflictingNeighbor(context, neighbor))
+				{
+					lines.push_back(constructOrcaConstraint(
+						context,
+						neighbor,
+						config_));
+				}
+			}
+
+			Vec2 result = preferred;
+			if (!lines.empty())
+			{
+				const bool feasible = solveLinearProgram(
+					lines,
+					horizontal_limit,
+					preferred,
+					config_.epsilon,
+					result);
+
+				if (!feasible)
+				{
+					result = deterministicRecoveryVelocity(
+						context,
+						horizontal_limit,
+						config_.epsilon);
+					command.active = true;
+				}
+				else
+				{
+					command.active = !approximatelyEqual(
+						result,
+						preferred,
+						config_.epsilon);
+				}
+			}
+
+			if (!isFinite(result))
+			{
+				result = Vec2{};
+				command.active = !lines.empty();
+			}
+
+			command.desired_velocity.east_mps = result.east;
+			command.desired_velocity.north_mps = result.north;
+			command.desired_velocity.up_mps = up;
+			return command;
+		}
+
+		const char* OrcaPlanner::name() const
+		{
+			return "ORCA";
+		}
+
+		const OrcaConfig& OrcaPlanner::config() const
+		{
+			return config_;
+		}
+
+	} // namespace avoidance
+} // namespace multi_uav
