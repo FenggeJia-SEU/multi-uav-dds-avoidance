@@ -69,11 +69,18 @@ namespace multi_uav
 					neighbor_state.velocity.east_mps;
 				const double north = self_state.velocity.north_mps -
 					neighbor_state.velocity.north_mps;
-				const double squared = east * east + north * north;
-				if (!std::isfinite(squared) || squared <= 0.0)
+				if (!std::isfinite(east) || !std::isfinite(north))
 				{
-					return squared > 0.0 ?
-						std::numeric_limits<double>::infinity() : 0.0;
+					return std::numeric_limits<double>::infinity();
+				}
+				const double squared = east * east + north * north;
+				if (!std::isfinite(squared))
+				{
+					return std::numeric_limits<double>::infinity();
+				}
+				if (squared <= 0.0)
+				{
+					return 0.0;
 				}
 				return std::sqrt(squared);
 			}
@@ -197,9 +204,17 @@ namespace multi_uav
 
 			double radius = std::isfinite(config_.base_safety_radius_m) ?
 				config_.base_safety_radius_m : minimum;
+			double conservative_relative_speed = relative_speed_mps;
+			if (std::isnan(conservative_relative_speed) ||
+				(conservative_relative_speed > 0.0 &&
+					std::isinf(conservative_relative_speed)))
+			{
+				conservative_relative_speed =
+					std::numeric_limits<double>::infinity();
+			}
 			radius += boundedMargin(
 				config_.k_velocity_s,
-				relative_speed_mps,
+				conservative_relative_speed,
 				config_.max_velocity_margin_m);
 			radius += boundedMargin(
 				config_.k_state_age_mps,

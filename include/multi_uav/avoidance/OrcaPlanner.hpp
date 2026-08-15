@@ -16,6 +16,7 @@ namespace multi_uav
 		 */
 		struct OrcaConfig
 		{
+			// Combined self-plus-peer safety radius used by ORCA geometry.
 			double safety_radius_m = 3.0;
 			double time_horizon_s = 8.0;
 			double collision_time_step_s = 0.1;

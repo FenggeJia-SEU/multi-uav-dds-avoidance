@@ -13,6 +13,18 @@ namespace multi_uav
 	{
 		namespace
 		{
+			const double kDefaultEpsilon = 1.0e-6;
+			const double kMinimumEpsilon = 1.0e-12;
+			const double kMaximumEpsilon = 1.0e-2;
+			const double kDefaultTimeHorizonS = 8.0;
+			const double kDefaultCollisionTimeStepS = 0.1;
+			const double kMinimumTimeS = 1.0e-4;
+			const double kMaximumTimeS = 1.0e6;
+			const double kDefaultMaxSpeedMps = 8.0;
+			const double kMaximumSpeedMps = 1.0e4;
+			const double kDefaultCombinedRadiusM = 3.0;
+			const double kMaximumCombinedRadiusM = 1.0e6;
+
 			struct Vec2
 			{
 				double east = 0.0;
@@ -24,6 +36,67 @@ namespace multi_uav
 				Vec2 point;
 				Vec2 direction;
 			};
+
+			double sanitizePositive(
+				double value,
+				double fallback,
+				double minimum,
+				double maximum)
+			{
+				if (!std::isfinite(value) || value <= minimum)
+				{
+					return fallback;
+				}
+				return std::min(value, maximum);
+			}
+
+			detail::OrcaSolveParameters sanitizeParameters(
+				const detail::OrcaSolveParameters& parameters)
+			{
+				detail::OrcaSolveParameters sanitized;
+				sanitized.epsilon = sanitizePositive(
+					parameters.epsilon,
+					kDefaultEpsilon,
+					kMinimumEpsilon,
+					kMaximumEpsilon);
+				sanitized.time_horizon_s = sanitizePositive(
+					parameters.time_horizon_s,
+					kDefaultTimeHorizonS,
+					kMinimumTimeS,
+					kMaximumTimeS);
+				sanitized.collision_time_step_s = sanitizePositive(
+					parameters.collision_time_step_s,
+					kDefaultCollisionTimeStepS,
+					kMinimumTimeS,
+					kMaximumTimeS);
+
+				if (!std::isfinite(parameters.max_speed_mps) ||
+					parameters.max_speed_mps < 0.0)
+				{
+					sanitized.max_speed_mps = kDefaultMaxSpeedMps;
+				}
+				else
+				{
+					sanitized.max_speed_mps = std::min(
+						parameters.max_speed_mps,
+						kMaximumSpeedMps);
+				}
+				return sanitized;
+			}
+
+			double sanitizeCombinedSafetyRadius(double radius_m)
+			{
+				// ORCA geometry uses the combined self-plus-peer safety radius.
+				if (!std::isfinite(radius_m))
+				{
+					return kDefaultCombinedRadiusM;
+				}
+				if (radius_m < 0.0)
+				{
+					return 0.0;
+				}
+				return std::min(radius_m, kMaximumCombinedRadiusM);
+			}
 
 			Vec2 add(const Vec2& lhs, const Vec2& rhs)
 			{
@@ -243,12 +316,14 @@ namespace multi_uav
 
 				if (!isFinite(direction) || !isFinite(correction))
 				{
-					direction.east = 0.0;
-					direction.north = -1.0;
-					correction = scale(
+					const Vec2 separation_direction =
 						deterministicSeparationDirection(
 							context.self_state.uav_id,
-							neighbor.state.uav_id),
+							neighbor.state.uav_id);
+					direction.east = separation_direction.north;
+					direction.north = -separation_direction.east;
+					correction = scale(
+						separation_direction,
 						radius / std::max(
 							config.collision_time_step_s,
 							config.epsilon));
@@ -285,7 +360,8 @@ namespace multi_uav
 				const std::vector<OrcaLine>& lines,
 				std::size_t line_index,
 				double radius,
-				const Vec2& preferred,
+				const Vec2& objective,
+				bool optimize_direction,
 				double epsilon,
 				Vec2& result)
 			{
@@ -337,24 +413,36 @@ namespace multi_uav
 					}
 				}
 
-				const double preferred_parameter = dot(
-					line.direction,
-					subtract(preferred, line.point));
-				const double selected = std::max(
-					left,
-					std::min(right, preferred_parameter));
+				double selected = 0.0;
+				if (optimize_direction)
+				{
+					selected = dot(objective, line.direction) > 0.0 ?
+						right : left;
+				}
+				else
+				{
+					const double objective_parameter = dot(
+						line.direction,
+						subtract(objective, line.point));
+					selected = std::max(
+						left,
+						std::min(right, objective_parameter));
+				}
 				result = add(line.point, scale(line.direction, selected));
 				return isFinite(result);
 			}
 
-			bool solveLinearProgram(
+			std::size_t solveLinearProgram(
 				const std::vector<OrcaLine>& lines,
 				double radius,
-				const Vec2& preferred,
+				const Vec2& objective,
+				bool optimize_direction,
 				double epsilon,
 				Vec2& result)
 			{
-				result = limitToCircle(preferred, radius);
+				result = optimize_direction ?
+					scale(normalize(objective, epsilon), radius) :
+					limitToCircle(objective, radius);
 				for (std::size_t index = 0; index < lines.size(); ++index)
 				{
 					if (satisfies(lines[index], result, epsilon))
@@ -367,15 +455,133 @@ namespace multi_uav
 							lines,
 							index,
 							radius,
-							preferred,
+							objective,
+							optimize_direction,
 							epsilon,
 							result))
 					{
 						result = previous;
-						return false;
+						return index;
 					}
 				}
-				return isFinite(result);
+				return isFinite(result) ? lines.size() : 0U;
+			}
+
+			double constraintViolation(
+				const OrcaLine& line,
+				const Vec2& velocity)
+			{
+				return determinant(
+					line.direction,
+					subtract(line.point, velocity));
+			}
+
+			double maximumConstraintViolation(
+				const std::vector<OrcaLine>& lines,
+				const Vec2& velocity)
+			{
+				double maximum = 0.0;
+				for (const OrcaLine& line : lines)
+				{
+					const double violation = constraintViolation(line, velocity);
+					if (!std::isfinite(violation))
+					{
+						return std::numeric_limits<double>::infinity();
+					}
+					maximum = std::max(maximum, violation);
+				}
+				return maximum;
+			}
+
+			void solveMinimumViolation(
+				const std::vector<OrcaLine>& lines,
+				std::size_t begin_line,
+				double radius,
+				double epsilon,
+				Vec2& result)
+			{
+				double accepted_violation = 0.0;
+				for (std::size_t line_index = begin_line;
+					line_index < lines.size();
+					++line_index)
+				{
+					if (constraintViolation(lines[line_index], result) <=
+						accepted_violation + epsilon)
+					{
+						continue;
+					}
+
+					std::vector<OrcaLine> projected_lines;
+					projected_lines.reserve(line_index);
+					for (std::size_t previous_index = 0;
+						previous_index < line_index;
+						++previous_index)
+					{
+						OrcaLine projected;
+						const double denominator = determinant(
+							lines[line_index].direction,
+							lines[previous_index].direction);
+
+						if (std::fabs(denominator) <= epsilon)
+						{
+							if (dot(
+									lines[line_index].direction,
+									lines[previous_index].direction) > 0.0)
+							{
+								continue;
+							}
+							projected.point = scale(
+								add(
+									lines[line_index].point,
+									lines[previous_index].point),
+								0.5);
+						}
+						else
+						{
+							const double parameter = determinant(
+								lines[previous_index].direction,
+								subtract(
+									lines[line_index].point,
+									lines[previous_index].point)) /
+								denominator;
+							projected.point = add(
+								lines[line_index].point,
+								scale(lines[line_index].direction, parameter));
+						}
+
+						projected.direction = normalize(
+							subtract(
+								lines[previous_index].direction,
+								lines[line_index].direction),
+							epsilon);
+						if (lengthSquared(projected.direction) >
+							epsilon * epsilon &&
+							isFinite(projected.point))
+						{
+							projected_lines.push_back(projected);
+						}
+					}
+
+					const Vec2 previous_result = result;
+					Vec2 objective;
+					objective.east = -lines[line_index].direction.north;
+					objective.north = lines[line_index].direction.east;
+					const std::size_t failed_line = solveLinearProgram(
+						projected_lines,
+						radius,
+						objective,
+						true,
+						epsilon,
+						result);
+					if (failed_line < projected_lines.size())
+					{
+						result = previous_result;
+					}
+
+					accepted_violation = constraintViolation(
+						lines[line_index],
+						result);
+				}
 			}
 
 			double clamp(double value, double minimum, double maximum)
@@ -454,15 +660,33 @@ namespace multi_uav
 			core::AvoidanceCommand solveOrca(
 				const AvoidancePlanningContext& context,
 				const OrcaSolveParameters& parameters,
-				const std::vector<OrcaNeighborConstraintInput>& neighbors)
+				const std::vector<OrcaNeighborConstraintInput>& neighbors,
+				OrcaSolveDiagnostics* diagnostics)
 			{
+				const OrcaSolveParameters sanitized =
+					sanitizeParameters(parameters);
+				if (diagnostics != nullptr)
+				{
+					diagnostics->half_planes.clear();
+					diagnostics->fully_feasible = true;
+					diagnostics->used_minimum_violation = false;
+					diagnostics->max_constraint_violation = 0.0;
+					diagnostics->sanitized_epsilon = sanitized.epsilon;
+					diagnostics->sanitized_time_horizon_s =
+						sanitized.time_horizon_s;
+					diagnostics->sanitized_collision_time_step_s =
+						sanitized.collision_time_step_s;
+					diagnostics->sanitized_max_speed_mps =
+						sanitized.max_speed_mps;
+					diagnostics->sanitized_combined_radii_m.clear();
+				}
+
 				core::AvoidanceCommand command;
 				command.uav_id = context.self_state.uav_id;
 				command.timestamp_ms = context.now_ms;
 				command.active = false;
 
-				const double max_speed =
-					std::max(parameters.max_speed_mps, 0.0);
+				const double max_speed = sanitized.max_speed_mps;
 				double up = context.preferred_velocity.up_mps;
 				if (!std::isfinite(up))
 				{
@@ -477,52 +701,109 @@ namespace multi_uav
 
 				std::vector<OrcaLine> lines;
 				std::vector<OrcaNeighborConstraintInput> valid_neighbors;
+				bool has_degenerate_geometry = false;
 				for (const OrcaNeighborConstraintInput& input : neighbors)
 				{
 					if (input.neighbor == nullptr)
 					{
 						continue;
 					}
-					lines.push_back(constructOrcaConstraint(
+					OrcaNeighborConstraintInput sanitized_input = input;
+					sanitized_input.safety_radius_m =
+						sanitizeCombinedSafetyRadius(input.safety_radius_m);
+					if (diagnostics != nullptr)
+					{
+						diagnostics->sanitized_combined_radii_m.push_back(
+							sanitized_input.safety_radius_m);
+					}
+					const OrcaLine line = constructOrcaConstraint(
 						context,
 						*input.neighbor,
-						input.safety_radius_m,
-						parameters));
-					valid_neighbors.push_back(input);
+						sanitized_input.safety_radius_m,
+						sanitized);
+					valid_neighbors.push_back(sanitized_input);
+					if (!isFinite(line.point) || !isFinite(line.direction) ||
+						lengthSquared(line.direction) <=
+							sanitized.epsilon * sanitized.epsilon)
+					{
+						has_degenerate_geometry = true;
+						continue;
+					}
+					lines.push_back(line);
+					if (diagnostics != nullptr)
+					{
+						OrcaHalfPlane half_plane;
+						half_plane.point_east_mps = line.point.east;
+						half_plane.point_north_mps = line.point.north;
+						half_plane.direction_east = line.direction.east;
+						half_plane.direction_north = line.direction.north;
+						diagnostics->half_planes.push_back(half_plane);
+					}
 				}
 
 				Vec2 result = preferred;
 				if (!lines.empty())
 				{
-					const bool feasible = solveLinearProgram(
+					const std::size_t failed_line = solveLinearProgram(
 						lines,
 						horizontal_limit,
 						preferred,
-						parameters.epsilon,
+						false,
+						sanitized.epsilon,
 						result);
 
-					if (!feasible)
+					if (failed_line < lines.size())
 					{
-						result = deterministicRecoveryVelocity(
-							context,
-							valid_neighbors,
+						// The complete intersection is empty. Continue with a
+						// deterministic RVO2-style projected LP that minimizes
+						// positive half-plane violation inside the speed circle.
+						solveMinimumViolation(
+							lines,
+							failed_line,
 							horizontal_limit,
-							parameters.epsilon);
-						command.active = true;
+							sanitized.epsilon,
+							result);
+						if (diagnostics != nullptr)
+						{
+							diagnostics->used_minimum_violation = true;
+						}
 					}
-					else
-					{
-						command.active = !approximatelyEqual(
-							result,
-							preferred,
-							parameters.epsilon);
-					}
+					command.active = !approximatelyEqual(
+						result,
+						preferred,
+						sanitized.epsilon) ||
+						failed_line < lines.size();
+				}
+				else if (!valid_neighbors.empty())
+				{
+					// No finite half-plane could be formed from the supplied
+					// neighbors. This is the only path that uses geometric
+					// deterministic recovery instead of the ORCA LP.
+					result = deterministicRecoveryVelocity(
+						context,
+						valid_neighbors,
+						horizontal_limit,
+						sanitized.epsilon);
+					command.active = true;
 				}
 
 				if (!isFinite(result))
 				{
 					result = Vec2{};
-					command.active = !lines.empty();
+					command.active = !valid_neighbors.empty();
+				}
+
+				const double maximum_violation =
+					maximumConstraintViolation(lines, result);
+				if (diagnostics != nullptr)
+				{
+					diagnostics->max_constraint_violation = maximum_violation;
+					diagnostics->fully_feasible = !has_degenerate_geometry &&
+						maximum_violation <= sanitized.epsilon;
+				}
+				if (has_degenerate_geometry)
+				{
+					command.active = true;
 				}
 
 				command.desired_velocity.east_mps = result.east;

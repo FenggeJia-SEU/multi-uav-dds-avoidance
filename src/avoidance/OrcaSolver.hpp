@@ -21,13 +21,36 @@ namespace multi_uav
 			struct OrcaNeighborConstraintInput
 			{
 				const NeighborAvoidanceInput* neighbor = nullptr;
+				// Combined self-plus-peer safety radius used by ORCA geometry.
 				double safety_radius_m = 0.0;
+			};
+
+			struct OrcaHalfPlane
+			{
+				double point_east_mps = 0.0;
+				double point_north_mps = 0.0;
+				double direction_east = 0.0;
+				double direction_north = 0.0;
+			};
+
+			struct OrcaSolveDiagnostics
+			{
+				std::vector<OrcaHalfPlane> half_planes;
+				bool fully_feasible = true;
+				bool used_minimum_violation = false;
+				double max_constraint_violation = 0.0;
+				double sanitized_epsilon = 0.0;
+				double sanitized_time_horizon_s = 0.0;
+				double sanitized_collision_time_step_s = 0.0;
+				double sanitized_max_speed_mps = 0.0;
+				std::vector<double> sanitized_combined_radii_m;
 			};
 
 			core::AvoidanceCommand solveOrca(
 				const AvoidancePlanningContext& context,
 				const OrcaSolveParameters& parameters,
-				const std::vector<OrcaNeighborConstraintInput>& neighbors);
+				const std::vector<OrcaNeighborConstraintInput>& neighbors,
+				OrcaSolveDiagnostics* diagnostics = nullptr);
 
 		} // namespace detail
 	} // namespace avoidance
