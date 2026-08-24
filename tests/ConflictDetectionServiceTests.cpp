@@ -1,5 +1,5 @@
 #include <iostream>
-
+#include <cmath>
 #include "multi_uav/detection/ConflictDetectionService.hpp"
 
 using multi_uav::core::UavState;
@@ -40,6 +40,18 @@ namespace
 		state.velocity.up_mps = up_mps;
 
 		return state;
+	}
+
+	/**
+     * @brief 判断两个浮点数是否近似相等。
+     */
+	bool nearlyEqual(
+		double first,
+		double second,
+		double tolerance = 1.0e-9
+	)
+	{
+		return std::abs(first - second) <= tolerance;
 	}
 
 	/**
@@ -332,6 +344,57 @@ int main()
 		all_passed =
 			checkCase(
 				"Future self timestamp stops detection",
+				passed,
+				passed_count
+			) &&
+			all_passed;
+	}
+
+	/*
+     * 场景7：本机和对方状态来自不同时间。
+     *
+     * 当前检测时刻为2000毫秒：
+     * - 本机状态来自1000毫秒，投影后位置为10米；
+     * - 对方状态来自1500毫秒，投影后位置为190米。
+     *
+     * 对齐后的相对距离为180米，相对接近速度为20米每秒，
+     * 因此TCPA应为9秒。如果不做时间对齐，TCPA会错误地变为9.75秒。
+     */
+	{
+		UavStateCache cache;
+
+		cache.update(
+			makeState(
+				1, 1000,
+				0.0, 0.0, 100.0,
+				10.0, 0.0, 0.0
+			)
+		);
+
+		cache.update(
+			makeState(
+				2, 1500,
+				195.0, 0.0, 100.0,
+				-10.0, 0.0, 0.0
+			)
+		);
+
+		const ConflictDetectionReport report =
+			service.detectAll(cache, 1, 2000);
+
+		const bool passed =
+			report.self_state_status ==
+			StateReadStatus::Fresh &&
+			report.conflict_results.size() == 1 &&
+			report.conflict_results.front().conflict &&
+			nearlyEqual(
+				report.conflict_results.front().tcpa_s,
+				9.0
+			);
+
+		all_passed =
+			checkCase(
+				"Different source timestamps are aligned",
 				passed,
 				passed_count
 			) &&

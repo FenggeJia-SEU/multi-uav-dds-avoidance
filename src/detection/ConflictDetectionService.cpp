@@ -40,6 +40,32 @@ namespace multi_uav
 				return report;
 			}
 
+			/*
+             * 本机状态虽然Fresh，但它的来源时间可能早于now_ms。
+             * 在计算相对位置前，先将其投影到本次检测时刻。
+             */
+			core::UavState aligned_self_state;
+
+			const StateProjectionStatus self_projection_status =
+				state_projector_.projectTo(
+					self_state,
+					now_ms,
+					aligned_self_state
+				);
+
+			/*
+			 * readFresh已经排除了未来时间戳，因此正常情况下
+			 * 不会出现TargetBeforeState。此处保留防御性检查。
+			 */
+			if (self_projection_status ==
+				StateProjectionStatus::TargetBeforeState)
+			{
+				report.self_state_status =
+					StateReadStatus::FutureTimestamp;
+
+				return report;
+			}
+
 			const std::vector<core::UavId> known_uav_ids =
 				state_cache.knownUavIds();
 
@@ -63,14 +89,37 @@ namespace multi_uav
 				if (peer_status == StateReadStatus::Fresh)
 				{
 					/*
-					 * Fresh状态进入CPA检测。
+					 * 将对方状态投影到与本机相同的now_ms，
+					 * 避免使用不同来源时刻的位置直接计算CPA。
+					 */
+					core::UavState aligned_peer_state;
+
+					const StateProjectionStatus
+						peer_projection_status =
+						state_projector_.projectTo(
+							peer_state,
+							now_ms,
+							aligned_peer_state
+						);
+
+					if (peer_projection_status ==
+						StateProjectionStatus::TargetBeforeState)
+					{
+						report.future_peer_ids.push_back(
+							peer_id
+						);
+
+						continue;
+					}
+
+					/*
 					 * conflict=false的结果也必须保留，
 					 * 后续告警层需要据此生成解除消息。
 					 */
 					report.conflict_results.push_back(
 						detector_.detect(
-							self_state,
-							peer_state
+							aligned_self_state,
+							aligned_peer_state
 						)
 					);
 				}

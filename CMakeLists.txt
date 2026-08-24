@@ -203,6 +203,7 @@ if(BUILD_TESTING)
         conflict_detection_service_tests
         tests/ConflictDetectionServiceTests.cpp
         src/detection/ConflictDetectionService.cpp
+		src/detection/ConstantVelocityStateProjector.cpp
         src/detection/UavStateCache.cpp
         src/detection/CpaConflictDetector.cpp
     )
@@ -217,6 +218,25 @@ if(BUILD_TESTING)
     add_test(
         NAME conflict_detection_service_tests
         COMMAND conflict_detection_service_tests
+    )
+
+	    # 创建恒速状态时间对齐自动测试程序。
+    add_executable(
+        state_time_alignment_tests
+        tests/StateTimeAlignmentTests.cpp
+        src/detection/ConstantVelocityStateProjector.cpp
+    )
+
+    target_include_directories(
+        state_time_alignment_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    # 将时间对齐测试注册到CTest。
+    add_test(
+        NAME state_time_alignment_tests
+        COMMAND state_time_alignment_tests
     )
 
 endif()
