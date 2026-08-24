@@ -24,12 +24,23 @@ add_executable(
     apps/main.cpp
     src/communication/MockCommunication.cpp
     src/detection/CpaConflictDetector.cpp
-)
+ "src/monitoring/csv_logger.cpp" "tests/test_mock_logger.cpp")
 
 # 将公共头文件目录提供给当前程序。
 # 这样源代码可以使用 multi_uav/core/Types.hpp 的形式引用头文件。
 target_include_directories(
     multi_uav_dds
     PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+# 注册测试程序：test_mock_logger
+add_executable(test_mock_logger
+    tests/test_mock_logger.cpp
+    src/monitoring/csv_logger.cpp
+)
+
+# 包含头文件路径
+target_include_directories(test_mock_logger PRIVATE 
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
