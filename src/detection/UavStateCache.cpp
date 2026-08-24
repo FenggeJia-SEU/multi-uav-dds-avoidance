@@ -1,4 +1,5 @@
 #include "multi_uav/detection/UavStateCache.hpp"
+#include <algorithm>
 
 namespace multi_uav
 {
@@ -104,5 +105,26 @@ namespace multi_uav
 			return latest_states_.size();
 		}
 
+		std::vector<core::UavId>
+			UavStateCache::knownUavIds() const
+		{
+			std::vector<core::UavId> uav_ids;
+
+			uav_ids.reserve(latest_states_.size());
+
+			// unordered_map本身没有固定遍历顺序，
+			// 因此先收集全部编号，再进行排序。
+			for (const auto& state_entry : latest_states_)
+			{
+				uav_ids.push_back(state_entry.first);
+			}
+
+			std::sort(
+				uav_ids.begin(),
+				uav_ids.end()
+			);
+
+			return uav_ids;
+		}
 	} // namespace detection
 } // namespace multi_uav

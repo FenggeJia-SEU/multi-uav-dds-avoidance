@@ -1,5 +1,6 @@
 #pragma once
 
+#include <vector>
 #include <cstddef>
 #include <unordered_map>
 
@@ -118,6 +119,17 @@ namespace multi_uav
 			 * @brief 返回当前缓存的无人机数量。
 			 */
 			std::size_t size() const;
+
+			/**
+             * @brief 返回缓存中所有已知无人机的编号。
+             *
+             * 返回结果按照无人机编号升序排列，保证批量冲突检测
+             * 和自动测试的输出顺序稳定。
+             *
+             * 此接口只表示缓存中存在这些无人机。状态是否Fresh，
+             * 仍然需要通过readFresh进行检查。
+             */
+			std::vector<core::UavId> knownUavIds() const;
 
 		private:
 			// 状态新鲜度配置。
