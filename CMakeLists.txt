@@ -148,3 +148,34 @@ if(ENABLE_ZRDDS)
     message(STATUS "ZRDDS_HOME: ${ZRDDS_HOME_DIR}")
 
 endif()
+
+# ------------------------------------------------------------
+# CPA conflict detector automated tests
+# ------------------------------------------------------------
+include(CTest)
+
+# BUILD_TESTING由CTest提供，可以在需要时关闭测试构建。
+if(BUILD_TESTING)
+
+    # 创建独立的CPA冲突检测测试程序。
+    # 测试程序不依赖Mock通信或ZRDDS，只验证检测算法本身。
+    add_executable(
+        cpa_conflict_detector_tests
+        tests/CpaConflictDetectorTests.cpp
+        src/detection/CpaConflictDetector.cpp
+    )
+
+    # 提供项目公共头文件目录。
+    target_include_directories(
+        cpa_conflict_detector_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    # 将测试程序注册到CTest。
+    add_test(
+        NAME cpa_conflict_detector_tests
+        COMMAND cpa_conflict_detector_tests
+    )
+
+endif()
