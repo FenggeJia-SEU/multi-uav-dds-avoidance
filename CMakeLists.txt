@@ -197,4 +197,26 @@ if(BUILD_TESTING)
         COMMAND uav_state_cache_tests
     )
 
+	    # 创建批量冲突检测服务自动测试程序。
+    # 该测试验证状态缓存与CPA检测器之间的组合逻辑。
+    add_executable(
+        conflict_detection_service_tests
+        tests/ConflictDetectionServiceTests.cpp
+        src/detection/ConflictDetectionService.cpp
+        src/detection/UavStateCache.cpp
+        src/detection/CpaConflictDetector.cpp
+    )
+
+    target_include_directories(
+        conflict_detection_service_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    # 将批量冲突检测服务测试注册到CTest。
+    add_test(
+        NAME conflict_detection_service_tests
+        COMMAND conflict_detection_service_tests
+    )
+
 endif()
