@@ -24,3 +24,5 @@ generated/zrdds/
 __pycache__/
 *.pyc
 .venv/
+
+/out/
