@@ -56,17 +56,18 @@ namespace
 		bool stale = false)
 	{
 		avoidance::CommunicationQuality result;
+		result.available = true;
 		result.state_age_s = age;
 		result.packet_loss_ratio = loss;
 		result.stale = stale;
 		return result;
 	}
 
-	avoidance::DelayAwarePlanningContext delayContext(
+	avoidance::AvoidancePlanningContext delayContext(
 		const core::UavState& self,
 		const core::Velocity3D& preferred)
 	{
-		avoidance::DelayAwarePlanningContext result;
+		avoidance::AvoidancePlanningContext result;
 		result.self_state = self;
 		result.preferred_velocity = preferred;
 		result.now_ms = 987654;
@@ -74,13 +75,12 @@ namespace
 	}
 
 	void addNeighbor(
-		avoidance::DelayAwarePlanningContext& context,
+		avoidance::AvoidancePlanningContext& context,
 		const core::UavState& peer,
 		const avoidance::CommunicationQuality& communication,
 		bool conflict = true)
 	{
-		avoidance::DelayAwareNeighborInput input;
-		input.avoidance = neighbor(
+		avoidance::NeighborAvoidanceInput input = neighbor(
 			context.self_state.uav_id,
 			peer,
 			conflict);
@@ -89,17 +89,9 @@ namespace
 	}
 
 	avoidance::AvoidancePlanningContext standardContext(
-		const avoidance::DelayAwarePlanningContext& source)
+		const avoidance::AvoidancePlanningContext& source)
 	{
-		avoidance::AvoidancePlanningContext result;
-		result.self_state = source.self_state;
-		result.preferred_velocity = source.preferred_velocity;
-		result.now_ms = source.now_ms;
-		for (const avoidance::DelayAwareNeighborInput& input : source.neighbors)
-		{
-			result.neighbors.push_back(input.avoidance);
-		}
-		return result;
+		return source;
 	}
 
 	avoidance::DelayAwareOrcaConfig config()
@@ -164,7 +156,7 @@ namespace
 
 	bool checkOutput(
 		const core::AvoidanceCommand& command,
-		const avoidance::DelayAwarePlanningContext& context,
+		const avoidance::AvoidancePlanningContext& context,
 		const avoidance::DelayAwareOrcaConfig& planner_config,
 		const std::string& description)
 	{
@@ -201,6 +193,19 @@ int main()
 			"normal communication base radius") && ok;
 		ok = check(low_speed >= normal && low_speed - normal < 0.1,
 			"normal communication remains near base") && ok;
+	}
+
+	{
+		avoidance::CommunicationQuality unavailable;
+		unavailable.state_age_s = 100.0;
+		unavailable.packet_loss_ratio = 1.0;
+		unavailable.stale = true;
+		const double unavailable_radius = planner.effectiveSafetyRadius(
+			0.0, unavailable);
+		const double measured_good_radius = planner.effectiveSafetyRadius(
+			0.0, quality(0.0, 0.0, false));
+		ok = check(nearlyEqual(unavailable_radius, measured_good_radius),
+			"unavailable communication uses documented neutral fallback") && ok;
 	}
 
 	{
@@ -294,20 +299,20 @@ int main()
 		standard_config.epsilon = fair_config.epsilon;
 		avoidance::OrcaPlanner standard_planner(standard_config);
 
-		avoidance::DelayAwarePlanningContext context = delayContext(
+		avoidance::AvoidancePlanningContext context = delayContext(
 			state(1, 0.0, 0.0, velocity(2.0, 0.0)), velocity(2.0, 0.0));
 		addNeighbor(context,
 			state(2, 8.0, 0.0, velocity(-2.0, 0.0)),
-			quality(0.0, 0.0));
+			avoidance::CommunicationQuality());
 		const core::AvoidanceCommand delay_command =
-			delay_planner.planWithCommunication(context);
+			delay_planner.plan(context);
 		const core::AvoidanceCommand standard_command =
 			standard_planner.plan(standardContext(context));
 		ok = check(equalVelocity(delay_command.desired_velocity,
 			standard_command.desired_velocity, 0.0),
-			"zero margins exactly match standard ORCA") && ok;
+			"default communication exactly matches standard ORCA") && ok;
 		ok = check(delay_command.active == standard_command.active,
-			"zero margins match standard active") && ok;
+			"default communication matches standard active") && ok;
 	}
 
 	{
@@ -316,37 +321,39 @@ int main()
 		early_config.k_state_age_mps = 2.0;
 		early_config.max_age_margin_m = 6.0;
 		avoidance::DelayAwareOrcaPlanner early_planner(early_config);
-		avoidance::DelayAwarePlanningContext low = delayContext(
+		avoidance::IAvoidancePlanner* interface_planner = &early_planner;
+		avoidance::AvoidancePlanningContext low = delayContext(
 			state(1, 0.0, 0.0, velocity(2.0, 0.0)), velocity(2.0, 0.0));
 		addNeighbor(low,
 			state(2, 22.0, 0.0, velocity(-2.0, 0.0)),
 			quality(0.0, 0.0));
-		avoidance::DelayAwarePlanningContext high = low;
+		avoidance::AvoidancePlanningContext high = low;
 		high.neighbors[0].communication.state_age_s = 3.0;
 		const core::AvoidanceCommand low_command =
-			early_planner.planWithCommunication(low);
+			interface_planner->plan(low);
 		const core::AvoidanceCommand high_command =
-			early_planner.planWithCommunication(high);
+			interface_planner->plan(high);
 		ok = checkOutput(low_command, low, early_config, "low age head on") && ok;
 		ok = checkOutput(high_command, high, early_config, "high age head on") && ok;
 		ok = check(!low_command.active, "low age head on not yet constrained") && ok;
-		ok = check(high_command.active, "high age head on earlier avoidance") && ok;
+		ok = check(high_command.active,
+			"IAvoidancePlanner path uses state age for earlier avoidance") && ok;
 		ok = check(!equalVelocity(high_command.desired_velocity,
 			low_command.desired_velocity), "high age stronger change") && ok;
 	}
 
 	{
-		avoidance::DelayAwarePlanningContext fresh = delayContext(
+		avoidance::AvoidancePlanningContext fresh = delayContext(
 			state(1, 0.0, 0.0, velocity(2.0, 0.0)), velocity(2.0, 0.0));
 		addNeighbor(fresh,
 			state(2, 10.0, 10.0, velocity(0.0, -2.0)),
 			quality(0.0, 0.0));
-		avoidance::DelayAwarePlanningContext degraded = fresh;
+		avoidance::AvoidancePlanningContext degraded = fresh;
 		degraded.neighbors[0].communication = quality(3.0, 0.8, true);
 		const core::AvoidanceCommand fresh_command =
-			planner.planWithCommunication(fresh);
+			planner.plan(fresh);
 		const core::AvoidanceCommand degraded_command =
-			planner.planWithCommunication(degraded);
+			planner.plan(degraded);
 		ok = checkOutput(fresh_command, fresh, planner_config,
 			"fresh crossing") && ok;
 		ok = checkOutput(degraded_command, degraded, planner_config,
@@ -357,7 +364,7 @@ int main()
 	}
 
 	{
-		avoidance::DelayAwarePlanningContext context = delayContext(
+		avoidance::AvoidancePlanningContext context = delayContext(
 			state(1, 0.0, 0.0, velocity(2.0, 1.0)), velocity(2.0, 1.0));
 		addNeighbor(context,
 			state(2, 8.0, 0.0, velocity(-2.0, 0.0)),
@@ -369,7 +376,7 @@ int main()
 			std::sqrt(17.0), context.neighbors[0].communication);
 		const double radius_b = planner.effectiveSafetyRadius(
 			std::sqrt(13.0), context.neighbors[1].communication);
-		const core::AvoidanceCommand command = planner.planWithCommunication(context);
+		const core::AvoidanceCommand command = planner.plan(context);
 		ok = check(radius_b > radius_a,
 			"three UAV neighbors have independent radii") && ok;
 		ok = checkOutput(command, context, planner_config,
@@ -377,13 +384,13 @@ int main()
 	}
 
 	{
-		avoidance::DelayAwarePlanningContext context = delayContext(
+		avoidance::AvoidancePlanningContext context = delayContext(
 			state(1, 0.0, 0.0, velocity(2.0, 0.0)), velocity(2.0, 0.0));
 		addNeighbor(context,
 			state(2, 8.0, 0.0, velocity(-2.0, 0.0)),
 			quality(100.0, 1.0, true));
-		context.neighbors[0].avoidance.conflict.self_id = 99;
-		const core::AvoidanceCommand command = planner.planWithCommunication(context);
+		context.neighbors[0].conflict.self_id = 99;
+		const core::AvoidanceCommand command = planner.plan(context);
 		ok = checkOutput(command, context, planner_config, "ID mismatch") && ok;
 		ok = check(!command.active, "ID mismatch ignored") && ok;
 		ok = check(equalVelocity(command.desired_velocity,
@@ -391,12 +398,12 @@ int main()
 	}
 
 	{
-		avoidance::DelayAwarePlanningContext context = delayContext(
+		avoidance::AvoidancePlanningContext context = delayContext(
 			state(1, 0.0, 0.0, velocity(2.0, 0.0)), velocity(2.0, 0.0));
 		addNeighbor(context,
 			state(2, 8.0, 0.0, velocity(-2.0, 0.0)),
 			quality(100.0, 1.0, true), false);
-		const core::AvoidanceCommand command = planner.planWithCommunication(context);
+		const core::AvoidanceCommand command = planner.plan(context);
 		ok = checkOutput(command, context, planner_config, "no valid conflict") && ok;
 		ok = check(!command.active, "poor communication alone does not trigger") && ok;
 	}
@@ -405,23 +412,23 @@ int main()
 		avoidance::DelayAwareOrcaConfig limited_config = planner_config;
 		limited_config.max_speed_mps = 2.0;
 		avoidance::DelayAwareOrcaPlanner limited(limited_config);
-		avoidance::DelayAwarePlanningContext context = delayContext(
+		avoidance::AvoidancePlanningContext context = delayContext(
 			state(1, 0.0, 0.0, velocity(10.0, 0.0, 1.0)),
 			velocity(10.0, 0.0, 1.0));
 		addNeighbor(context,
 			state(2, 5.0, 0.0, velocity(-2.0, 0.0)),
 			quality(5.0, 1.0, true));
-		const core::AvoidanceCommand command = limited.planWithCommunication(context);
+		const core::AvoidanceCommand command = limited.plan(context);
 		ok = checkOutput(command, context, limited_config, "max speed") && ok;
 	}
 
 	{
-		avoidance::DelayAwarePlanningContext context = delayContext(
+		avoidance::AvoidancePlanningContext context = delayContext(
 			state(1, 0.0, 0.0, velocity(0.0, 0.0)), velocity(0.0, 0.0));
 		addNeighbor(context,
 			state(2, 0.0, 0.0, velocity(0.0, 0.0)),
 			quality(5.0, 1.0, true));
-		const core::AvoidanceCommand command = planner.planWithCommunication(context);
+		const core::AvoidanceCommand command = planner.plan(context);
 		ok = checkOutput(command, context, planner_config, "complete overlap") && ok;
 		ok = check(command.active, "complete overlap recovery active") && ok;
 	}
@@ -429,44 +436,27 @@ int main()
 	{
 		const double nan = std::numeric_limits<double>::quiet_NaN();
 		const double infinity = std::numeric_limits<double>::infinity();
-		avoidance::DelayAwarePlanningContext context = delayContext(
+		avoidance::AvoidancePlanningContext context = delayContext(
 			state(1, 0.0, 0.0, velocity(2.0, 0.0)), velocity(2.0, 0.0));
 		addNeighbor(context,
 			state(2, 8.0, 0.0, velocity(-2.0, 0.0)),
 			quality(nan, infinity, true));
-		const core::AvoidanceCommand command = planner.planWithCommunication(context);
+		const core::AvoidanceCommand command = planner.plan(context);
 		ok = checkOutput(command, context, planner_config,
 			"non-finite communication") && ok;
 	}
 
 	{
-		avoidance::DelayAwarePlanningContext context = delayContext(
+		avoidance::AvoidancePlanningContext context = delayContext(
 			state(1, 0.0, 0.0, velocity(2.0, 0.0)), velocity(2.0, 0.0));
 		addNeighbor(context,
 			state(2, 8.0, 1.0, velocity(-2.0, 0.0)),
 			quality(2.0, 0.5, true));
-		const core::AvoidanceCommand first = planner.planWithCommunication(context);
-		const core::AvoidanceCommand second = planner.planWithCommunication(context);
+		const core::AvoidanceCommand first = planner.plan(context);
+		const core::AvoidanceCommand second = planner.plan(context);
 		ok = check(equalVelocity(first.desired_velocity,
 			second.desired_velocity, 0.0), "deterministic velocity") && ok;
 		ok = check(first.active == second.active, "deterministic active") && ok;
-	}
-
-	{
-		avoidance::IAvoidancePlanner* interface_planner = &planner;
-		avoidance::AvoidancePlanningContext context;
-		context.self_state = state(1, 0.0, 0.0, velocity(2.0, 0.0));
-		context.preferred_velocity = velocity(2.0, 0.0);
-		context.now_ms = 112233;
-		context.neighbors.push_back(neighbor(
-			1, state(2, 8.0, 0.0, velocity(-2.0, 0.0))));
-		const core::AvoidanceCommand command = interface_planner->plan(context);
-		ok = check(command.uav_id == context.self_state.uav_id,
-			"IAvoidancePlanner id") && ok;
-		ok = check(command.timestamp_ms == context.now_ms,
-			"IAvoidancePlanner timestamp") && ok;
-		ok = check(finiteVelocity(command.desired_velocity),
-			"IAvoidancePlanner finite") && ok;
 	}
 
 	if (!ok)

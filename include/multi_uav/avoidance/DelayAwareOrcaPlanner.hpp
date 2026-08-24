@@ -1,40 +1,11 @@
 #pragma once
 
-#include <vector>
-
 #include "multi_uav/avoidance/IAvoidancePlanner.hpp"
 
 namespace multi_uav
 {
 	namespace avoidance
 	{
-
-		/**
-		 * @brief Communication freshness and quality bound to one neighbor state.
-		 *
-		 * This avoidance-local type is intended to receive mapped SYSTEM_STATUS
-		 * information later; it has no dependency on DDS or transport types.
-		 */
-		struct CommunicationQuality
-		{
-			double state_age_s = 0.0;
-			double packet_loss_ratio = 0.0;
-			bool stale = false;
-		};
-
-		struct DelayAwareNeighborInput
-		{
-			NeighborAvoidanceInput avoidance;
-			CommunicationQuality communication;
-		};
-
-		struct DelayAwarePlanningContext
-		{
-			core::UavState self_state;
-			core::Velocity3D preferred_velocity;
-			std::vector<DelayAwareNeighborInput> neighbors;
-			core::TimestampMs now_ms = 0;
-		};
 
 		/**
 		 * @brief Baseline parameters for communication-aware ORCA.
@@ -74,9 +45,6 @@ namespace multi_uav
 
 			core::AvoidanceCommand plan(
 				const AvoidancePlanningContext& context) override;
-
-			core::AvoidanceCommand planWithCommunication(
-				const DelayAwarePlanningContext& context);
 
 			const char* name() const override;
 

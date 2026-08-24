@@ -241,29 +241,25 @@ int main()
 		config.maximum_effective_radius_m = 6.0;
 		avoidance::DelayAwareOrcaPlanner planner(config);
 
-		avoidance::DelayAwarePlanningContext delay_context;
+		avoidance::AvoidancePlanningContext delay_context;
 		delay_context.self_state = state(1, 0.0, 0.0, velocity(1.5, 1.0));
 		delay_context.preferred_velocity = velocity(1.5, 1.0);
 		delay_context.now_ms = 13579;
-		avoidance::DelayAwareNeighborInput first;
-		first.avoidance = neighbor(
+		avoidance::NeighborAvoidanceInput first = neighbor(
 			1, state(2, 12.0, 0.0, velocity(-1.5, 1.0)));
+		first.communication.available = true;
 		first.communication.state_age_s = 0.1;
-		avoidance::DelayAwareNeighborInput second;
-		second.avoidance = neighbor(
+		avoidance::NeighborAvoidanceInput second = neighbor(
 			1, state(3, 0.0, 12.0, velocity(1.5, -1.0)));
+		second.communication.available = true;
 		second.communication.state_age_s = 2.0;
 		second.communication.packet_loss_ratio = 0.5;
 		delay_context.neighbors.push_back(first);
 		delay_context.neighbors.push_back(second);
 
 		const core::AvoidanceCommand planner_command =
-			planner.planWithCommunication(delay_context);
-		avoidance::AvoidancePlanningContext base = context(
-			1, 0.0, 0.0, velocity(1.5, 1.0), velocity(1.5, 1.0));
-		base.now_ms = delay_context.now_ms;
-		base.neighbors.push_back(first.avoidance);
-		base.neighbors.push_back(second.avoidance);
+			planner.plan(delay_context);
+		avoidance::AvoidancePlanningContext base = delay_context;
 		std::vector<double> radii;
 		radii.push_back(planner.effectiveSafetyRadius(
 			3.0, first.communication));

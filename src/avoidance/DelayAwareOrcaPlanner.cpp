@@ -86,14 +86,13 @@ namespace multi_uav
 			}
 
 			bool isValidConflictingNeighbor(
-				const DelayAwarePlanningContext& context,
-				const DelayAwareNeighborInput& neighbor)
+				const AvoidancePlanningContext& context,
+				const NeighborAvoidanceInput& neighbor)
 			{
-				return neighbor.avoidance.conflict.self_id ==
+				return neighbor.conflict.self_id ==
 						context.self_state.uav_id &&
-					neighbor.avoidance.conflict.peer_id ==
-						neighbor.avoidance.state.uav_id &&
-					neighbor.avoidance.conflict.conflict;
+					neighbor.conflict.peer_id == neighbor.state.uav_id &&
+					neighbor.conflict.conflict;
 			}
 
 			detail::OrcaSolveParameters makeSolveParameters(
@@ -123,58 +122,28 @@ namespace multi_uav
 		core::AvoidanceCommand DelayAwareOrcaPlanner::plan(
 			const AvoidancePlanningContext& context)
 		{
-			DelayAwarePlanningContext delay_context;
-			delay_context.self_state = context.self_state;
-			delay_context.preferred_velocity = context.preferred_velocity;
-			delay_context.now_ms = context.now_ms;
-			delay_context.neighbors.reserve(context.neighbors.size());
-
-			for (const NeighborAvoidanceInput& neighbor : context.neighbors)
-			{
-				DelayAwareNeighborInput input;
-				input.avoidance = neighbor;
-				delay_context.neighbors.push_back(input);
-			}
-
-			return planWithCommunication(delay_context);
-		}
-
-		core::AvoidanceCommand DelayAwareOrcaPlanner::planWithCommunication(
-			const DelayAwarePlanningContext& context)
-		{
-			AvoidancePlanningContext base_context;
-			base_context.self_state = context.self_state;
-			base_context.preferred_velocity = context.preferred_velocity;
-			base_context.now_ms = context.now_ms;
-			base_context.neighbors.reserve(context.neighbors.size());
-
-			for (const DelayAwareNeighborInput& neighbor : context.neighbors)
-			{
-				base_context.neighbors.push_back(neighbor.avoidance);
-			}
-
 			std::vector<detail::OrcaNeighborConstraintInput> constraints;
 			constraints.reserve(context.neighbors.size());
 			for (std::size_t index = 0; index < context.neighbors.size(); ++index)
 			{
-				const DelayAwareNeighborInput& source = context.neighbors[index];
+				const NeighborAvoidanceInput& source = context.neighbors[index];
 				if (!isValidConflictingNeighbor(context, source))
 				{
 					continue;
 				}
 
 				detail::OrcaNeighborConstraintInput constraint;
-				constraint.neighbor = &base_context.neighbors[index];
+				constraint.neighbor = &source;
 				constraint.safety_radius_m = effectiveSafetyRadius(
 					horizontalRelativeSpeed(
 						context.self_state,
-						source.avoidance.state),
+						source.state),
 					source.communication);
 				constraints.push_back(constraint);
 			}
 
 			return detail::solveOrca(
-				base_context,
+				context,
 				makeSolveParameters(config_),
 				constraints);
 		}
@@ -193,6 +162,17 @@ namespace multi_uav
 			double relative_speed_mps,
 			const CommunicationQuality& communication) const
 		{
+			// Missing communication metadata is distinct from measured good
+			// quality. Phase 1 preserves the previous planner fallback by using
+			// zero age/loss and non-stale values when no measurement is available.
+			CommunicationQuality effective_communication = communication;
+			if (!effective_communication.available)
+			{
+				effective_communication.state_age_s = 0.0;
+				effective_communication.packet_loss_ratio = 0.0;
+				effective_communication.stale = false;
+			}
+
 			double minimum = nonNegativeFinite(
 				config_.minimum_effective_radius_m);
 			double maximum = nonNegativeFinite(
@@ -218,14 +198,14 @@ namespace multi_uav
 				config_.max_velocity_margin_m);
 			radius += boundedMargin(
 				config_.k_state_age_mps,
-				communication.state_age_s,
+				effective_communication.state_age_s,
 				config_.max_age_margin_m);
 			radius += boundedMargin(
 				config_.k_loss_m,
-				normalizedLoss(communication.packet_loss_ratio),
+				normalizedLoss(effective_communication.packet_loss_ratio),
 				config_.max_loss_margin_m);
 
-			if (communication.stale)
+			if (effective_communication.stale)
 			{
 				radius += std::min(
 					nonNegativeFinite(config_.stale_margin_m),

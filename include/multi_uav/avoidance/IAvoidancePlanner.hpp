@@ -12,6 +12,21 @@ namespace multi_uav
 		namespace core = ::multi_uav::core;
 
 		/**
+		 * @brief Avoidance-local communication freshness and quality metadata.
+		 *
+		 * When available is false, planners must treat age/loss/stale as unknown
+		 * and apply their documented unavailable-data policy. No DDS type is
+		 * exposed through this pure algorithm input.
+		 */
+		struct CommunicationQuality
+		{
+			bool available = false;
+			double state_age_s = 0.0;
+			double packet_loss_ratio = 0.0;
+			bool stale = false;
+		};
+
+		/**
 		 * @brief State and conflict information for one neighboring UAV.
 		 *
 		 * Contract:
@@ -25,6 +40,7 @@ namespace multi_uav
 		{
 			core::UavState state;
 			core::ConflictResult conflict;
+			CommunicationQuality communication;
 		};
 
 		/**
