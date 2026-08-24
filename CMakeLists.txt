@@ -15,7 +15,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(
     ENABLE_ZRDDS
     "Enable native ZRDDS adapter"
-    OFF
+    ON
 )
 
 # 创建当前阶段的主程序。
@@ -33,3 +33,118 @@ target_include_directories(
     PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+
+# ------------------------------------------------------------
+# ZRDDS 2.5.0 配置
+# ------------------------------------------------------------
+if(ENABLE_ZRDDS)
+
+    # 当前安装的是 Windows x64、VS2015 运行库。
+    if(NOT WIN32)
+        message(FATAL_ERROR "ZRDDS is currently configured only for Windows.")
+    endif()
+
+    if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        message(FATAL_ERROR "ZRDDS requires the x64 build configuration.")
+    endif()
+
+    # 从 Windows 系统环境变量读取 ZRDDS 安装位置。
+    if("$ENV{ZRDDS_HOME}" STREQUAL "")
+        message(FATAL_ERROR
+            "ZRDDS_HOME is not set. "
+            "Expected: D:/ZRDDS/ZRDDS-2.5.0"
+        )
+    endif()
+
+    # 将 Windows 路径转换为 CMake 可以稳定识别的形式。
+    file(
+        TO_CMAKE_PATH
+        "$ENV{ZRDDS_HOME}"
+        ZRDDS_HOME_DIR
+    )
+
+    set(
+        ZRDDS_CORE_INCLUDE_DIR
+        "${ZRDDS_HOME_DIR}/include/ZRDDSCoreInterface"
+    )
+
+    set(
+        ZRDDS_CPP_INCLUDE_DIR
+        "${ZRDDS_HOME_DIR}/include/CPlusPlusInterface"
+    )
+
+    set(
+        ZRDDS_LIBRARY_DIR
+        "${ZRDDS_HOME_DIR}/lib"
+    )
+
+    # 检查关键目录是否存在。
+    if(NOT EXISTS "${ZRDDS_CORE_INCLUDE_DIR}")
+        message(FATAL_ERROR
+            "ZRDDS core include directory not found: "
+            "${ZRDDS_CORE_INCLUDE_DIR}"
+        )
+    endif()
+
+    if(NOT EXISTS "${ZRDDS_CPP_INCLUDE_DIR}")
+        message(FATAL_ERROR
+            "ZRDDS C++ include directory not found: "
+            "${ZRDDS_CPP_INCLUDE_DIR}"
+        )
+    endif()
+
+    if(NOT EXISTS "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib")
+        message(FATAL_ERROR
+            "ZRDDS Debug library was not found."
+        )
+    endif()
+
+    if(NOT EXISTS "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib")
+        message(FATAL_ERROR
+            "ZRDDS Release library was not found."
+        )
+    endif()
+
+    # 导入 ZRDDS 头文件。
+    target_include_directories(
+        multi_uav_dds
+        PRIVATE
+        "${ZRDDS_CORE_INCLUDE_DIR}"
+        "${ZRDDS_CPP_INCLUDE_DIR}"
+    )
+
+    # 使用 ZRDDS C++ 动态接口。
+    target_compile_definitions(
+        multi_uav_dds
+        PRIVATE
+        _ZRDDSCPPINTERFACE
+        _ZRDDSDLLIMPORT
+    )
+
+    # Debug 和 Release 分别链接对应的动态导入库。
+    target_link_libraries(
+        multi_uav_dds
+        PRIVATE
+        debug
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+        optimized
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+    )
+
+    # 构建结束后，将 Debug 和 Release DLL 复制到 exe 所在目录。
+    add_custom_command(
+        TARGET multi_uav_dds
+        POST_BUILD
+        COMMAND
+            ${CMAKE_COMMAND} -E copy_if_different
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+            "$<TARGET_FILE_DIR:multi_uav_dds>"
+        COMMENT
+            "Copying ZRDDS runtime DLLs"
+    )
+
+    message(STATUS "ZRDDS support enabled")
+    message(STATUS "ZRDDS_HOME: ${ZRDDS_HOME_DIR}")
+
+endif()
