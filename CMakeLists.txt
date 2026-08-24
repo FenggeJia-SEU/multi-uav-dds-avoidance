@@ -178,4 +178,23 @@ if(BUILD_TESTING)
         COMMAND cpa_conflict_detector_tests
     )
 
+	 # 创建无人机状态缓存自动测试程序。
+    add_executable(
+        uav_state_cache_tests
+        tests/UavStateCacheTests.cpp
+        src/detection/UavStateCache.cpp
+    )
+
+    target_include_directories(
+        uav_state_cache_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    # 将状态缓存测试注册到CTest。
+    add_test(
+        NAME uav_state_cache_tests
+        COMMAND uav_state_cache_tests
+    )
+
 endif()
