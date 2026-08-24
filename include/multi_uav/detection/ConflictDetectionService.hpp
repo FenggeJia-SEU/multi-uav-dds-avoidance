@@ -4,6 +4,7 @@
 
 #include "multi_uav/detection/CpaConflictDetector.hpp"
 #include "multi_uav/detection/UavStateCache.hpp"
+#include "multi_uav/detection/ConstantVelocityStateProjector.hpp"
 
 namespace multi_uav
 {
@@ -73,6 +74,9 @@ namespace multi_uav
 			) const;
 
 		private:
+			// 将不同来源时间的状态统一投影到当前检测时刻。
+			ConstantVelocityStateProjector state_projector_;
+
 			// 实际执行TCPA和DCPA计算的检测器。
 			CpaConflictDetector detector_;
 		};
