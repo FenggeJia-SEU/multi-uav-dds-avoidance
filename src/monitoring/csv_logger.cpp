@@ -1,4 +1,4 @@
-//CSV 日志记录器实现
+// CSV 日志记录器实现
 #include "multi_uav/monitoring/csv_logger.hpp"
 #include <iostream>
 
@@ -13,8 +13,13 @@ namespace multi_uav {
                 return false;
             }
 
-            // 写入统一 CSV 表头
-            file_ << "timestamp_ms,uav_id,pos_x,pos_y,pos_z,vel_x,vel_y,vel_z,flight_state,min_distance\n";
+            // 完整 20 个字段表头（ENU 坐标系）
+            file_ << "timestamp_ms,uav_id,"
+                << "pos_east_m,pos_north_m,pos_up_m,"
+                << "vel_east_mps,vel_north_mps,vel_up_mps,"
+                << "target_east_m,target_north_m,target_up_m,"
+                << "planner,mode,conflict,"
+                << "tcpa_s,dcpa_m,min_separation_m,state_age_ms,drop,compute_time_ms\n";
             file_.flush();
             return true;
         }
@@ -25,14 +30,12 @@ namespace multi_uav {
 
             file_ << status.timestamp_ms << ","
                 << status.uav_id << ","
-                << status.pos_x << ","
-                << status.pos_y << ","
-                << status.pos_z << ","
-                << status.vel_x << ","
-                << status.vel_y << ","
-                << status.vel_z << ","
-                << static_cast<int>(status.flight_state) << ","
-                << status.min_distance << "\n";
+                << status.pos_east_m << "," << status.pos_north_m << "," << status.pos_up_m << ","
+                << status.vel_east_mps << "," << status.vel_north_mps << "," << status.vel_up_mps << ","
+                << status.target_east_m << "," << status.target_north_m << "," << status.target_up_m << ","
+                << status.planner << "," << static_cast<int>(status.mode) << "," << static_cast<int>(status.conflict) << ","
+                << status.tcpa_s << "," << status.dcpa_m << "," << status.min_separation_m << ","
+                << status.state_age_ms << "," << status.drop_count << "," << status.compute_time_ms << "\n";
         }
 
         void CsvLogger::close() {

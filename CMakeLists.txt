@@ -34,6 +34,9 @@ target_include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+# 开启 CTest 支持
+enable_testing()
+
 # 注册测试程序：test_mock_logger
 add_executable(test_mock_logger
     tests/test_mock_logger.cpp
@@ -44,6 +47,10 @@ add_executable(test_mock_logger
 target_include_directories(test_mock_logger PRIVATE 
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+
+# 将 test_mock_logger 真正挂载到 CTest 驱动里
+add_test(NAME test_mock_logger COMMAND test_mock_logger)
+
 
 # ------------------------------------------------------------------
 # ZRDDS 2.5.0 配置

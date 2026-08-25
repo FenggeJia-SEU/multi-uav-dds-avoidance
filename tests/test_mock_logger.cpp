@@ -41,8 +41,8 @@ int main() {
     PerformanceMetrics metrics = MetricsCalculator::evaluate(history_data);
     std::cout << "[3/3] Metrics 指标计算结果:" << std::endl;
     std::cout << "      - 接收总数据包数: " << metrics.total_packets << " 个" << std::endl;
-    std::cout << "      - 平均通信延迟:   " << metrics.avg_latency_ms << " ms" << std::endl;
-    std::cout << "      - 网络丢包率:     " << metrics.packet_loss_rate << " %" << std::endl;
+    std::cout << "      - 平均通信延迟:   " << metrics.avg_latency_ms << " ms [MOCK 说明: 模拟固定占位指标]" << std::endl;
+    std::cout << "      - 网络丢包率:     " << metrics.packet_loss_rate << " % [MOCK 说明: 模拟固定占位指标]" << std::endl;
     std::cout << "      - 最小安全距离:   " << metrics.min_safety_margin << " m" << std::endl;
 
     std::cout << "=================== [所有验证全部通过] ===================" << std::endl;
