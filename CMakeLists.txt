@@ -156,6 +156,8 @@ include(CTest)
 
 # BUILD_TESTING由CTest提供，可以在需要时关闭测试构建。
 if(BUILD_TESTING)
+    # 并发缓存测试需要标准线程库。
+    find_package(Threads REQUIRED)
 
     # 创建独立的CPA冲突检测测试程序。
     # 测试程序不依赖Mock通信或ZRDDS，只验证检测算法本身。
@@ -237,6 +239,31 @@ if(BUILD_TESTING)
     add_test(
         NAME state_time_alignment_tests
         COMMAND state_time_alignment_tests
+    )
+
+	    # 创建无人机状态缓存并发压力测试程序。
+    add_executable(
+        uav_state_cache_concurrency_tests
+        tests/UavStateCacheConcurrencyTests.cpp
+        src/detection/UavStateCache.cpp
+    )
+
+    target_include_directories(
+        uav_state_cache_concurrency_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        uav_state_cache_concurrency_tests
+        PRIVATE
+        Threads::Threads
+    )
+
+    # 将缓存并发压力测试注册到CTest。
+    add_test(
+        NAME uav_state_cache_concurrency_tests
+        COMMAND uav_state_cache_concurrency_tests
     )
 
 endif()
