@@ -13,6 +13,11 @@ namespace multi_uav
 
 	namespace avoidance
 	{
+		enum class AvoidanceServicePlanStatus
+		{
+			Success,
+			MissingAlignedSelfState
+		};
 
 		/**
 		 * @brief Transport-neutral orchestration for one avoidance planning step.
@@ -42,6 +47,18 @@ namespace multi_uav
 			core::AvoidanceCommand plan(
 				const detection::ConflictDetectionReport& report,
 				const core::Velocity3D& preferred_velocity);
+
+			/**
+			 * @brief Try to plan from a detection report without producing an
+			 * invalid command when the aligned self state is unavailable.
+			 *
+			 * On failure, output_command is left unchanged and the planner is not
+			 * invoked.
+			 */
+			AvoidanceServicePlanStatus tryPlan(
+				const detection::ConflictDetectionReport& report,
+				const core::Velocity3D& preferred_velocity,
+				core::AvoidanceCommand& output_command);
 
 		private:
 			IAvoidancePlanner& planner_;

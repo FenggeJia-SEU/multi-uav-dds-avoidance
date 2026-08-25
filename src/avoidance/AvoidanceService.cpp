@@ -2,6 +2,8 @@
 
 #include "multi_uav/detection/ConflictDetectionService.hpp"
 
+#include <stdexcept>
+
 namespace multi_uav
 {
 	namespace avoidance
@@ -31,6 +33,28 @@ namespace multi_uav
 			const detection::ConflictDetectionReport& report,
 			const core::Velocity3D& preferred_velocity)
 		{
+			core::AvoidanceCommand command;
+			const AvoidanceServicePlanStatus status = tryPlan(
+				report, preferred_velocity, command);
+			if (status != AvoidanceServicePlanStatus::Success)
+			{
+				throw std::invalid_argument(
+					"ConflictDetectionReport has no aligned self state");
+			}
+
+			return command;
+		}
+
+		AvoidanceServicePlanStatus AvoidanceService::tryPlan(
+			const detection::ConflictDetectionReport& report,
+			const core::Velocity3D& preferred_velocity,
+			core::AvoidanceCommand& output_command)
+		{
+			if (!report.has_aligned_self_state)
+			{
+				return AvoidanceServicePlanStatus::MissingAlignedSelfState;
+			}
+
 			std::vector<NeighborAvoidanceInput> neighbors;
 			neighbors.reserve(report.peer_evaluations.size());
 
@@ -41,9 +65,10 @@ namespace multi_uav
 				neighbor.state = evaluation.aligned_peer_state;
 				neighbor.conflict = evaluation.conflict_result;
 
-				// The detection handoff preserves the peer source timestamp, so
-				// state age is measured even though packet loss and stale health
-				// are not provided by this report.
+				// available=true currently means only that the detection handoff
+				// supplied a valid peer state. It is not complete communication
+				// health; application composition or a communication adapter will
+				// later supply packet loss and stale quality.
 				neighbor.communication.available = true;
 				neighbor.communication.state_age_s =
 					(static_cast<double>(report.evaluation_timestamp_ms) -
@@ -54,11 +79,13 @@ namespace multi_uav
 				neighbors.push_back(neighbor);
 			}
 
-			return plan(
+			output_command = plan(
 				report.aligned_self_state,
 				preferred_velocity,
 				neighbors,
 				report.evaluation_timestamp_ms);
+
+			return AvoidanceServicePlanStatus::Success;
 		}
 
 	} // namespace avoidance

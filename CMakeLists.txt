@@ -46,6 +46,25 @@ target_include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+# Transport-neutral application orchestration layer.
+add_library(
+    multi_uav_application
+    STATIC
+    src/application/AvoidanceApplication.cpp
+)
+
+target_include_directories(
+    multi_uav_application
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(
+    multi_uav_application
+    PUBLIC
+    multi_uav_avoidance
+)
+
 # ------------------------------------------------------------
 # ZRDDS 2.5.0 configuration
 # ------------------------------------------------------------
@@ -350,6 +369,22 @@ if(BUILD_TESTING)
     add_test(
         NAME test_avoidance_service
         COMMAND test_avoidance_service
+    )
+
+    add_executable(
+        test_avoidance_application
+        tests/test_avoidance_application.cpp
+    )
+
+    target_link_libraries(
+        test_avoidance_application
+        PRIVATE
+        multi_uav_application
+    )
+
+    add_test(
+        NAME test_avoidance_application
+        COMMAND test_avoidance_application
     )
 
     add_executable(

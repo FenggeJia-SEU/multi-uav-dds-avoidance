@@ -358,6 +358,56 @@ int main()
 			"report communication quality changes Delay-aware output") && ok;
 	}
 
+	const multi_uav::detection::StateReadStatus invalid_self_statuses[] =
+	{
+		multi_uav::detection::StateReadStatus::NotFound,
+		multi_uav::detection::StateReadStatus::Stale,
+		multi_uav::detection::StateReadStatus::FutureTimestamp
+	};
+	const char* const invalid_self_names[] =
+	{
+		"NotFound self state",
+		"Stale self state",
+		"FutureTimestamp self state"
+	};
+
+	for (std::size_t index = 0;
+		index < sizeof(invalid_self_statuses) /
+			sizeof(invalid_self_statuses[0]); ++index)
+	{
+		RecordingPlanner planner;
+		avoidance::AvoidanceService service(planner);
+		multi_uav::detection::ConflictDetectionReport input;
+		input.evaluation_timestamp_ms = 12000;
+		input.self_state_status = invalid_self_statuses[index];
+		input.has_aligned_self_state = false;
+
+		core::AvoidanceCommand output;
+		output.uav_id = 99;
+		output.timestamp_ms = 77;
+		output.active = true;
+		output.desired_velocity = velocity(1.0, 2.0, 3.0);
+		const avoidance::AvoidanceServicePlanStatus status =
+			service.tryPlan(input, velocity(4.0, 0.0, 0.0), output);
+
+		ok = check(
+			status == avoidance::AvoidanceServicePlanStatus::
+				MissingAlignedSelfState,
+			std::string(invalid_self_names[index]) +
+				" returns failure status") && ok;
+		ok = check(planner.call_count == 0,
+			std::string(invalid_self_names[index]) +
+				" does not invoke planner") && ok;
+		ok = check(output.uav_id == 99 && output.timestamp_ms == 77 &&
+			output.active && sameVelocity(output.desired_velocity,
+				velocity(1.0, 2.0, 3.0)),
+			std::string(invalid_self_names[index]) +
+				" does not produce or overwrite a command") && ok;
+		ok = check(output.uav_id != 0,
+			std::string(invalid_self_names[index]) +
+				" does not expose uav_id zero") && ok;
+	}
+
 	if (!ok)
 	{
 		return 1;
