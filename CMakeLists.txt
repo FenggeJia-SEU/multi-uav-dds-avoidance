@@ -14,7 +14,7 @@ option(
     OFF
 )
 
-# ´´½¨µ±Ç°½×¶ÎµÄÖ÷³ÌĞò¡£
+# åˆ›å»ºå½“å‰é˜¶æ®µçš„ä¸»ç¨‹åºã€‚
 add_executable(multi_uav_dds
     apps/main.cpp
     src/communication/MockCommunication.cpp
@@ -32,6 +32,7 @@ target_include_directories(
 add_library(
     multi_uav_avoidance
     STATIC
+    src/avoidance/AvoidanceService.cpp
     src/avoidance/StopOnConflictPlanner.cpp
     src/avoidance/ApfPlanner.cpp
     src/avoidance/VelocityObstaclePlanner.cpp
@@ -43,6 +44,25 @@ target_include_directories(
     multi_uav_avoidance
     PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+# Transport-neutral application orchestration layer.
+add_library(
+    multi_uav_application
+    STATIC
+    src/application/AvoidanceApplication.cpp
+)
+
+target_include_directories(
+    multi_uav_application
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(
+    multi_uav_application
+    PUBLIC
+    multi_uav_avoidance
 )
 
 # ------------------------------------------------------------
@@ -162,13 +182,13 @@ include(CTest)
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
 
-    # ¼à¿ØÄ£¿é Mock Logger ²âÊÔ
+    # ç›‘æ§æ¨¡å— Mock Logger æµ‹è¯•
     add_executable(test_mock_logger
         tests/test_mock_logger.cpp
         src/monitoring/csv_logger.cpp
     )
 
-    # °üº¬Í·ÎÄ¼şÂ·¾¶
+    # åŒ…å«å¤´æ–‡ä»¶è·¯å¾„
     target_include_directories(
         test_mock_logger 
         PRIVATE 
@@ -349,6 +369,43 @@ if(BUILD_TESTING)
     )
 
     add_executable(
+        test_avoidance_service
+        tests/test_avoidance_service.cpp
+        src/detection/ConflictDetectionService.cpp
+        src/detection/ConstantVelocityStateProjector.cpp
+        src/detection/CpaConflictDetector.cpp
+        src/detection/UavStateCache.cpp
+    )
+
+    target_link_libraries(
+        test_avoidance_service
+        PRIVATE
+        multi_uav_avoidance
+        Threads::Threads
+    )
+
+    add_test(
+        NAME test_avoidance_service
+        COMMAND test_avoidance_service
+    )
+
+    add_executable(
+        test_avoidance_application
+        tests/test_avoidance_application.cpp
+    )
+
+    target_link_libraries(
+        test_avoidance_application
+        PRIVATE
+        multi_uav_application
+    )
+
+    add_test(
+        NAME test_avoidance_application
+        COMMAND test_avoidance_application
+    )
+
+    add_executable(
         test_orca
         tests/test_orca.cpp
     )
@@ -454,9 +511,10 @@ if(BUILD_TESTING)
         COMMAND delay_compensation_evaluation_tests
     )
 	    # --------------------------------------------------------
-    # È·¶¨ĞÔÔË¶¯Ñ§Ä£ÄâÆ÷²âÊÔ
+    # ç¡®å®šæ€§è¿åŠ¨å­¦æ¨¡æ‹Ÿå™¨æµ‹è¯•
     # --------------------------------------------------------
 
+endif()
     add_executable(
         kinematic_simulator_tests
         tests/KinematicSimulatorTests.cpp
