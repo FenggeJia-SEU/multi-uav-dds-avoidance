@@ -18,6 +18,7 @@ option(
 add_executable(multi_uav_dds
     apps/main.cpp
     src/communication/MockCommunication.cpp
+    src/communication/ZrddsCommunication.cpp
     src/detection/CpaConflictDetector.cpp
     src/monitoring/csv_logger.cpp
 )
