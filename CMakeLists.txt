@@ -266,4 +266,53 @@ if(BUILD_TESTING)
         COMMAND uav_state_cache_concurrency_tests
     )
 
+	    # 创建冲突检测配置与非法输入鲁棒性测试。
+    add_executable(
+        detection_robustness_tests
+        tests/DetectionRobustnessTests.cpp
+        src/detection/CpaConflictDetector.cpp
+        src/detection/UavStateCache.cpp
+    )
+
+    target_include_directories(
+        detection_robustness_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        detection_robustness_tests
+        PRIVATE
+        Threads::Threads
+    )
+
+    add_test(
+        NAME detection_robustness_tests
+        COMMAND detection_robustness_tests
+    )
+
+	    # 创建原子无人机状态快照测试。
+    add_executable(
+        uav_state_snapshot_tests
+        tests/UavStateSnapshotTests.cpp
+        src/detection/UavStateCache.cpp
+    )
+
+    target_include_directories(
+        uav_state_snapshot_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        uav_state_snapshot_tests
+        PRIVATE
+        Threads::Threads
+    )
+
+    add_test(
+        NAME uav_state_snapshot_tests
+        COMMAND uav_state_snapshot_tests
+    )
+
 endif()
