@@ -12,6 +12,7 @@ using multi_uav::core::UavState;
 using multi_uav::detection::StateReadStatus;
 using multi_uav::detection::UavStateCache;
 using multi_uav::detection::UavStateCacheConfig;
+using multi_uav::detection::UavStateSnapshotEntry;
 
 namespace
 {
@@ -364,6 +365,223 @@ namespace
 	}
 
 	/**
+     * @brief 多个写线程更新状态时，读线程持续获取原子快照。
+     *
+     * 该测试验证：
+     * - 快照不会因unordered_map并发更新而损坏；
+     * - 快照始终按照uav_id升序排列；
+     * - 每条状态的时间戳和位置保持内部一致；
+     * - 所有写线程结束后，最终快照包含各无人机最新状态。
+     */
+	bool testConcurrentSnapshotsAndWriters()
+	{
+		UavStateCacheConfig config;
+		config.max_state_age_ms = 1000000;
+
+		UavStateCache cache(config);
+
+		const unsigned int uav_count = 8;
+		const TimestampMs final_timestamp = 3000;
+		const unsigned int snapshot_reader_count = 2;
+		const unsigned int snapshot_iterations = 5000;
+
+		/*
+		 * 在并发测试开始前先插入全部无人机，
+		 * 因此每个快照都应包含固定的8条记录。
+		 */
+		for (UavId uav_id = 1;
+			uav_id <= uav_count;
+			++uav_id)
+		{
+			cache.update(
+				makeState(uav_id, 1)
+			);
+		}
+
+		std::atomic<bool> start(false);
+		std::atomic<bool> snapshot_valid(true);
+
+		std::vector<std::thread> writers;
+		writers.reserve(uav_count);
+
+		/*
+		 * 每架无人机由一个独立写线程持续更新，
+		 * 模拟多个DDS状态回调并发进入缓存。
+		 */
+		for (UavId uav_id = 1;
+			uav_id <= uav_count;
+			++uav_id)
+		{
+			writers.emplace_back(
+				[&cache,
+				&start,
+				uav_id,
+				final_timestamp]()
+			{
+				waitForStart(start);
+
+				for (
+					TimestampMs timestamp_ms = 2;
+					timestamp_ms <=
+					final_timestamp;
+					++timestamp_ms
+					)
+				{
+					cache.update(
+						makeState(
+							uav_id,
+							timestamp_ms
+						)
+					);
+				}
+			}
+			);
+		}
+
+		std::vector<std::thread> snapshot_readers;
+		snapshot_readers.reserve(snapshot_reader_count);
+
+		for (unsigned int reader_index = 0;
+			reader_index < snapshot_reader_count;
+			++reader_index)
+		{
+			snapshot_readers.emplace_back(
+				[&cache,
+				&start,
+				&snapshot_valid,
+				uav_count,
+				final_timestamp,
+				snapshot_iterations]()
+			{
+				waitForStart(start);
+
+				for (
+					unsigned int iteration = 0;
+					iteration <
+					snapshot_iterations;
+					++iteration
+					)
+				{
+					const std::vector<
+						UavStateSnapshotEntry
+					> snapshot =
+						cache.readSnapshot(
+							final_timestamp
+						);
+
+					if (snapshot.size() !=
+						uav_count)
+					{
+						snapshot_valid.store(
+							false
+						);
+
+						return;
+					}
+
+					for (
+						std::size_t index = 0;
+						index < snapshot.size();
+						++index
+						)
+					{
+						const UavStateSnapshotEntry&
+							entry =
+							snapshot[
+								index
+							];
+
+						const UavId expected_id =
+							static_cast<UavId>(
+								index + 1
+								);
+
+						const double expected_east =
+							static_cast<double>(
+								entry.state.
+								timestamp_ms
+								) * 0.5;
+
+						const double expected_north =
+							-static_cast<double>(
+								entry.state.
+								timestamp_ms
+								) * 0.25;
+
+						/*
+						 * 状态时间戳可能因写线程推进而不同，
+						 * 但同一条记录的字段必须来自同一次更新。
+						 */
+						if (
+							entry.state.uav_id !=
+							expected_id ||
+							entry.status !=
+							StateReadStatus::
+							Fresh ||
+							!nearlyEqual(
+								entry.state.
+								position.
+								east_m,
+								expected_east
+							) ||
+							!nearlyEqual(
+								entry.state.
+								position.
+								north_m,
+								expected_north
+							)
+							)
+						{
+							snapshot_valid.store(
+								false
+							);
+
+							return;
+						}
+					}
+				}
+			}
+			);
+		}
+
+		start.store(true);
+
+		for (std::thread& writer : writers)
+		{
+			writer.join();
+		}
+
+		for (std::thread& reader : snapshot_readers)
+		{
+			reader.join();
+		}
+
+		/*
+		 * 所有写线程结束后，再检查一次最终快照，
+		 * 每架无人机都必须到达final_timestamp。
+		 */
+		const std::vector<UavStateSnapshotEntry> final_snapshot =
+			cache.readSnapshot(final_timestamp);
+
+		bool final_snapshot_valid =
+			final_snapshot.size() == uav_count;
+
+		for (const UavStateSnapshotEntry& entry : final_snapshot)
+		{
+			final_snapshot_valid =
+				final_snapshot_valid &&
+				entry.status ==
+				StateReadStatus::Fresh &&
+				entry.state.timestamp_ms ==
+				final_timestamp;
+		}
+
+		return
+			snapshot_valid.load() &&
+			final_snapshot_valid;
+	}
+
+	/**
 	 * @brief 输出单个并发测试结果。
 	 */
 	bool checkCase(
@@ -404,6 +622,14 @@ int main()
 		checkCase(
 			"Concurrent readers observe consistent states",
 			testConcurrentReadersAndWriter(),
+			passed_count
+		) &&
+		all_passed;
+
+	all_passed =
+		checkCase(
+			"Concurrent snapshots remain internally consistent",
+			testConcurrentSnapshotsAndWriters(),
 			passed_count
 		) &&
 		all_passed;

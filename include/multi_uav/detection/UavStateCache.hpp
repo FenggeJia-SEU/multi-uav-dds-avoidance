@@ -16,6 +16,9 @@ namespace multi_uav
 		 */
 		enum class StateUpdateStatus
 		{
+			// 状态包含NaN或无穷数值，拒绝写入缓存。
+			InvalidState,
+
 			// 首次收到该无人机的状态。
 			Inserted,
 
@@ -45,6 +48,20 @@ namespace multi_uav
 
 			// 状态时间戳晚于当前系统时间。
 			FutureTimestamp
+		};
+
+		/**
+         * @brief 原子状态快照中的单架无人机记录。
+         *
+         * state保存加锁时刻复制出的状态，
+         * status表示该状态相对于指定now_ms的新鲜度。
+         */
+		struct UavStateSnapshotEntry
+		{
+			core::UavState state;
+
+			StateReadStatus status =
+				StateReadStatus::NotFound;
 		};
 
 		/**
@@ -130,6 +147,17 @@ namespace multi_uav
              * 仍然需要通过readFresh进行检查。
              */
 			std::vector<core::UavId> knownUavIds() const;
+
+			/**
+             * @brief 在一次加锁期间复制全部无人机状态。
+             *
+             * 返回结果按照uav_id升序排列。每条记录的状态和
+             * 新鲜度均基于同一个缓存时刻和同一个now_ms计算，
+             * 避免批量检测过程中被并发更新打断。
+             */
+			std::vector<UavStateSnapshotEntry> readSnapshot(
+				core::TimestampMs now_ms
+			) const;
 
 		private:
 			/**

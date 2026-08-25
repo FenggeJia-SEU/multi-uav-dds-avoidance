@@ -310,7 +310,10 @@ if(BUILD_TESTING)
         COMMAND uav_state_snapshot_tests
     )
 
-    # Avoidance planner tests.
+    # --------------------------------------------------------
+    # Avoidance planner tests
+    # --------------------------------------------------------
+
     add_executable(
         test_avoidance
         tests/test_avoidance.cpp
@@ -392,17 +395,45 @@ if(BUILD_TESTING)
         multi_uav_avoidance
     )
 
-    # Keep generated trajectory logs in the build tree so CTest does not
-    # modify the source working tree.
+    # Keep generated trajectory logs in the build tree so CTest
+    # does not modify the source working tree.
     set(
         CLOSED_LOOP_LOG_DIR
         "${CMAKE_CURRENT_BINARY_DIR}/closed_loop_logs"
     )
+
     file(MAKE_DIRECTORY "${CLOSED_LOOP_LOG_DIR}")
 
     add_test(
         NAME test_orca_closed_loop
         COMMAND test_orca_closed_loop "${CLOSED_LOOP_LOG_DIR}"
+    )
+
+    # Delay-compensation evaluation tests.
+    add_executable(
+        delay_compensation_evaluation_tests
+        tests/DelayCompensationEvaluationTests.cpp
+        src/detection/ConflictDetectionService.cpp
+        src/detection/ConstantVelocityStateProjector.cpp
+        src/detection/CpaConflictDetector.cpp
+        src/detection/UavStateCache.cpp
+    )
+
+    target_include_directories(
+        delay_compensation_evaluation_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        delay_compensation_evaluation_tests
+        PRIVATE
+        Threads::Threads
+    )
+
+    add_test(
+        NAME delay_compensation_evaluation_tests
+        COMMAND delay_compensation_evaluation_tests
     )
 
 endif()
