@@ -53,8 +53,18 @@ visualization/plot_replay.py                                       3D 轨迹回放脚
 tests/test_mock_logger.cpp                                         单元测试脚本：验证 Mock 状态生成、300 条数据生成及 20 字段 CSV 正确落盘
 
 ## 4. 关键修改与重构日志（Change Log）
-[2026-08-25] 架构重构与 Review 意见彻底修补
+[2026-08-25] 监控统计扩展、异常边界防护与冲突可视化增强（本次更新）
+  Metrics 评估逻辑增强：
+    - 在 PerformanceMetrics 中规范并扩充 total_records、total_conflicts、max_compute_time_ms 及 avg_compute_time_ms 等核心统计指标。
+    - 增加 MetricsCalculator 防除以零保护，处理历史数据为空等极端边界情况。
+  单元测试断言与健壮性验证：
+    - test_mock_logger.cpp 中引入 cassert 断言校验机制，确保自动化测试流程可被检测。
+    - 增加 test_robustness() 自动化边界测试函数，覆盖空数据计算防御、未初始化 Logger 写入安全及极限边界值更新逻辑。
+  Python 3D 回放与容错能力增强：
+    - 冲突高亮渲染：plot_replay.py 新增对 conflict != 0 状态点的红色散点高亮渲染，直观定位冲突发生位置。
+    - 异常数据优雅容错：增加 try-except 容错与空文件/缺失文件校验，应对文件不存在或零字节空白文件时优雅提示退出，防止 Python 未捕获异常崩溃。
 
+[2026-08-25] 架构重构与 Review 意见彻底修补
 基础数据结构与项目 Core 解耦对齐（修改项）：
   重构 UAVStatus，将独立定义的位置/速度字段改为直接组合复用 multi_uav::core::UavState 和 core::Position3D。
   避免后续真实 DDS 消息接入时重复数据拷贝，消除公共字段不同步的隐患。
@@ -72,13 +82,17 @@ CTest 测试注册补全（修改项）：
   MetricsCalculator 控制台输出增加 [MOCK PLACEHOLDER] 显式标注，防止与真实 DDS 通信统计混淆。
 
 ## 5. 当前测试与验证状态
-编译与构建：VS2017 / Visual Studio 2022 Debug (v140/v143) 构建无 error/warning。
-CTest 自动化测试：
-  运行命令：ctest --output-on-failure
-  验证结果：test_mock_logger 顺利运行并通过，可稳定生成 300 条符合 20 字段规范的轨迹 Mock 日志。
-3D 轨迹回放验证：
+编译与构建：VS2022 (MSVC / CMake Debug v143) 构建无 error/warning。
+CTest 与单元断言测试：
+  运行命令：cmake --build . --target test_mock_logger 并在 build 目录下执行 .\Debug\test_mock_logger.exe
+  验证结果：test_mock_logger 正常运行，[1/3]~[3/3] 验证流程及 [PASS] 边界防御断言全部成功通过。
+3D 轨迹回放与冲突渲染验证：
   运行命令：python visualization/plot_replay.py mock_uav_status.csv
-  验证结果：成功解析 20 字段 CSV，并渲染出清晰带有起点/终点标记的三维螺旋飞行轨迹图。
+  验证结果：成功解析 20 字段 CSV，渲染三维飞行轨迹，并在第 50 帧处精准高亮显示红色冲突预警点。
+异常边界容错验证：
+  运行命令：分别传入缺失文件 not_found.csv 及零字节空文件 empty.csv
+  验证结果：脚本精准捕获异常并输出清晰提示，未发生崩溃。
+
 
 ## 6. 与其他模块对接接口规范
 通信/避障/冲突检测模块在与本模块对接时请遵循以下规则：
@@ -89,9 +103,10 @@ DDS 状态转监控状态：从 DDS 收到 UAV_STATE 后直接赋值给 UAVStatus::state (multi_u
 
 日志落地：监控线程调用 CsvLogger::logStatus(status) 落地，该函数内部具备 std::mutex 线程锁，保证并发调用安全。
 
+
 ## 7. 下一阶段接续计划（TODOs）
+[x] 冲突高亮渲染：在 Python 3D 轨迹回放脚本中添加逻辑，当检测到 conflict != 0 时自动将轨迹点标记为红色预警点。（已完成）
+
 [ ] 通信接口替换：合并主分支后，在 main.cpp 或监控节点中将 MockProvider 替换为真实 ZRDDS 订阅回调。
 
 [ ] 真实 Metrics 统计：将 MetricsCalculator 中的时延与丢包率计算接入真实 DDS 序列号与高精度时间戳统计。
-
-[ ] 冲突高亮渲染：在 Python 3D 轨迹回放脚本中添加逻辑，当检测到 conflict != 0 时自动将轨迹点标记为红色预警点。
