@@ -231,15 +231,15 @@ int main()
 			const bool has_compensated_result =
 				report.self_state_status ==
 				StateReadStatus::Fresh &&
-				report.conflict_results.size() == 1;
+				report.peer_evaluations.size() == 1;
 
 			double compensated_tcpa_s = -1.0;
 
 			if (has_compensated_result)
 			{
 				compensated_tcpa_s =
-					report.conflict_results.
-					front().tcpa_s;
+					report.peer_evaluations.front().
+					conflict_result.tcpa_s;
 			}
 
 			const double compensated_error_s =
@@ -289,7 +289,7 @@ int main()
 			stale_boundary_valid =
 				report.self_state_status ==
 				StateReadStatus::Stale &&
-				report.conflict_results.empty();
+				report.peer_evaluations.empty();
 
 			std::cout
 				<< "N/A"
@@ -429,7 +429,7 @@ int main()
 		const bool has_compensated_result =
 			report.self_state_status ==
 			StateReadStatus::Fresh &&
-			report.conflict_results.size() == 1;
+			report.peer_evaluations.size() == 1;
 
 		double compensated_tcpa_s = -1.0;
 		double compensated_dcpa_m = -1.0;
@@ -437,12 +437,12 @@ int main()
 		if (has_compensated_result)
 		{
 			compensated_tcpa_s =
-				report.conflict_results.
-				front().tcpa_s;
+				report.peer_evaluations.front().
+				conflict_result.tcpa_s;
 
 			compensated_dcpa_m =
-				report.conflict_results.
-				front().dcpa_3d_m;
+				report.peer_evaluations.front().
+				conflict_result.dcpa_3d_m;
 		}
 
 		/*

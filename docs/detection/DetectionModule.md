@@ -44,10 +44,13 @@ Fresh / Stale / FutureTimestamp 分类
 多无人机 CPA 冲突检测
         |
         v
-ConflictResult
+PeerConflictEvaluation
+（原始时间戳 + 对齐状态 + ConflictResult）
         |
-        v
-等待通信模块转换为 COLLISION_ALERT
+        +----------------------+
+        |                      |
+        v                      v
+避障模块输入              COLLISION_ALERT转换
 ```
 
 ## 3. 主要代码
@@ -59,7 +62,8 @@ ConflictResult
 | `UavStateCache` | 保存每架无人机的最新状态，处理重复、乱序、新鲜度和并发访问 |
 | `UavStateValidation.hpp` | 检查状态编号、时间戳、位置和速度是否有效 |
 | `ConstantVelocityStateProjector` | 将不同来源时刻的状态投影到统一检测时刻 |
-| `ConflictDetectionService` | 从状态快照中读取本机和其他无人机，批量执行冲突检测 |
+| `ConflictDetectionService` | 从原子状态快照中批量检测，并输出统一时间基准的本机状态和对方检测结果 |
+| `PeerConflictEvaluation` | 将对方原始来源时间戳、对齐后的状态和对应`ConflictResult`绑定输出 |
 
 ## 4. 坐标、单位和时间约定
 
@@ -212,6 +216,34 @@ projected_position = original_position + velocity * delta_t_s
 
 若目标时刻早于状态来源时间，投影会被拒绝。
 
+### 10.1 检测结果与对齐状态绑定
+
+`ConflictDetectionService`返回以下统一时间基准信息：
+
+- `evaluation_timestamp_ms`：本次检测周期的统一时刻；
+- `self_source_timestamp_ms`：本机状态的原始来源时间；
+- `aligned_self_state`：投影到检测时刻的本机状态；
+- `PeerConflictEvaluation.peer_source_timestamp_ms`：
+  对方状态的原始来源时间；
+- `PeerConflictEvaluation.aligned_peer_state`：
+  投影到检测时刻的对方状态；
+- `PeerConflictEvaluation.conflict_result`：
+  使用上述本机和对方对齐状态计算得到的冲突结果。
+
+`aligned_peer_state`和`conflict_result`属于不可拆分的同一次检测输出。
+避障模块不得在收到`conflict_result`后重新读取`UavStateCache`，
+否则可能混用不同状态快照或不同时间基准的数据。
+
+对方状态年龄应通过以下方式计算：
+
+```text
+state_age_s =
+    (evaluation_timestamp_ms - peer_source_timestamp_ms) / 1000.0
+```
+
+不得使用`aligned_peer_state.timestamp_ms`计算消息年龄，
+因为对齐后的时间戳已经等于`evaluation_timestamp_ms`。
+
 ## 11. 对称时延补偿评估
 
 ### 11.1 场景设置
@@ -296,7 +328,8 @@ projected_position = original_position + velocity * delta_t_s
 
 1. `cpa_conflict_detector_tests`：CPA 基础、交叉、追越和垂直间隔场景；
 2. `uav_state_cache_tests`：插入、更新、重复、乱序和状态新鲜度；
-3. `conflict_detection_service_tests`：多无人机批量检测和异常状态跳过；
+3. `conflict_detection_service_tests`：多无人机批量检测、异常状态跳过、
+   对齐状态与冲突结果绑定，以及检测报告快照不可变性；
 4. `state_time_alignment_tests`：恒速时间投影；
 5. `uav_state_cache_concurrency_tests`：并发读写和并发快照一致性；
 6. `detection_robustness_tests`：非法配置、NaN、无穷值、相同编号和量纲检查；
@@ -312,7 +345,9 @@ projected_position = original_position + velocity * delta_t_s
 - 非法浮点数；
 - 并发访问；
 - 同一周期状态一致性；
-- 延迟补偿前后误差对比。
+- 延迟补偿前后误差对比；
+- 对齐状态与冲突结果的一一绑定；
+- 检测报告返回后不受缓存后续更新影响。
 
 ## 15. DDS 集成要求
 
@@ -329,7 +364,13 @@ projected_position = original_position + velocity * delta_t_s
 9. 非法状态应记录日志，不得覆盖缓存中的有效状态；
 10. `ConflictResult` 由告警层转换为 `COLLISION_ALERT`；
 11. `conflict=false` 的结果仍需保留，以便告警层生成解除消息；
-12. DDS QoS 的 Deadline、Lifespan 和 Liveliness 不能替代业务层状态新鲜度检查。
+12. DDS QoS 的 Deadline、Lifespan 和 Liveliness 不能替代业务层状态新鲜度检查；
+13. 避障模块应使用`report.aligned_self_state`作为本机状态；
+14. 每个邻机输入必须同时使用同一个`PeerConflictEvaluation`中的
+    `aligned_peer_state`和`conflict_result`；
+15. 避障模块不得为了补充状态而重新读取`UavStateCache`；
+16. 通信状态年龄应根据`evaluation_timestamp_ms`和
+    `peer_source_timestamp_ms`计算。
 
 ## 16. 当前完成情况和下一阶段
 
