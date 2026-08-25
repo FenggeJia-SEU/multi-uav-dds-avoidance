@@ -2,12 +2,14 @@
   "configurations": [
     {
       "name": "x64-Debug-v140-ZRDDS",
-      "generator": "Visual Studio 17 2022 Win64",
+      "generator": "Visual Studio 15 2017 Win64",
       "configurationType": "Debug",
-      "inheritEnvironments": [ "msvc_x64" ],
+      "inheritEnvironments": [
+        "msvc_x64_x64"
+      ],
       "buildRoot": "${projectDir}\\out\\build\\${name}",
       "installRoot": "${projectDir}\\out\\install\\${name}",
-      "cmakeCommandArgs": "-DENABLE_ZRDDS=ON",
+      "cmakeCommandArgs": "-T v140 -DENABLE_ZRDDS=ON",
       "buildCommandArgs": "-m -v:minimal",
       "ctestCommandArgs": ""
     }

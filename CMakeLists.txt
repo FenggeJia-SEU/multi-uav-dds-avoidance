@@ -14,7 +14,7 @@ option(
     OFF
 )
 
-# ¥¥Ω®µ±«∞Ω◊∂Œµƒ÷˜≥Ã–Ú°£
+# ÂàõÂª∫ÂΩìÂâçÈò∂ÊÆµÁöÑ‰∏ªÁ®ãÂ∫è„ÄÇ
 add_executable(multi_uav_dds
     apps/main.cpp
     src/communication/MockCommunication.cpp
@@ -27,12 +27,14 @@ target_include_directories(
     multi_uav_dds
     PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
 )
 
 # Pure avoidance algorithm library. It has no DDS/ZRDDS dependency.
 add_library(
     multi_uav_avoidance
     STATIC
+    src/avoidance/AvoidanceService.cpp
     src/avoidance/StopOnConflictPlanner.cpp
     src/avoidance/ApfPlanner.cpp
     src/avoidance/VelocityObstaclePlanner.cpp
@@ -46,10 +48,36 @@ target_include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+# Transport-neutral application orchestration layer.
+add_library(
+    multi_uav_application
+    STATIC
+    src/application/AvoidanceApplication.cpp
+)
+
+target_include_directories(
+    multi_uav_application
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(
+    multi_uav_application
+    PUBLIC
+    multi_uav_avoidance
+)
+
 # ------------------------------------------------------------
 # ZRDDS 2.5.0 configuration
 # ------------------------------------------------------------
 if(ENABLE_ZRDDS)
+
+    target_sources(
+        multi_uav_dds
+        PRIVATE
+        dds/generated/UavState.cpp
+        dds/generated/UavStateTypeSupport.cpp
+    )
 
     # The currently installed package is Windows x64 with VS2015 libraries.
     if(NOT WIN32)
@@ -61,12 +89,12 @@ if(ENABLE_ZRDDS)
     endif()
 
     # Read the ZRDDS installation location from the Windows environment.
-    if("$ENV{ZRDDS_HOME}" STREQUAL "")
-        message(FATAL_ERROR
-            "ZRDDS_HOME is not set. "
-            "Expected: D:/ZRDDS/ZRDDS-2.5.0"
-        )
-    endif()
+   if("$ENV{ZRDDS_HOME}" STREQUAL "")
+       message(FATAL_ERROR
+           "ZRDDS_HOME is not set. "
+           "Set it to your ZRDDS 2.5.0 installation root."
+       )
+   endif()
 
     file(
         TO_CMAKE_PATH
@@ -139,15 +167,17 @@ if(ENABLE_ZRDDS)
     )
 
     add_custom_command(
-        TARGET multi_uav_dds
-        POST_BUILD
-        COMMAND
-            ${CMAKE_COMMAND} -E copy_if_different
-            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
-            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
-            "$<TARGET_FILE_DIR:multi_uav_dds>"
-        COMMENT
-            "Copying ZRDDS runtime DLLs"
+       TARGET multi_uav_dds
+       POST_BUILD
+       COMMAND
+           ${CMAKE_COMMAND} -E copy_if_different
+           "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+           "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+           "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
+           "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
+           "$<TARGET_FILE_DIR:multi_uav_dds>"
+       COMMENT
+           "Copying ZRDDS runtime DLLs"
     )
 
     message(STATUS "ZRDDS support enabled")
@@ -163,13 +193,13 @@ include(CTest)
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
 
-    # º‡øÿƒ£øÈ Mock Logger ≤‚ ‘
+    # ÁõëÊéßÊ®°Âùó Mock Logger ÊµãËØï
     add_executable(test_mock_logger
         tests/test_mock_logger.cpp
         src/monitoring/csv_logger.cpp
     )
 
-    # ∞¸∫¨Õ∑Œƒº˛¬∑æ∂
+    # ÂåÖÂê´Â§¥Êñá‰ª∂Ë∑ØÂæÑ
     target_include_directories(
         test_mock_logger 
         PRIVATE 
@@ -350,6 +380,43 @@ if(BUILD_TESTING)
     )
 
     add_executable(
+        test_avoidance_service
+        tests/test_avoidance_service.cpp
+        src/detection/ConflictDetectionService.cpp
+        src/detection/ConstantVelocityStateProjector.cpp
+        src/detection/CpaConflictDetector.cpp
+        src/detection/UavStateCache.cpp
+    )
+
+    target_link_libraries(
+        test_avoidance_service
+        PRIVATE
+        multi_uav_avoidance
+        Threads::Threads
+    )
+
+    add_test(
+        NAME test_avoidance_service
+        COMMAND test_avoidance_service
+    )
+
+    add_executable(
+        test_avoidance_application
+        tests/test_avoidance_application.cpp
+    )
+
+    target_link_libraries(
+        test_avoidance_application
+        PRIVATE
+        multi_uav_application
+    )
+
+    add_test(
+        NAME test_avoidance_application
+        COMMAND test_avoidance_application
+    )
+
+    add_executable(
         test_orca
         tests/test_orca.cpp
     )
@@ -455,7 +522,7 @@ if(BUILD_TESTING)
         COMMAND delay_compensation_evaluation_tests
     )
 	    # --------------------------------------------------------
-    # »∑∂®–‘‘À∂Ø—ßƒ£ƒ‚∆˜≤‚ ‘
+    # Á°ÆÂÆöÊÄßËøêÂä®Â≠¶Ê®°ÊãüÂô®ÊµãËØï
     # --------------------------------------------------------
 
     add_executable(
