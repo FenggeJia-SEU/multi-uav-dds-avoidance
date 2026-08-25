@@ -33,3 +33,55 @@ target_include_directories(
     PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+
+# Pure avoidance algorithm library. It has no DDS/ZRDDS dependency.
+add_library(
+    multi_uav_avoidance
+    STATIC
+    src/avoidance/StopOnConflictPlanner.cpp
+    src/avoidance/ApfPlanner.cpp
+    src/avoidance/VelocityObstaclePlanner.cpp
+    src/avoidance/OrcaPlanner.cpp
+    src/avoidance/DelayAwareOrcaPlanner.cpp
+)
+
+target_include_directories(
+    multi_uav_avoidance
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+enable_testing()
+
+add_executable(test_avoidance tests/test_avoidance.cpp)
+target_link_libraries(test_avoidance PRIVATE multi_uav_avoidance)
+add_test(NAME test_avoidance COMMAND test_avoidance)
+
+add_executable(test_orca tests/test_orca.cpp)
+target_link_libraries(test_orca PRIVATE multi_uav_avoidance)
+add_test(NAME test_orca COMMAND test_orca)
+
+add_executable(test_delay_aware_orca tests/test_delay_aware_orca.cpp)
+target_link_libraries(test_delay_aware_orca PRIVATE multi_uav_avoidance)
+add_test(NAME test_delay_aware_orca COMMAND test_delay_aware_orca)
+
+add_executable(test_orca_invariants tests/test_orca_invariants.cpp)
+target_link_libraries(test_orca_invariants PRIVATE multi_uav_avoidance)
+target_include_directories(
+    test_orca_invariants
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/avoidance
+)
+add_test(NAME test_orca_invariants COMMAND test_orca_invariants)
+
+add_executable(test_orca_closed_loop tests/test_orca_closed_loop.cpp)
+target_link_libraries(test_orca_closed_loop PRIVATE multi_uav_avoidance)
+
+# The closed-loop executable accepts its log directory as argv[1]. Keep all
+# generated CSV trajectories in the build tree so CTest never dirties source.
+set(CLOSED_LOOP_LOG_DIR "${CMAKE_CURRENT_BINARY_DIR}/closed_loop_logs")
+file(MAKE_DIRECTORY "${CLOSED_LOOP_LOG_DIR}")
+add_test(
+    NAME test_orca_closed_loop
+    COMMAND test_orca_closed_loop "${CLOSED_LOOP_LOG_DIR}"
+)
