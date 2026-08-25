@@ -32,6 +32,7 @@ target_include_directories(
 add_library(
     multi_uav_avoidance
     STATIC
+    src/avoidance/AvoidanceService.cpp
     src/avoidance/StopOnConflictPlanner.cpp
     src/avoidance/ApfPlanner.cpp
     src/avoidance/VelocityObstaclePlanner.cpp
@@ -328,6 +329,27 @@ if(BUILD_TESTING)
     add_test(
         NAME test_avoidance
         COMMAND test_avoidance
+    )
+
+    add_executable(
+        test_avoidance_service
+        tests/test_avoidance_service.cpp
+        src/detection/ConflictDetectionService.cpp
+        src/detection/ConstantVelocityStateProjector.cpp
+        src/detection/CpaConflictDetector.cpp
+        src/detection/UavStateCache.cpp
+    )
+
+    target_link_libraries(
+        test_avoidance_service
+        PRIVATE
+        multi_uav_avoidance
+        Threads::Threads
+    )
+
+    add_test(
+        NAME test_avoidance_service
+        COMMAND test_avoidance_service
     )
 
     add_executable(
