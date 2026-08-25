@@ -178,6 +178,125 @@ int main()
 
 	{
 		avoidance::AvoidancePlanningContext input = context(
+			1, 0.0, 0.0, velocity(1.0, 0.0), velocity(3.0, 1.0));
+		detail::OrcaSolveDiagnostics diagnostics;
+		const core::AvoidanceCommand command = solve(
+			input, parameters(8.0, 0.1, 8.0),
+			std::vector<double>(), diagnostics);
+		ok = check(!command.active && !diagnostics.used_progress_bias,
+			"no conflict never activates progress bias") && ok;
+		ok = check(command.desired_velocity.east_mps == 3.0 &&
+			command.desired_velocity.north_mps == 1.0,
+			"no conflict preserves preferred velocity exactly") && ok;
+	}
+
+	{
+		avoidance::AvoidancePlanningContext a = context(
+			1, -25.0, 0.0, velocity(3.0, 0.0), velocity(5.0, 0.0));
+		a.neighbors.push_back(neighbor(
+			1, state(2, 25.0, 0.0, velocity(-3.0, 0.0))));
+		avoidance::AvoidancePlanningContext b = context(
+			2, 25.0, 0.0, velocity(-3.0, 0.0), velocity(-5.0, 0.0));
+		b.neighbors.push_back(neighbor(
+			2, state(1, -25.0, 0.0, velocity(3.0, 0.0))));
+		detail::OrcaSolveDiagnostics a_diagnostics;
+		detail::OrcaSolveDiagnostics b_diagnostics;
+		const core::AvoidanceCommand a_command = solve(
+			a, parameters(8.0, 0.1, 8.0),
+			std::vector<double>(1, 3.0), a_diagnostics);
+		const core::AvoidanceCommand b_command = solve(
+			b, parameters(8.0, 0.1, 8.0),
+			std::vector<double>(1, 3.0), b_diagnostics);
+		ok = check(a_diagnostics.used_progress_bias &&
+			b_diagnostics.used_progress_bias,
+			"symmetric head-on triggers progress bias") && ok;
+		ok = check(a_command.desired_velocity.north_mps < 0.0 &&
+			b_command.desired_velocity.north_mps > 0.0,
+			"reciprocal UAVs receive complementary lateral motion") && ok;
+		ok = check(nearlyEqual(a_command.desired_velocity.east_mps,
+			-b_command.desired_velocity.east_mps) &&
+			nearlyEqual(a_command.desired_velocity.north_mps,
+			-b_command.desired_velocity.north_mps),
+			"symmetric progress bias remains reciprocal") && ok;
+		ok = check(a_diagnostics.fully_feasible &&
+			b_diagnostics.fully_feasible &&
+			allSatisfied(a_diagnostics.half_planes,
+				a_command.desired_velocity) &&
+			allSatisfied(b_diagnostics.half_planes,
+				b_command.desired_velocity),
+			"progress-biased head-on results satisfy half-planes") && ok;
+
+		avoidance::AvoidancePlanningContext rotated = context(
+			1, 0.0, -25.0, velocity(0.0, 3.0), velocity(0.0, 5.0));
+		rotated.neighbors.push_back(neighbor(
+			1, state(2, 0.0, 25.0, velocity(0.0, -3.0))));
+		detail::OrcaSolveDiagnostics rotated_diagnostics;
+		const core::AvoidanceCommand rotated_command = solve(
+			rotated, parameters(8.0, 0.1, 8.0),
+			std::vector<double>(1, 3.0), rotated_diagnostics);
+		ok = check(rotated_diagnostics.used_progress_bias,
+			"rotated symmetric case triggers progress bias") && ok;
+		ok = check(nearlyEqual(
+			rotated_command.desired_velocity.east_mps,
+			-a_command.desired_velocity.north_mps) &&
+			nearlyEqual(rotated_command.desired_velocity.north_mps,
+				a_command.desired_velocity.east_mps),
+			"progress-biased output rotates with the scenario") && ok;
+		ok = check(allSatisfied(rotated_diagnostics.half_planes,
+			rotated_command.desired_velocity),
+			"rotated progress-biased result satisfies half-plane") && ok;
+	}
+
+	{
+		avoidance::AvoidancePlanningContext input = context(
+			1, 0.0, 0.0, velocity(5.0, 0.0), velocity(5.0, 0.0));
+		input.neighbors.push_back(neighbor(
+			1, state(2, 40.0, 2.0, velocity(-5.0, 0.0))));
+		detail::OrcaSolveDiagnostics diagnostics;
+		const core::AvoidanceCommand command = solve(
+			input, parameters(8.0, 0.1, 8.0),
+			std::vector<double>(1, 3.0), diagnostics);
+		ok = check(command.active,
+			"asymmetric normal conflict remains active") && ok;
+		ok = check(!diagnostics.used_progress_bias,
+			"asymmetric normal conflict avoids unnecessary progress bias") && ok;
+		ok = check(allSatisfied(diagnostics.half_planes,
+			command.desired_velocity),
+			"asymmetric normal result satisfies half-plane") && ok;
+	}
+
+	{
+		avoidance::AvoidancePlanningContext input = context(
+			1, -25.0, 0.0, velocity(3.0, 0.0), velocity(5.0, 0.0));
+		input.neighbors.push_back(neighbor(
+			1, state(2, 12.5, -21.6506350946,
+				velocity(-1.5, 2.59807621135))));
+		input.neighbors.push_back(neighbor(
+			1, state(3, 12.5, 21.6506350946,
+				velocity(-1.5, -2.59807621135))));
+		detail::OrcaSolveDiagnostics first_diagnostics;
+		detail::OrcaSolveDiagnostics second_diagnostics;
+		const core::AvoidanceCommand first = solve(
+			input, parameters(8.0, 0.1, 8.0),
+			std::vector<double>(2, 3.0), first_diagnostics);
+		const core::AvoidanceCommand second = solve(
+			input, parameters(8.0, 0.1, 8.0),
+			std::vector<double>(2, 3.0), second_diagnostics);
+		ok = check(first_diagnostics.used_progress_bias,
+			"symmetric three-UAV convergence triggers progress bias") && ok;
+		ok = check(nearlyEqual(first.desired_velocity.east_mps,
+			second.desired_velocity.east_mps) &&
+			nearlyEqual(first.desired_velocity.north_mps,
+				second.desired_velocity.north_mps),
+			"three-UAV progress bias is deterministic") && ok;
+		ok = check(first_diagnostics.fully_feasible &&
+			allSatisfied(first_diagnostics.half_planes,
+				first.desired_velocity),
+			"three-UAV progress-biased result satisfies all half-planes") && ok;
+	}
+
+	{
+		avoidance::AvoidancePlanningContext input = context(
 			1, 0.0, 0.0, velocity(2.0, 0.0), velocity(2.0, 0.0));
 		input.neighbors.push_back(neighbor(
 			1, state(2, 8.0, 0.0, velocity(-2.0, 0.0))));

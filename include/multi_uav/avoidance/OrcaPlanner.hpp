@@ -21,6 +21,10 @@ namespace multi_uav
 			double time_horizon_s = 8.0;
 			double collision_time_step_s = 0.1;
 			double max_speed_mps = 8.0;
+			// Trigger a deterministic feasible re-solve when forward progress
+			// falls below this fraction of preferred horizontal speed.
+			double minimum_progress_ratio = 0.6;
+			double symmetry_break_lateral_speed_mps = 2.0;
 			double epsilon = 1.0e-6;
 		};
 

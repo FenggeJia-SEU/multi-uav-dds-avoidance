@@ -103,6 +103,10 @@ namespace multi_uav
 				parameters.collision_time_step_s =
 					config.collision_time_step_s;
 				parameters.max_speed_mps = config.max_speed_mps;
+				parameters.minimum_progress_ratio =
+					config.minimum_progress_ratio;
+				parameters.symmetry_break_lateral_speed_mps =
+					config.symmetry_break_lateral_speed_mps;
 				parameters.epsilon = config.epsilon;
 				return parameters;
 			}

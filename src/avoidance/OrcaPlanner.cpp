@@ -22,6 +22,8 @@ namespace multi_uav
 			const double kMaximumTimeS = 1.0e6;
 			const double kDefaultMaxSpeedMps = 8.0;
 			const double kMaximumSpeedMps = 1.0e4;
+			const double kDefaultMinimumProgressRatio = 0.6;
+			const double kDefaultSymmetryBreakLateralSpeedMps = 2.0;
 			const double kDefaultCombinedRadiusM = 3.0;
 			const double kMaximumCombinedRadiusM = 1.0e6;
 
@@ -79,6 +81,33 @@ namespace multi_uav
 				{
 					sanitized.max_speed_mps = std::min(
 						parameters.max_speed_mps,
+						kMaximumSpeedMps);
+				}
+
+				if (!std::isfinite(parameters.minimum_progress_ratio) ||
+					parameters.minimum_progress_ratio < 0.0)
+				{
+					sanitized.minimum_progress_ratio =
+						kDefaultMinimumProgressRatio;
+				}
+				else
+				{
+					sanitized.minimum_progress_ratio = std::min(
+						parameters.minimum_progress_ratio,
+						1.0);
+				}
+
+				if (!std::isfinite(
+						parameters.symmetry_break_lateral_speed_mps) ||
+					parameters.symmetry_break_lateral_speed_mps < 0.0)
+				{
+					sanitized.symmetry_break_lateral_speed_mps =
+						kDefaultSymmetryBreakLateralSpeedMps;
+				}
+				else
+				{
+					sanitized.symmetry_break_lateral_speed_mps = std::min(
+						parameters.symmetry_break_lateral_speed_mps,
 						kMaximumSpeedMps);
 				}
 				return sanitized;
@@ -597,6 +626,73 @@ namespace multi_uav
 				return lengthSquared(subtract(lhs, rhs)) <= epsilon * epsilon;
 			}
 
+			bool tryProgressBiasedSolution(
+				const std::vector<OrcaLine>& lines,
+				double horizontal_limit,
+				const Vec2& preferred,
+				const detail::OrcaSolveParameters& parameters,
+				Vec2& result)
+			{
+				const double preferred_speed = length(preferred);
+				if (lines.empty() || preferred_speed <= parameters.epsilon ||
+					parameters.minimum_progress_ratio <= 0.0 ||
+					parameters.symmetry_break_lateral_speed_mps <=
+						parameters.epsilon)
+				{
+					return false;
+				}
+
+				const Vec2 preferred_direction = scale(
+					preferred,
+					1.0 / preferred_speed);
+				const double original_forward = dot(
+					result,
+					preferred_direction);
+				if (original_forward + parameters.epsilon >=
+					parameters.minimum_progress_ratio * preferred_speed)
+				{
+					return false;
+				}
+
+				// Right is defined in the UAV's task frame, so this preference is
+				// deterministic and rotates with preferred velocity rather than with
+				// a fixed world axis. The ORCA half-planes remain unchanged.
+				Vec2 right_direction;
+				right_direction.east = preferred_direction.north;
+				right_direction.north = -preferred_direction.east;
+				const Vec2 biased_preferred = add(
+					preferred,
+					scale(
+						right_direction,
+						parameters.symmetry_break_lateral_speed_mps));
+				Vec2 candidate;
+				const std::size_t failed_line = solveLinearProgram(
+					lines,
+					horizontal_limit,
+					biased_preferred,
+					false,
+					parameters.epsilon,
+					candidate);
+				if (failed_line < lines.size() || !isFinite(candidate))
+				{
+					return false;
+				}
+
+				const double candidate_forward = dot(
+					candidate,
+					preferred_direction);
+				const double original_right = dot(result, right_direction);
+				const double candidate_right = dot(candidate, right_direction);
+				if (candidate_forward < -parameters.epsilon ||
+					candidate_right <= original_right + parameters.epsilon)
+				{
+					return false;
+				}
+
+				result = candidate;
+				return true;
+			}
+
 			Vec2 deterministicRecoveryVelocity(
 				const AvoidancePlanningContext& context,
 				const std::vector<detail::OrcaNeighborConstraintInput>& neighbors,
@@ -670,6 +766,7 @@ namespace multi_uav
 					diagnostics->half_planes.clear();
 					diagnostics->fully_feasible = true;
 					diagnostics->used_minimum_violation = false;
+					diagnostics->used_progress_bias = false;
 					diagnostics->max_constraint_violation = 0.0;
 					diagnostics->sanitized_epsilon = sanitized.epsilon;
 					diagnostics->sanitized_time_horizon_s =
@@ -768,6 +865,18 @@ namespace multi_uav
 							diagnostics->used_minimum_violation = true;
 						}
 					}
+					else if (tryProgressBiasedSolution(
+							lines,
+							horizontal_limit,
+							preferred,
+							sanitized,
+							result))
+					{
+						if (diagnostics != nullptr)
+						{
+							diagnostics->used_progress_bias = true;
+						}
+					}
 					command.active = !approximatelyEqual(
 						result,
 						preferred,
@@ -820,6 +929,10 @@ namespace multi_uav
 			parameters.time_horizon_s = config_.time_horizon_s;
 			parameters.collision_time_step_s = config_.collision_time_step_s;
 			parameters.max_speed_mps = config_.max_speed_mps;
+			parameters.minimum_progress_ratio =
+				config_.minimum_progress_ratio;
+			parameters.symmetry_break_lateral_speed_mps =
+				config_.symmetry_break_lateral_speed_mps;
 			parameters.epsilon = config_.epsilon;
 
 			std::vector<detail::OrcaNeighborConstraintInput> neighbors;

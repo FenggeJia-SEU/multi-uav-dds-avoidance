@@ -20,6 +20,8 @@ namespace multi_uav
 			double time_horizon_s = 8.0;
 			double collision_time_step_s = 0.1;
 			double max_speed_mps = 8.0;
+			double minimum_progress_ratio = 0.6;
+			double symmetry_break_lateral_speed_mps = 2.0;
 
 			double k_velocity_s = 0.25;
 			double k_state_age_mps = 1.0;

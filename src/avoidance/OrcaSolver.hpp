@@ -15,6 +15,8 @@ namespace multi_uav
 				double time_horizon_s = 0.0;
 				double collision_time_step_s = 0.0;
 				double max_speed_mps = 0.0;
+				double minimum_progress_ratio = 0.6;
+				double symmetry_break_lateral_speed_mps = 2.0;
 				double epsilon = 0.0;
 			};
 
@@ -38,6 +40,7 @@ namespace multi_uav
 				std::vector<OrcaHalfPlane> half_planes;
 				bool fully_feasible = true;
 				bool used_minimum_violation = false;
+				bool used_progress_bias = false;
 				double max_constraint_violation = 0.0;
 				double sanitized_epsilon = 0.0;
 				double sanitized_time_horizon_s = 0.0;
