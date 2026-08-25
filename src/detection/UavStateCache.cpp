@@ -1,4 +1,5 @@
 #include "multi_uav/detection/UavStateCache.hpp"
+#include "multi_uav/detection/UavStateValidation.hpp"
 #include <algorithm>
 #include <mutex>
 
@@ -6,6 +7,32 @@ namespace multi_uav
 {
 	namespace detection
 	{
+		/**
+		 * @brief 判断单个缓存状态相对于当前时间的新鲜度。
+		 *
+		 * 调用者必须确保状态已经从受保护的缓存中安全读取。
+		 */
+		StateReadStatus classifyState(
+			const core::UavState& state,
+			core::TimestampMs now_ms,
+			core::TimestampMs max_state_age_ms
+		)
+		{
+			if (state.timestamp_ms > now_ms)
+			{
+				return StateReadStatus::FutureTimestamp;
+			}
+
+			const core::TimestampMs state_age_ms =
+				now_ms - state.timestamp_ms;
+
+			if (state_age_ms > max_state_age_ms)
+			{
+				return StateReadStatus::Stale;
+			}
+
+			return StateReadStatus::Fresh;
+		}
 
 		UavStateCache::UavStateCache(
 			const UavStateCacheConfig& config
@@ -18,6 +45,15 @@ namespace multi_uav
 			const core::UavState& state
 		)
 		{
+			/*
+             * 无效数值不允许进入共享缓存。
+             * 校验只读取传入参数，不需要持有缓存锁。
+             */
+			if (!hasFiniteKinematics(state))
+			{
+				return StateUpdateStatus::InvalidState;
+			}
+
 			std::lock_guard<std::mutex> lock(mutex_);
 
 			const auto existing =
@@ -71,28 +107,20 @@ namespace multi_uav
 				return StateReadStatus::NotFound;
 			}
 
-			const core::UavState& state =
-				existing->second;
+			const StateReadStatus status =
+				classifyState(
+					existing->second,
+					now_ms,
+					config_.max_state_age_ms
+				);
 
-			/*
-			 * 先判断未来时间戳，避免无符号整数相减时发生下溢。
-			 */
-			if (state.timestamp_ms > now_ms)
+			if (status != StateReadStatus::Fresh)
 			{
-				return StateReadStatus::FutureTimestamp;
-			}
-
-			const core::TimestampMs state_age_ms =
-				now_ms - state.timestamp_ms;
-
-			if (state_age_ms >
-				config_.max_state_age_ms)
-			{
-				return StateReadStatus::Stale;
+				return status;
 			}
 
 			// 只有Fresh状态才复制给调用方。
-			out_state = state;
+			out_state = existing->second;
 
 			return StateReadStatus::Fresh;
 		}
@@ -136,6 +164,55 @@ namespace multi_uav
 			);
 
 			return uav_ids;
+
+		}
+
+		std::vector<UavStateSnapshotEntry>
+			UavStateCache::readSnapshot(
+				core::TimestampMs now_ms
+			) const
+		{
+			/*
+			 * 从开始遍历到全部状态复制完成始终持有同一把锁，
+			 * 因此返回值代表缓存的同一个一致时刻。
+			 */
+			std::lock_guard<std::mutex> lock(mutex_);
+
+			std::vector<UavStateSnapshotEntry> snapshot;
+
+			snapshot.reserve(latest_states_.size());
+
+			for (const auto& state_entry : latest_states_)
+			{
+				UavStateSnapshotEntry snapshot_entry;
+
+				snapshot_entry.state = state_entry.second;
+
+				snapshot_entry.status =
+					classifyState(
+						state_entry.second,
+						now_ms,
+						config_.max_state_age_ms
+					);
+
+				snapshot.push_back(snapshot_entry);
+			}
+
+			std::sort(
+				snapshot.begin(),
+				snapshot.end(),
+				[](
+					const UavStateSnapshotEntry& first,
+					const UavStateSnapshotEntry& second
+					)
+			{
+				return
+					first.state.uav_id <
+					second.state.uav_id;
+			}
+			);
+
+			return snapshot;
 		}
 	} // namespace detection
 } // namespace multi_uav
