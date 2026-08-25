@@ -1,24 +1,20 @@
-# 设置项目支持的最低 CMake 版本。
-# Visual Studio 2017 自带的 CMake 版本较旧，因此使用 3.8。
+# Minimum CMake version compatible with the project's Visual Studio 2017 setup.
 cmake_minimum_required(VERSION 3.8)
 
-# 定义项目名称，并声明项目使用 C++。
 project(multi_uav_dds LANGUAGES CXX)
 
-# 统一使用 C++14，以兼容 VS2017 和 ZRDDS VS2015/VS2017 开发包。
+# Keep compatibility with Visual Studio 2017 and the ZRDDS VS2015/VS2017 libraries.
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# 控制是否编译真实的 ZRDDS 通信适配器。
-# 当前阶段先使用 Mock 通信，因此默认关闭。
 option(
     ENABLE_ZRDDS
     "Enable native ZRDDS adapter"
-    OFF
+    ON
 )
 
-# 创建当前阶段的主程序。
+# Main application target.
 add_executable(
     multi_uav_dds
     apps/main.cpp
@@ -26,8 +22,6 @@ add_executable(
     src/detection/CpaConflictDetector.cpp
 )
 
-# 将公共头文件目录提供给当前程序。
-# 这样源代码可以使用 multi_uav/core/Types.hpp 的形式引用头文件。
 target_include_directories(
     multi_uav_dds
     PRIVATE
@@ -51,37 +45,315 @@ target_include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
-enable_testing()
+# ------------------------------------------------------------
+# ZRDDS 2.5.0 configuration
+# ------------------------------------------------------------
+if(ENABLE_ZRDDS)
 
-add_executable(test_avoidance tests/test_avoidance.cpp)
-target_link_libraries(test_avoidance PRIVATE multi_uav_avoidance)
-add_test(NAME test_avoidance COMMAND test_avoidance)
+    # The currently installed package is Windows x64 with VS2015 libraries.
+    if(NOT WIN32)
+        message(FATAL_ERROR "ZRDDS is currently configured only for Windows.")
+    endif()
 
-add_executable(test_orca tests/test_orca.cpp)
-target_link_libraries(test_orca PRIVATE multi_uav_avoidance)
-add_test(NAME test_orca COMMAND test_orca)
+    if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        message(FATAL_ERROR "ZRDDS requires the x64 build configuration.")
+    endif()
 
-add_executable(test_delay_aware_orca tests/test_delay_aware_orca.cpp)
-target_link_libraries(test_delay_aware_orca PRIVATE multi_uav_avoidance)
-add_test(NAME test_delay_aware_orca COMMAND test_delay_aware_orca)
+    # Read the ZRDDS installation location from the Windows environment.
+    if("$ENV{ZRDDS_HOME}" STREQUAL "")
+        message(FATAL_ERROR
+            "ZRDDS_HOME is not set. "
+            "Expected: D:/ZRDDS/ZRDDS-2.5.0"
+        )
+    endif()
 
-add_executable(test_orca_invariants tests/test_orca_invariants.cpp)
-target_link_libraries(test_orca_invariants PRIVATE multi_uav_avoidance)
-target_include_directories(
-    test_orca_invariants
-    PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/avoidance
-)
-add_test(NAME test_orca_invariants COMMAND test_orca_invariants)
+    file(
+        TO_CMAKE_PATH
+        "$ENV{ZRDDS_HOME}"
+        ZRDDS_HOME_DIR
+    )
 
-add_executable(test_orca_closed_loop tests/test_orca_closed_loop.cpp)
-target_link_libraries(test_orca_closed_loop PRIVATE multi_uav_avoidance)
+    set(
+        ZRDDS_CORE_INCLUDE_DIR
+        "${ZRDDS_HOME_DIR}/include/ZRDDSCoreInterface"
+    )
 
-# The closed-loop executable accepts its log directory as argv[1]. Keep all
-# generated CSV trajectories in the build tree so CTest never dirties source.
-set(CLOSED_LOOP_LOG_DIR "${CMAKE_CURRENT_BINARY_DIR}/closed_loop_logs")
-file(MAKE_DIRECTORY "${CLOSED_LOOP_LOG_DIR}")
-add_test(
-    NAME test_orca_closed_loop
-    COMMAND test_orca_closed_loop "${CLOSED_LOOP_LOG_DIR}"
-)
+    set(
+        ZRDDS_CPP_INCLUDE_DIR
+        "${ZRDDS_HOME_DIR}/include/CPlusPlusInterface"
+    )
+
+    set(
+        ZRDDS_LIBRARY_DIR
+        "${ZRDDS_HOME_DIR}/lib"
+    )
+
+    if(NOT EXISTS "${ZRDDS_CORE_INCLUDE_DIR}")
+        message(FATAL_ERROR
+            "ZRDDS core include directory not found: "
+            "${ZRDDS_CORE_INCLUDE_DIR}"
+        )
+    endif()
+
+    if(NOT EXISTS "${ZRDDS_CPP_INCLUDE_DIR}")
+        message(FATAL_ERROR
+            "ZRDDS C++ include directory not found: "
+            "${ZRDDS_CPP_INCLUDE_DIR}"
+        )
+    endif()
+
+    if(NOT EXISTS "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib")
+        message(FATAL_ERROR
+            "ZRDDS Debug library was not found."
+        )
+    endif()
+
+    if(NOT EXISTS "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib")
+        message(FATAL_ERROR
+            "ZRDDS Release library was not found."
+        )
+    endif()
+
+    target_include_directories(
+        multi_uav_dds
+        PRIVATE
+        "${ZRDDS_CORE_INCLUDE_DIR}"
+        "${ZRDDS_CPP_INCLUDE_DIR}"
+    )
+
+    target_compile_definitions(
+        multi_uav_dds
+        PRIVATE
+        _ZRDDSCPPINTERFACE
+        _ZRDDSDLLIMPORT
+    )
+
+    target_link_libraries(
+        multi_uav_dds
+        PRIVATE
+        debug
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+        optimized
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+    )
+
+    add_custom_command(
+        TARGET multi_uav_dds
+        POST_BUILD
+        COMMAND
+            ${CMAKE_COMMAND} -E copy_if_different
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+            "$<TARGET_FILE_DIR:multi_uav_dds>"
+        COMMENT
+            "Copying ZRDDS runtime DLLs"
+    )
+
+    message(STATUS "ZRDDS support enabled")
+    message(STATUS "ZRDDS_HOME: ${ZRDDS_HOME_DIR}")
+
+endif()
+
+# ------------------------------------------------------------
+# Automated tests
+# ------------------------------------------------------------
+include(CTest)
+
+if(BUILD_TESTING)
+    find_package(Threads REQUIRED)
+
+    # CPA conflict detector tests.
+    add_executable(
+        cpa_conflict_detector_tests
+        tests/CpaConflictDetectorTests.cpp
+        src/detection/CpaConflictDetector.cpp
+    )
+
+    target_include_directories(
+        cpa_conflict_detector_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME cpa_conflict_detector_tests
+        COMMAND cpa_conflict_detector_tests
+    )
+
+    # UAV state cache tests.
+    add_executable(
+        uav_state_cache_tests
+        tests/UavStateCacheTests.cpp
+        src/detection/UavStateCache.cpp
+    )
+
+    target_include_directories(
+        uav_state_cache_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME uav_state_cache_tests
+        COMMAND uav_state_cache_tests
+    )
+
+    # Conflict detection service tests.
+    add_executable(
+        conflict_detection_service_tests
+        tests/ConflictDetectionServiceTests.cpp
+        src/detection/ConflictDetectionService.cpp
+        src/detection/ConstantVelocityStateProjector.cpp
+        src/detection/UavStateCache.cpp
+        src/detection/CpaConflictDetector.cpp
+    )
+
+    target_include_directories(
+        conflict_detection_service_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME conflict_detection_service_tests
+        COMMAND conflict_detection_service_tests
+    )
+
+    # State time-alignment tests.
+    add_executable(
+        state_time_alignment_tests
+        tests/StateTimeAlignmentTests.cpp
+        src/detection/ConstantVelocityStateProjector.cpp
+    )
+
+    target_include_directories(
+        state_time_alignment_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME state_time_alignment_tests
+        COMMAND state_time_alignment_tests
+    )
+
+    # UAV state cache concurrency stress tests.
+    add_executable(
+        uav_state_cache_concurrency_tests
+        tests/UavStateCacheConcurrencyTests.cpp
+        src/detection/UavStateCache.cpp
+    )
+
+    target_include_directories(
+        uav_state_cache_concurrency_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        uav_state_cache_concurrency_tests
+        PRIVATE
+        Threads::Threads
+    )
+
+    add_test(
+        NAME uav_state_cache_concurrency_tests
+        COMMAND uav_state_cache_concurrency_tests
+    )
+
+    # Avoidance planner tests.
+    add_executable(
+        test_avoidance
+        tests/test_avoidance.cpp
+    )
+
+    target_link_libraries(
+        test_avoidance
+        PRIVATE
+        multi_uav_avoidance
+    )
+
+    add_test(
+        NAME test_avoidance
+        COMMAND test_avoidance
+    )
+
+    add_executable(
+        test_orca
+        tests/test_orca.cpp
+    )
+
+    target_link_libraries(
+        test_orca
+        PRIVATE
+        multi_uav_avoidance
+    )
+
+    add_test(
+        NAME test_orca
+        COMMAND test_orca
+    )
+
+    add_executable(
+        test_delay_aware_orca
+        tests/test_delay_aware_orca.cpp
+    )
+
+    target_link_libraries(
+        test_delay_aware_orca
+        PRIVATE
+        multi_uav_avoidance
+    )
+
+    add_test(
+        NAME test_delay_aware_orca
+        COMMAND test_delay_aware_orca
+    )
+
+    add_executable(
+        test_orca_invariants
+        tests/test_orca_invariants.cpp
+    )
+
+    target_link_libraries(
+        test_orca_invariants
+        PRIVATE
+        multi_uav_avoidance
+    )
+
+    target_include_directories(
+        test_orca_invariants
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/avoidance
+    )
+
+    add_test(
+        NAME test_orca_invariants
+        COMMAND test_orca_invariants
+    )
+
+    add_executable(
+        test_orca_closed_loop
+        tests/test_orca_closed_loop.cpp
+    )
+
+    target_link_libraries(
+        test_orca_closed_loop
+        PRIVATE
+        multi_uav_avoidance
+    )
+
+    # Keep generated trajectory logs in the build tree so CTest does not
+    # modify the source working tree.
+    set(
+        CLOSED_LOOP_LOG_DIR
+        "${CMAKE_CURRENT_BINARY_DIR}/closed_loop_logs"
+    )
+    file(MAKE_DIRECTORY "${CLOSED_LOOP_LOG_DIR}")
+
+    add_test(
+        NAME test_orca_closed_loop
+        COMMAND test_orca_closed_loop "${CLOSED_LOOP_LOG_DIR}"
+    )
+
+endif()
