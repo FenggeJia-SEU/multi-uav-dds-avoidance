@@ -5,18 +5,18 @@
 #include <string>
 #include <vector>
 #include <cstdint>
-#include "multi_uav/core/Types.hpp" // 引入全项目统一的基础类型定义[cite: 1]
+#include "multi_uav/core/Types.hpp" // 引入全项目统一的基础类型定义
 
 namespace multi_uav {
     namespace monitoring {
 
         // 1. 无人机实时状态数据结构（包含全项目统一的 core::UavState + 监控拓展指标）
         struct UAVStatus {
-            // 基础飞行状态（直接复用 core::UavState，包含 uav_id, timestamp_ms, position, velocity）
-            core::UavState state; //[cite: 1]
+            // 基础飞行状态（复用 core::UavState，包含 uav_id, timestamp_ms, position, velocity）
+            core::UavState state; 
 
             // 目标点 (ENU 坐标系，复用 core::Position3D)
-            core::Position3D target_position; //[cite: 1]
+            core::Position3D target_position; 
 
             // 算法与运行状态字段
             std::string planner = "APF"; // 规划器名称

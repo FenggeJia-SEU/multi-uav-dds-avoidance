@@ -1,3 +1,4 @@
+// include/multi_uav/monitoring/metrics_calculator.hpp
 #ifndef MULTI_UAV_MONITORING_METRICS_CALCULATOR_HPP
 #define MULTI_UAV_MONITORING_METRICS_CALCULATOR_HPP
 
@@ -31,7 +32,7 @@ namespace multi_uav {
                 }
 
                 // [Mock Indicator] 明确标注：现阶段为固定占位指标，后续接入真实 DDS 统计
-                metrics.avg_latency_ms = 1.25;// 模拟平均网络延时 1.25ms
+                metrics.avg_latency_ms = 1.25;  // 模拟平均网络延时 1.25ms
                 metrics.packet_loss_rate = 0.0; // Mock 数据零丢包
 
                 return metrics;
@@ -41,10 +42,13 @@ namespace multi_uav {
             static void printReport(const PerformanceMetrics& metrics) {
                 std::cout << "========== Performance Metrics ==========\n";
                 std::cout << " Total Packets    : " << metrics.total_packets << "\n";
-                std::cout << " Min Safety Margin: " << metrics.min_safety_margin << " m\n";
                 if (metrics.is_mock_indicator) {
+                    std::cout << " Min Safety Margin: " << metrics.min_safety_margin << " m [MOCK PLACEHOLDER]\n";
                     std::cout << " Avg Latency      : " << metrics.avg_latency_ms << " ms [MOCK PLACEHOLDER]\n";
                     std::cout << " Packet Loss Rate : " << metrics.packet_loss_rate << " % [MOCK PLACEHOLDER]\n";
+                }
+                else {
+                    std::cout << " Min Safety Margin: " << metrics.min_safety_margin << " m\n";
                 }
                 std::cout << "=========================================\n";
             }

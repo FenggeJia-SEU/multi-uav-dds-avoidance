@@ -3,7 +3,7 @@
 
 #include "multi_uav/monitoring/system_monitor.hpp"
 #include <vector>
-#include <cmath> // 补全数学函数头文件 (sin, cos)[cite: 4]
+#include <cmath> // 补全数学函数头文件 (sin, cos)
 
 namespace multi_uav {
     namespace monitoring {
@@ -17,26 +17,26 @@ namespace multi_uav {
                 UAVStatus status;
 
                 // 1. 设置 core::UavState 基础字段
-                status.state.timestamp_ms = static_cast<core::TimestampMs>(timestamp_ms); //[cite: 1]
-                status.state.uav_id = static_cast<core::UavId>(uav_id); //[cite: 1]
+                status.state.timestamp_ms = static_cast<core::TimestampMs>(timestamp_ms); 
+                status.state.uav_id = static_cast<core::UavId>(uav_id); 
 
                 double radius = 10.0 + uav_id * 5.0;
                 double phase = uav_id * 0.5;
 
                 // 三维圆形/螺旋飞行轨迹计算 (ENU)
-                status.state.position.east_m = radius * std::cos(step_angle + phase); //[cite: 1]
-                status.state.position.north_m = radius * std::sin(step_angle + phase); //[cite: 1]
-                status.state.position.up_m = 5.0 + uav_id * 2.0 + std::sin(step_angle); //[cite: 1]
+                status.state.position.east_m = radius * std::cos(step_angle + phase); 
+                status.state.position.north_m = radius * std::sin(step_angle + phase); 
+                status.state.position.up_m = 5.0 + uav_id * 2.0 + std::sin(step_angle);
 
                 // 速度模拟 (ENU)
-                status.state.velocity.east_mps = -radius * std::sin(step_angle + phase); //[cite: 1]
-                status.state.velocity.north_mps = radius * std::cos(step_angle + phase); //[cite: 1]
-                status.state.velocity.up_mps = std::cos(step_angle); //[cite: 1]
+                status.state.velocity.east_mps = -radius * std::sin(step_angle + phase); 
+                status.state.velocity.north_mps = radius * std::cos(step_angle + phase);
+                status.state.velocity.up_mps = std::cos(step_angle);
 
                 // 2. 目标点模拟 (ENU)
-                status.target_position.east_m = 0.0; //[cite: 1]
-                status.target_position.north_m = 0.0; //[cite: 1]
-                status.target_position.up_m = status.state.position.up_m; //[cite: 1]
+                status.target_position.east_m = 0.0; 
+                status.target_position.north_m = 0.0; 
+                status.target_position.up_m = status.state.position.up_m;
 
                 // 3. 监控与其他模拟指标
                 status.planner = "MockPlanner";

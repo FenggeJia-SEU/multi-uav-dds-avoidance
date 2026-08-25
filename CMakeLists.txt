@@ -28,22 +28,6 @@ target_include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
-# 开启 CTest 支持
-enable_testing()
-
-# 注册测试程序：test_mock_logger
-add_executable(test_mock_logger
-    tests/test_mock_logger.cpp
-    src/monitoring/csv_logger.cpp
-)
-
-# 包含头文件路径
-target_include_directories(test_mock_logger PRIVATE 
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-)
-
-add_test(NAME test_mock_logger COMMAND test_mock_logger)
-
 # Pure avoidance algorithm library. It has no DDS/ZRDDS dependency.
 add_library(
     multi_uav_avoidance
@@ -177,6 +161,24 @@ include(CTest)
 
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
+
+    # 监控模块 Mock Logger 测试
+    add_executable(test_mock_logger
+        tests/test_mock_logger.cpp
+        src/monitoring/csv_logger.cpp
+    )
+
+    # 包含头文件路径
+    target_include_directories(
+        test_mock_logger 
+        PRIVATE 
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME test_mock_logger 
+        COMMAND test_mock_logger
+    )
 
     # CPA conflict detector tests.
     add_executable(
