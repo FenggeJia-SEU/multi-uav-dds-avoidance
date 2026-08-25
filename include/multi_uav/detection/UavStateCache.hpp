@@ -3,7 +3,7 @@
 #include <vector>
 #include <cstddef>
 #include <unordered_map>
-
+#include <mutex>
 #include "multi_uav/core/Types.hpp"
 
 namespace multi_uav
@@ -132,6 +132,14 @@ namespace multi_uav
 			std::vector<core::UavId> knownUavIds() const;
 
 		private:
+			/**
+             * @brief 保护配置和状态容器的互斥锁。
+             *
+             * mutable允许readFresh、contains、size和knownUavIds
+             * 这些const读取接口进行加锁。
+             */
+			mutable std::mutex mutex_;
+
 			// 状态新鲜度配置。
 			UavStateCacheConfig config_;
 

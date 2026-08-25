@@ -1,5 +1,6 @@
 #include "multi_uav/detection/UavStateCache.hpp"
 #include <algorithm>
+#include <mutex>
 
 namespace multi_uav
 {
@@ -17,6 +18,8 @@ namespace multi_uav
 			const core::UavState& state
 		)
 		{
+			std::lock_guard<std::mutex> lock(mutex_);
+
 			const auto existing =
 				latest_states_.find(state.uav_id);
 
@@ -58,6 +61,8 @@ namespace multi_uav
 			core::UavState& out_state
 		) const
 		{
+			std::lock_guard<std::mutex> lock(mutex_);
+
 			const auto existing =
 				latest_states_.find(uav_id);
 
@@ -96,18 +101,24 @@ namespace multi_uav
 			core::UavId uav_id
 		) const
 		{
+			std::lock_guard<std::mutex> lock(mutex_);
+
 			return latest_states_.find(uav_id) !=
 				latest_states_.end();
 		}
 
 		std::size_t UavStateCache::size() const
 		{
+			std::lock_guard<std::mutex> lock(mutex_);
+
 			return latest_states_.size();
 		}
 
 		std::vector<core::UavId>
 			UavStateCache::knownUavIds() const
 		{
+			std::lock_guard<std::mutex> lock(mutex_);
+
 			std::vector<core::UavId> uav_ids;
 
 			uav_ids.reserve(latest_states_.size());
