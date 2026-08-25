@@ -86,7 +86,7 @@ namespace
 			nearlyEqual(state.velocity.up_mps, -1.0);
 	}
 
-	bool testThreeDimensionalSpeedLimit()
+	bool testHorizontalSpeedLimit()
 	{
 		const KinematicSimulatorConfig config(200, 5.0);
 
@@ -106,6 +106,29 @@ namespace
 			nearlyEqual(state.velocity.east_mps, 3.0) &&
 			nearlyEqual(state.velocity.north_mps, 4.0) &&
 			nearlyEqual(state.velocity.up_mps, 0.0);
+	}
+	bool testThreeDimensionalSpeedLimit()
+	{
+		const KinematicSimulatorConfig config(200, 6.5);
+
+		KinematicSimulator simulator(
+			makeState(1, 0, 0.0, 0.0, 50.0),
+			config
+		);
+
+		// (3, 4, 12) 的三维模长为 13。
+		// 最大速度为 6.5，因此三个分量都应乘以 0.5，
+		// 限幅后的速度为 (1.5, 2.0, 6.0)。
+		simulator.step(makeVelocity(3.0, 4.0, 12.0));
+
+		const UavState& state = simulator.state();
+		return state.timestamp_ms == 200 &&
+			nearlyEqual(state.position.east_m, 0.3) &&
+			nearlyEqual(state.position.north_m, 0.4) &&
+			nearlyEqual(state.position.up_m, 51.2) &&
+			nearlyEqual(state.velocity.east_mps, 1.5) &&
+			nearlyEqual(state.velocity.north_mps, 2.0) &&
+			nearlyEqual(state.velocity.up_mps, 6.0);
 	}
 
 	bool testReset()
@@ -210,7 +233,7 @@ namespace
 	struct TestCase
 	{
 		std::string name;
-		bool(*run)();
+		bool (*run)();
 	};
 
 } // namespace
@@ -219,6 +242,7 @@ int main()
 {
 	const std::vector<TestCase> tests = {
 		{ "Fixed-step position, velocity, and timestamp update", testFixedStepUpdate },
+		{ "Horizontal velocity magnitude limit", testHorizontalSpeedLimit },
 		{ "Three-dimensional velocity magnitude limit", testThreeDimensionalSpeedLimit },
 		{ "Reset restores an explicit state", testReset },
 		{ "Identical input produces an identical trajectory", testDeterministicReplay },
