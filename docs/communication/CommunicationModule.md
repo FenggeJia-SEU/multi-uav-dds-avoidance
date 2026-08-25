@@ -9,7 +9,7 @@
 
 * 模块职责：DDS 公共通信底座、ZRDDS 验证与适配、Topic/IDL/QoS 契约维护
 
-* 当前状态：已完成 ZRDDS 2.5.0 官方 C++ Pub/Sub 验证，下一阶段进入项目通信接口与 IDL/QoS 设计
+* 当前状态：已完成 ZRDDS 2.5.0 官方 C++ Pub/Sub 验证、`UAV_STATE` IDL 设计与生成代码接入，下一阶段进入 `ZrddsCommunication`、QoS 配置与项目级通信 Demo 实现
 
 
 ## 1. 模块目标
@@ -893,20 +893,24 @@ ZRDDS SDK 头文件和类型只允许出现在通信实现层或 PImpl 中。
 * [x] Publisher / Subscriber 双进程实际通信成功
 
 
+### 已完成的项目通信接入
+
+* [x] 检查 `include/multi_uav/core/Types.hpp`
+
+* [x] 根据公共类型确定 `UAV_STATE` IDL 字段
+
+* [x] 建立 `dds/idl/UavState.idl`
+
+* [x] 使用 `zrddsgen.exe` 生成 `UavState` C++ DDS 类型代码
+
+
 ### 当前进行中
 
-
-* [ ] 检查 `include/multi_uav/core/Types.hpp`
-
-* [ ] 根据公共类型确定 `UAV_STATE` IDL 字段
-
-* [ ] 建立项目 `dds/idl` 文件
-
-* [ ] 建立项目 `dds/qos` 配置
+* [ ] 建立并完善项目 `dds/qos` 配置
 
 * [ ] 实现 `ZrddsCommunication.hpp/.cpp`
 
-* [ ] 实现两个不同 `uav_id` 的 UAV_STATE 双进程 Demo
+* [ ] 实现两个不同 `uav_id` 的 `UAV_STATE` 双进程 Demo
 
 
 ## 9. 后续计划
@@ -914,24 +918,12 @@ ZRDDS SDK 头文件和类型只允许出现在通信实现层或 PImpl 中。
 
 按照项目规定的合并顺序，下一阶段工作为：
 
-
-1. 阅读 `Types.hpp`、`ICommunication.hpp` 和现有 `MockCommunication`。
-
-2. 确定 `UAV_STATE` 的字段、类型、单位、时间戳和键字段。
-
-3. 建立 `dds/idl/UavState.idl`。
-
-4. 使用 `zrddsgen.exe` 生成对应 C++ 类型。
-
-5. 实现 `ZrddsCommunication`，同时保持 `MockCommunication` 可独立编译。
-
-6. 实现两个独立进程、不同 `uav_id` 的通信 Demo。
-
-7. 验证 `KEEP_LAST`、Reliability、Deadline、Lifespan、Liveliness。
-
-8. 向成员 B/C/D 交接 Topic、IDL、QoS 和通信接口。
-
-9. 最终与检测、避障、仿真和监控模块进行集成。
+1. 实现 `ZrddsCommunication`，同时保持 `MockCommunication` 可独立编译。
+2. 建立并完善项目 QoS 配置。
+3. 实现两个独立进程、不同 `uav_id` 的 `UAV_STATE` 通信 Demo。
+4. 验证 `KEEP_LAST`、Reliability、Deadline、Lifespan、Liveliness。
+5. 向成员 B/C/D 交接 Topic、IDL、QoS 和通信接口。
+6. 与检测、避障、仿真和监控模块进行集成。
 
 
 项目要求的推荐路线为：成员 A 先提交 Topic/IDL/QoS 草案和最小通信封装，再逐步与仿真、检测、避障和监控模块完成闭环集成。
