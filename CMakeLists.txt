@@ -42,6 +42,8 @@ target_include_directories(test_mock_logger PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+add_test(NAME test_mock_logger COMMAND test_mock_logger)
+
 # Pure avoidance algorithm library. It has no DDS/ZRDDS dependency.
 add_library(
     multi_uav_avoidance

@@ -19,14 +19,14 @@ def main():
         print("Usage: python plot_replay.py <path_to_csv_file>")
         sys.exit(1)
 
-    # 1. ¶ÁÈ¡ CSV ÎÄ¼ş
+    # 1. è¯»å– CSV æ–‡ä»¶
     df = pd.read_csv(csv_path)
 
-    # 2. ´´½¨ 3D ¹ì¼£»­°å
+    # 2. åˆ›å»º 3D è½¨è¿¹ç”»æ¿
     fig = plt.figure(figsize=(10, 8))
     ax = fig.add_subplot(111, projection='3d')
 
-    # 3. °´ UAV ID ·Ö×é»æÖÆ¹ì¼££¨ÊÊÅäÕ¹¿ªºóµÄ×ø±ê×Ö¶Î£¬ÈôÎŞÔò¼æÈİ¾É×Ö¶Î£©
+    # 3. æŒ‰ UAV ID åˆ†ç»„ç»˜åˆ¶è½¨è¿¹ï¼ˆé€‚é…å±•å¼€åçš„åæ ‡å­—æ®µï¼Œè‹¥æ— åˆ™å…¼å®¹æ—§å­—æ®µï¼‰
     uav_ids = df['uav_id'].unique()
     colors = ['red', 'blue', 'green', 'orange']
 
@@ -38,7 +38,7 @@ def main():
         uav_data = df[df['uav_id'] == uav_id]
         ax.plot(uav_data[x_col], uav_data[y_col], uav_data[z_col], 
                 label=f'UAV-{uav_id}', color=colors[i % len(colors)], linewidth=2)
-        # ±ê¼ÇÆğµãÓëÖÕµã
+        # æ ‡è®°èµ·ç‚¹ä¸ç»ˆç‚¹
         ax.scatter(uav_data[x_col].iloc[0], uav_data[y_col].iloc[0], uav_data[z_col].iloc[0], marker='o', s=50)
         ax.scatter(uav_data[x_col].iloc[-1], uav_data[y_col].iloc[-1], uav_data[z_col].iloc[-1], marker='^', s=50)
 

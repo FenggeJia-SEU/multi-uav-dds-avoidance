@@ -1,33 +1,22 @@
-//监控节点订阅表与数据结构定义
+// 监控节点订阅表与数据结构定义
 #ifndef SYSTEM_MONITOR_HPP
 #define SYSTEM_MONITOR_HPP
 
 #include <string>
 #include <vector>
 #include <cstdint>
+#include "multi_uav/core/Types.hpp" // 引入全项目统一的基础类型定义[cite: 1]
 
 namespace multi_uav {
     namespace monitoring {
 
-        // 1. 无人机实时状态数据结构（严格按照分工第10页统一展开定义，采用 ENU 坐标系）
+        // 1. 无人机实时状态数据结构（包含全项目统一的 core::UavState + 监控拓展指标）
         struct UAVStatus {
-            int64_t timestamp_ms = 0;    // 时间戳 (ms)
-            int32_t uav_id = 0;          // 无人机 ID
+            // 基础飞行状态（直接复用 core::UavState，包含 uav_id, timestamp_ms, position, velocity）
+            core::UavState state; //[cite: 1]
 
-            // 位置 (ENU 坐标系，单位: m)
-            double pos_east_m = 0.0;
-            double pos_north_m = 0.0;
-            double pos_up_m = 0.0;
-
-            // 速度 (ENU 坐标系，单位: m/s)
-            double vel_east_mps = 0.0;
-            double vel_north_mps = 0.0;
-            double vel_up_mps = 0.0;
-
-            // 目标点 (ENU 坐标系，单位: m)
-            double target_east_m = 0.0;
-            double target_north_m = 0.0;
-            double target_up_m = 0.0;
+            // 目标点 (ENU 坐标系，复用 core::Position3D)
+            core::Position3D target_position; //[cite: 1]
 
             // 算法与运行状态字段
             std::string planner = "APF"; // 规划器名称
