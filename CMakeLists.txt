@@ -26,6 +26,7 @@ target_include_directories(
     multi_uav_dds
     PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
 )
 
 # Pure avoidance algorithm library. It has no DDS/ZRDDS dependency.
@@ -70,6 +71,13 @@ target_link_libraries(
 # ------------------------------------------------------------
 if(ENABLE_ZRDDS)
 
+    target_sources(
+        multi_uav_dds
+        PRIVATE
+        dds/generated/UavState.cpp
+        dds/generated/UavStateTypeSupport.cpp
+    )
+
     # The currently installed package is Windows x64 with VS2015 libraries.
     if(NOT WIN32)
         message(FATAL_ERROR "ZRDDS is currently configured only for Windows.")
@@ -80,12 +88,12 @@ if(ENABLE_ZRDDS)
     endif()
 
     # Read the ZRDDS installation location from the Windows environment.
-    if("$ENV{ZRDDS_HOME}" STREQUAL "")
-        message(FATAL_ERROR
-            "ZRDDS_HOME is not set. "
-            "Expected: D:/ZRDDS/ZRDDS-2.5.0"
-        )
-    endif()
+   if("$ENV{ZRDDS_HOME}" STREQUAL "")
+       message(FATAL_ERROR
+           "ZRDDS_HOME is not set. "
+           "Set it to your ZRDDS 2.5.0 installation root."
+       )
+   endif()
 
     file(
         TO_CMAKE_PATH
@@ -158,15 +166,17 @@ if(ENABLE_ZRDDS)
     )
 
     add_custom_command(
-        TARGET multi_uav_dds
-        POST_BUILD
-        COMMAND
-            ${CMAKE_COMMAND} -E copy_if_different
-            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
-            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
-            "$<TARGET_FILE_DIR:multi_uav_dds>"
-        COMMENT
-            "Copying ZRDDS runtime DLLs"
+       TARGET multi_uav_dds
+       POST_BUILD
+       COMMAND
+           ${CMAKE_COMMAND} -E copy_if_different
+           "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+           "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+           "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
+           "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
+           "$<TARGET_FILE_DIR:multi_uav_dds>"
+       COMMENT
+           "Copying ZRDDS runtime DLLs"
     )
 
     message(STATUS "ZRDDS support enabled")
