@@ -1,0 +1,21 @@
+struct Position3D
+{
+    double east_m;
+    double north_m;
+    double up_m;
+};
+
+struct Velocity3D
+{
+    double east_mps;
+    double north_mps;
+    double up_mps;
+};
+
+struct UavState
+{
+    unsigned long uav_id; //@key
+    unsigned long long timestamp_ms;
+    Position3D position;
+    Velocity3D velocity;
+};

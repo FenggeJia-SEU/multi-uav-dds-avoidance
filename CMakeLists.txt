@@ -26,6 +26,7 @@ target_include_directories(
     multi_uav_dds
     PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
 )
 
 # Pure avoidance algorithm library. It has no DDS/ZRDDS dependency.
@@ -49,6 +50,13 @@ target_include_directories(
 # ZRDDS 2.5.0 configuration
 # ------------------------------------------------------------
 if(ENABLE_ZRDDS)
+
+    target_sources(
+        multi_uav_dds
+        PRIVATE
+        dds/generated/UavState.cpp
+        dds/generated/UavStateTypeSupport.cpp
+    )
 
     # The currently installed package is Windows x64 with VS2015 libraries.
     if(NOT WIN32)
