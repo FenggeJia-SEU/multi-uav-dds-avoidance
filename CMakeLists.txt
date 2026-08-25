@@ -11,15 +11,15 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(
     ENABLE_ZRDDS
     "Enable native ZRDDS adapter"
-    ON
+    OFF
 )
 
-# Main application target.
-add_executable(
-    multi_uav_dds
+# 创建当前阶段的主程序。
+add_executable(multi_uav_dds
     apps/main.cpp
     src/communication/MockCommunication.cpp
     src/detection/CpaConflictDetector.cpp
+    src/monitoring/csv_logger.cpp
 )
 
 target_include_directories(
@@ -181,6 +181,24 @@ include(CTest)
 
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
+
+    # 监控模块 Mock Logger 测试
+    add_executable(test_mock_logger
+        tests/test_mock_logger.cpp
+        src/monitoring/csv_logger.cpp
+    )
+
+    # 包含头文件路径
+    target_include_directories(
+        test_mock_logger 
+        PRIVATE 
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME test_mock_logger 
+        COMMAND test_mock_logger
+    )
 
     # CPA conflict detector tests.
     add_executable(
@@ -492,5 +510,25 @@ if(BUILD_TESTING)
         NAME delay_compensation_evaluation_tests
         COMMAND delay_compensation_evaluation_tests
     )
+	    # --------------------------------------------------------
+    # 确定性运动学模拟器测试
+    # --------------------------------------------------------
 
+endif()
+    add_executable(
+        kinematic_simulator_tests
+        tests/KinematicSimulatorTests.cpp
+        src/simulation/KinematicSimulator.cpp
+    )
+
+    target_include_directories(
+        kinematic_simulator_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME kinematic_simulator_tests
+        COMMAND kinematic_simulator_tests
+    )
 endif()
