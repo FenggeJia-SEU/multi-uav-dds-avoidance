@@ -315,4 +315,31 @@ if(BUILD_TESTING)
         COMMAND uav_state_snapshot_tests
     )
 
+	# 创建通信延迟补偿效果评估程序。
+    add_executable(
+        delay_compensation_evaluation_tests
+        tests/DelayCompensationEvaluationTests.cpp
+        src/detection/ConflictDetectionService.cpp
+        src/detection/ConstantVelocityStateProjector.cpp
+        src/detection/CpaConflictDetector.cpp
+        src/detection/UavStateCache.cpp
+    )
+
+    target_include_directories(
+        delay_compensation_evaluation_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        delay_compensation_evaluation_tests
+        PRIVATE
+        Threads::Threads
+    )
+
+    add_test(
+        NAME delay_compensation_evaluation_tests
+        COMMAND delay_compensation_evaluation_tests
+    )
+
 endif()
