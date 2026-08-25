@@ -453,5 +453,24 @@ if(BUILD_TESTING)
         NAME delay_compensation_evaluation_tests
         COMMAND delay_compensation_evaluation_tests
     )
+	    # --------------------------------------------------------
+    # 确定性运动学模拟器测试
+    # --------------------------------------------------------
 
+    add_executable(
+        kinematic_simulator_tests
+        tests/KinematicSimulatorTests.cpp
+        src/simulation/KinematicSimulator.cpp
+    )
+
+    target_include_directories(
+        kinematic_simulator_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME kinematic_simulator_tests
+        COMMAND kinematic_simulator_tests
+    )
 endif()
