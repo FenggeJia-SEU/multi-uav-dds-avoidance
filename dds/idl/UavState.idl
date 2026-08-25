@@ -1,3 +1,14 @@
+/**
+ * @brief 局部 ENU 坐标系中的三维位置。
+ *
+ * 项目内部统一使用局部直角坐标系：
+ * - east_m：向东为正，单位为米；
+ * - north_m：向北为正，单位为米；
+ * - up_m：向上为正，单位为米。
+ *
+ * GPS、经纬度等外部坐标进入核心算法前，
+ * 必须先转换为该 ENU 坐标系。
+ */
 struct Position3D
 {
     double east_m;
@@ -5,6 +16,14 @@ struct Position3D
     double up_m;
 };
 
+/**
+ * @brief 局部 ENU 坐标系中的三维速度。
+ *
+ * 三个方向速度单位统一为米每秒：
+ * - east_mps：向东速度；
+ * - north_mps：向北速度；
+ * - up_mps：向上速度。
+ */
 struct Velocity3D
 {
     double east_mps;
@@ -12,10 +31,52 @@ struct Velocity3D
     double up_mps;
 };
 
+/**
+ * @brief 多无人机系统共享的单机状态。
+ *
+ * 该结构对应 core::UavState，
+ * 由 ZRDDSGen 自动生成对应的 C++ DDS 类型。
+ *
+ * 设计目标：
+ * 1. 保持与 Types.hpp 中 core::UavState 一一对应；
+ * 2. 明确时间单位和空间/速度单位；
+ * 3. 通过 uav_id 作为 DDS Key 区分不同无人机实例。
+ */
 struct UavState
 {
+    /**
+     * @brief 无人机唯一编号。
+     *
+     * 对应 C++ 中的 std::uint32_t / core::UavId。
+     * 同一任务中的不同无人机必须使用不同编号。
+     *
+     * //@key 表示该字段作为 DDS 实例 Key，
+     * DDS 可以据此区分不同无人机的数据实例。
+     */
     unsigned long uav_id; //@key
+
+    /**
+     * @brief 状态生成时间。
+     *
+     * 对应 C++ 中的 std::uint64_t / core::TimestampMs。
+     * 单位统一为毫秒（ms）。
+     *
+     * 上层可以利用该时间戳计算状态的新鲜度（StateAge），
+     * 并识别超期或明显乱序的状态数据。
+     */
     unsigned long long timestamp_ms;
+
+    /**
+     * @brief 无人机当前位置。
+     *
+     * 使用局部 ENU 坐标系，单位为米。
+     */
     Position3D position;
+
+    /**
+     * @brief 无人机当前速度。
+     *
+     * 使用局部 ENU 坐标系，单位为米每秒。
+     */
     Velocity3D velocity;
 };
