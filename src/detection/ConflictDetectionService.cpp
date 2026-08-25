@@ -21,6 +21,9 @@ namespace multi_uav
 		{
 			ConflictDetectionReport report;
 
+			// 报告中的全部对齐状态统一使用本次检测时刻。
+			report.evaluation_timestamp_ms = now_ms;
+
 			/*
 			 * 一次性复制全部状态，后续检测不再重复访问共享缓存。
 			 * 即使DDS回调同时更新缓存，本检测周期也使用同一份数据。
@@ -51,6 +54,13 @@ namespace multi_uav
 				self_entry->status;
 
 			/*
+             * 即使本机状态随后被判定为Stale或FutureTimestamp，
+             * 仍保留它的原始来源时间用于诊断。
+             */
+			report.self_source_timestamp_ms =
+				self_entry->state.timestamp_ms;
+
+			/*
 			 * 本机状态不是Fresh时，整个检测周期都不能继续。
 			 */
 			if (report.self_state_status !=
@@ -76,6 +86,15 @@ namespace multi_uav
 
 				return report;
 			}
+
+			/*
+             * 只有本机状态Fresh且成功投影后，
+             * 下游模块才允许使用aligned_self_state。
+             */
+			report.aligned_self_state =
+				aligned_self_state;
+
+			report.has_aligned_self_state = true;
 
 			for (const UavStateSnapshotEntry& peer_entry : snapshot)
 			{
@@ -135,14 +154,26 @@ namespace multi_uav
 				}
 
 				/*
-				 * 同时保留冲突与非冲突结果，
-				 * 供后续告警生命周期判断使用。
-				 */
-				report.conflict_results.push_back(
+                 * 将原始来源时间、对齐后的对方状态和
+                 * 使用该状态计算的冲突结果绑定到同一元素。
+                 * 下游避障模块不得再从共享缓存重新读取状态。
+                 */
+				PeerConflictEvaluation evaluation;
+
+				evaluation.peer_source_timestamp_ms =
+					peer_entry.state.timestamp_ms;
+
+				evaluation.aligned_peer_state =
+					aligned_peer_state;
+
+				evaluation.conflict_result =
 					detector_.detect(
-						aligned_self_state,
-						aligned_peer_state
-					)
+						report.aligned_self_state,
+						evaluation.aligned_peer_state
+					);
+
+				report.peer_evaluations.push_back(
+					evaluation
 				);
 			}
 

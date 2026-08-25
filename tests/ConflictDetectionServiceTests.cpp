@@ -98,7 +98,7 @@ int main()
 		const bool passed =
 			report.self_state_status ==
 			StateReadStatus::NotFound &&
-			report.conflict_results.empty();
+			report.peer_evaluations.empty();
 
 		all_passed =
 			checkCase(
@@ -141,7 +141,7 @@ int main()
 		const bool passed =
 			report.self_state_status ==
 			StateReadStatus::Stale &&
-			report.conflict_results.empty();
+			report.peer_evaluations.empty();
 
 		all_passed =
 			checkCase(
@@ -179,12 +179,17 @@ int main()
 			service.detectAll(cache, 1, 1000);
 
 		const bool passed =
+			report.evaluation_timestamp_ms == 1000 &&
 			report.self_state_status ==
 			StateReadStatus::Fresh &&
-			report.conflict_results.size() == 1 &&
-			report.conflict_results.front().self_id == 1 &&
-			report.conflict_results.front().peer_id == 2 &&
-			report.conflict_results.front().conflict;
+			report.has_aligned_self_state &&
+			report.peer_evaluations.size() == 1 &&
+			report.peer_evaluations.front().
+			conflict_result.self_id == 1 &&
+			report.peer_evaluations.front().
+			conflict_result.peer_id == 2 &&
+			report.peer_evaluations.front().
+			conflict_result.conflict;
 
 		all_passed =
 			checkCase(
@@ -230,11 +235,15 @@ int main()
 			service.detectAll(cache, 1, 1000);
 
 		const bool passed =
-			report.conflict_results.size() == 2 &&
-			report.conflict_results[0].peer_id == 2 &&
-			report.conflict_results[1].peer_id == 3 &&
-			report.conflict_results[0].conflict &&
-			!report.conflict_results[1].conflict;
+			report.peer_evaluations.size() == 2 &&
+			report.peer_evaluations[0].
+			conflict_result.peer_id == 2 &&
+			report.peer_evaluations[1].
+			conflict_result.peer_id == 3 &&
+			report.peer_evaluations[0].
+			conflict_result.conflict &&
+			!report.peer_evaluations[1].
+			conflict_result.conflict;
 
 		all_passed =
 			checkCase(
@@ -294,8 +303,9 @@ int main()
 			service.detectAll(cache, 1, 2000);
 
 		const bool passed =
-			report.conflict_results.size() == 1 &&
-			report.conflict_results.front().peer_id == 4 &&
+			report.peer_evaluations.size() == 1 &&
+			report.peer_evaluations.front().
+			conflict_result.peer_id == 4 &&
 			report.stale_peer_ids.size() == 1 &&
 			report.stale_peer_ids.front() == 2 &&
 			report.future_peer_ids.size() == 1 &&
@@ -339,7 +349,7 @@ int main()
 		const bool passed =
 			report.self_state_status ==
 			StateReadStatus::FutureTimestamp &&
-			report.conflict_results.empty();
+			report.peer_evaluations.empty();
 
 		all_passed =
 			checkCase(
@@ -383,18 +393,109 @@ int main()
 			service.detectAll(cache, 1, 2000);
 
 		const bool passed =
+			report.evaluation_timestamp_ms == 2000 &&
 			report.self_state_status ==
 			StateReadStatus::Fresh &&
-			report.conflict_results.size() == 1 &&
-			report.conflict_results.front().conflict &&
+			report.has_aligned_self_state &&
+			report.self_source_timestamp_ms == 1000 &&
+			report.aligned_self_state.timestamp_ms == 2000 &&
 			nearlyEqual(
-				report.conflict_results.front().tcpa_s,
+				report.aligned_self_state.position.east_m,
+				10.0
+			) &&
+			report.peer_evaluations.size() == 1 &&
+			report.peer_evaluations.front().
+			peer_source_timestamp_ms == 1500 &&
+			report.peer_evaluations.front().
+			aligned_peer_state.timestamp_ms == 2000 &&
+			nearlyEqual(
+				report.peer_evaluations.front().
+				aligned_peer_state.position.east_m,
+				190.0
+			) &&
+			report.peer_evaluations.front().
+			conflict_result.peer_id ==
+			report.peer_evaluations.front().
+			aligned_peer_state.uav_id &&
+			report.peer_evaluations.front().
+			conflict_result.conflict &&
+			nearlyEqual(
+				report.peer_evaluations.front().
+				conflict_result.tcpa_s,
 				9.0
 			);
 
 		all_passed =
 			checkCase(
 				"Different source timestamps are aligned",
+				passed,
+				passed_count
+			) &&
+			all_passed;
+	}
+
+	/*
+     * 场景8：检测报告返回后，缓存收到更新状态。
+     *
+     * 检测报告保存的是本次原子快照和时间对齐后的值。
+     * 后续缓存更新不得改变已经返回的状态与冲突结果。
+     */
+	{
+		UavStateCache cache;
+
+		cache.update(
+			makeState(
+				1, 1000,
+				0.0, 0.0, 100.0,
+				10.0, 0.0, 0.0
+			)
+		);
+
+		cache.update(
+			makeState(
+				2, 1500,
+				195.0, 0.0, 100.0,
+				-10.0, 0.0, 0.0
+			)
+		);
+
+		const ConflictDetectionReport report =
+			service.detectAll(cache, 1, 2000);
+
+		/*
+		 * 报告生成后写入一个位置完全不同的新状态，
+		 * 用于确认报告持有独立副本，而不是缓存内部引用。
+		 */
+		cache.update(
+			makeState(
+				2, 2500,
+				1000.0, 500.0, 300.0,
+				0.0, 0.0, 0.0
+			)
+		);
+
+		const bool passed =
+			report.peer_evaluations.size() == 1 &&
+			report.peer_evaluations.front().
+			peer_source_timestamp_ms == 1500 &&
+			report.peer_evaluations.front().
+			aligned_peer_state.timestamp_ms == 2000 &&
+			nearlyEqual(
+				report.peer_evaluations.front().
+				aligned_peer_state.position.east_m,
+				190.0
+			) &&
+			report.peer_evaluations.front().
+			conflict_result.peer_id == 2 &&
+			nearlyEqual(
+				report.peer_evaluations.front().
+				conflict_result.tcpa_s,
+				9.0
+			);
+
+		all_passed =
+			checkCase(
+				"Detection report remains immutable after cache update",
 				passed,
 				passed_count
 			) &&
