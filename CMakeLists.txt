@@ -514,7 +514,6 @@ if(BUILD_TESTING)
     # 确定性运动学模拟器测试
     # --------------------------------------------------------
 
-endif()
     add_executable(
         kinematic_simulator_tests
         tests/KinematicSimulatorTests.cpp
