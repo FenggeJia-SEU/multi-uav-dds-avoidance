@@ -261,6 +261,55 @@ if(BUILD_TESTING)
         COMMAND uav_state_cache_concurrency_tests
     )
 
+    # Detection configuration and invalid-input robustness tests.
+    add_executable(
+        detection_robustness_tests
+        tests/DetectionRobustnessTests.cpp
+        src/detection/CpaConflictDetector.cpp
+        src/detection/UavStateCache.cpp
+    )
+
+    target_include_directories(
+        detection_robustness_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        detection_robustness_tests
+        PRIVATE
+        Threads::Threads
+    )
+
+    add_test(
+        NAME detection_robustness_tests
+        COMMAND detection_robustness_tests
+    )
+
+    # Atomic UAV state snapshot tests.
+    add_executable(
+        uav_state_snapshot_tests
+        tests/UavStateSnapshotTests.cpp
+        src/detection/UavStateCache.cpp
+    )
+
+    target_include_directories(
+        uav_state_snapshot_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        uav_state_snapshot_tests
+        PRIVATE
+        Threads::Threads
+    )
+
+    add_test(
+        NAME uav_state_snapshot_tests
+        COMMAND uav_state_snapshot_tests
+    )
+
     # Avoidance planner tests.
     add_executable(
         test_avoidance
