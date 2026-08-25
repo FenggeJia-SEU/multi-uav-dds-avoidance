@@ -1,0 +1,239 @@
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <thread>
+#include <vector>
+
+#include "multi_uav/communication/ZrddsCommunication.hpp"
+#include "multi_uav/core/Types.hpp"
+
+namespace
+{
+
+	using multi_uav::communication::ZrddsCommunication;
+	using multi_uav::core::UavState;
+
+	bool sameState(
+		const UavState& lhs,
+		const UavState& rhs)
+	{
+		return
+			lhs.uav_id == rhs.uav_id &&
+			lhs.timestamp_ms == rhs.timestamp_ms &&
+			lhs.position.east_m == rhs.position.east_m &&
+			lhs.position.north_m == rhs.position.north_m &&
+			lhs.position.up_m == rhs.position.up_m &&
+			lhs.velocity.east_mps == rhs.velocity.east_mps &&
+			lhs.velocity.north_mps == rhs.velocity.north_mps &&
+			lhs.velocity.up_mps == rhs.velocity.up_mps;
+	}
+
+	bool containsState(
+		const std::vector<UavState>& states,
+		const UavState& expected)
+	{
+		for (const UavState& state : states)
+		{
+			if (sameState(state, expected))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	bool containsUavId(
+		const std::vector<UavState>& states,
+		multi_uav::core::UavId uav_id)
+	{
+		for (const UavState& state : states)
+		{
+			if (state.uav_id == uav_id)
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	bool waitForState(
+		ZrddsCommunication& sender,
+		ZrddsCommunication& receiver,
+		const UavState& expected)
+	{
+		const int max_attempts = 50;
+
+		for (int attempt = 0; attempt < max_attempts; ++attempt)
+		{
+			if (!sender.publishState(expected))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+
+			const std::vector<UavState> received =
+				receiver.takeReceivedStates();
+
+			if (containsState(received, expected))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	UavState makeState1()
+	{
+		UavState state;
+
+		state.uav_id = 1001;
+		state.timestamp_ms = 123456789;
+
+		state.position.east_m = 10.5;
+		state.position.north_m = -20.25;
+		state.position.up_m = 30.75;
+
+		state.velocity.east_mps = 4.5;
+		state.velocity.north_mps = -5.25;
+		state.velocity.up_mps = 6.75;
+
+		return state;
+	}
+
+	UavState makeState2()
+	{
+		UavState state;
+
+		state.uav_id = 1002;
+		state.timestamp_ms = 987654321;
+
+		state.position.east_m = -100.5;
+		state.position.north_m = 200.25;
+		state.position.up_m = 50.0;
+
+		state.velocity.east_mps = -7.5;
+		state.velocity.north_mps = 8.25;
+		state.velocity.up_mps = -1.5;
+
+		return state;
+	}
+
+	int fail(const char* message)
+	{
+		std::cerr << "[FAIL] " << message << std::endl;
+		return EXIT_FAILURE;
+	}
+
+} // namespace
+
+int main()
+{
+	ZrddsCommunication uav1;
+	ZrddsCommunication uav2;
+
+	// Invalid UAV IDs must be rejected.
+	if (uav1.start(0))
+	{
+		return fail("start(0) should fail");
+	}
+
+	if (!uav1.start(1001))
+	{
+		return fail("UAV 1001 failed to start");
+	}
+
+	if (!uav2.start(1002))
+	{
+		uav1.stop();
+		return fail("UAV 1002 failed to start");
+	}
+
+	// The same communication object must not be started twice.
+	if (uav1.start(1001))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail("starting an already-running node should fail");
+	}
+
+	const UavState state1 = makeState1();
+	const UavState state2 = makeState2();
+
+	// A node may only publish the state belonging to itself.
+	if (uav1.publishState(state2))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail("UAV 1001 published UAV 1002 state");
+	}
+
+	// Allow DDS discovery to begin before the first transfer.
+	std::this_thread::sleep_for(
+		std::chrono::milliseconds(500));
+
+	// UAV 1001 -> UAV 1002.
+	if (!waitForState(uav1, uav2, state1))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail("UAV 1002 did not receive UAV 1001 state");
+	}
+
+	// The sender must not enqueue its own state.
+	const std::vector<UavState> uav1_after_send =
+		uav1.takeReceivedStates();
+
+	if (containsUavId(uav1_after_send, 1001))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail("UAV 1001 received its own state");
+	}
+
+	// Drain old UAV 1001 samples before the reverse direction.
+	uav2.takeReceivedStates();
+
+	// UAV 1002 -> UAV 1001.
+	if (!waitForState(uav2, uav1, state2))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail("UAV 1001 did not receive UAV 1002 state");
+	}
+
+	// UAV 1002 must also ignore its own publications.
+	const std::vector<UavState> uav2_after_send =
+		uav2.takeReceivedStates();
+
+	if (containsUavId(uav2_after_send, 1002))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail("UAV 1002 received its own state");
+	}
+
+	uav2.stop();
+	uav1.stop();
+
+	// Publishing after stop must fail.
+	if (uav1.publishState(state1))
+	{
+		return fail("publishState succeeded after stop");
+	}
+
+	if (uav2.publishState(state2))
+	{
+		return fail("publishState succeeded after stop");
+	}
+
+	std::cout
+		<< "[PASS] ZRDDS UAV_STATE bidirectional integration test"
+		<< std::endl;
+
+	return EXIT_SUCCESS;
+}

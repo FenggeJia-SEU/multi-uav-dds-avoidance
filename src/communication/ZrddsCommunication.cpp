@@ -115,6 +115,13 @@ namespace multi_uav
 							const ::UavState& dds_state =
 								data_values[i];
 
+							// 当前节点只接收其他无人机的状态，
+                            // 避免 DDS 将本机 Writer 发布的数据回送给本机 Reader。
+							if (dds_state.uav_id == owner->local_uav_id)
+							{
+								continue;
+							}
+
 							// ZRDDS UavState
 							//        ↓
 							// multi_uav::core::UavState
@@ -279,6 +286,8 @@ namespace multi_uav
 				return false;
 			}
 
+			impl_->local_uav_id = local_uav_id;
+
 			impl_->factory =
 				DDS::DomainParticipantFactory::get_instance();
 
@@ -430,7 +439,6 @@ namespace multi_uav
 			}
 
 			// 所有通信实体都创建成功。
-			impl_->local_uav_id = local_uav_id;
 			impl_->running = true;
 
 			return true;

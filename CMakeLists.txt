@@ -11,14 +11,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(
     ENABLE_ZRDDS
     "Enable native ZRDDS adapter"
-    OFF
+    ON
 )
 
 # 创建当前阶段的主程序。
 add_executable(multi_uav_dds
     apps/main.cpp
     src/communication/MockCommunication.cpp
-    src/communication/ZrddsCommunication.cpp
     src/detection/CpaConflictDetector.cpp
     src/monitoring/csv_logger.cpp
 )
@@ -75,6 +74,7 @@ if(ENABLE_ZRDDS)
     target_sources(
         multi_uav_dds
         PRIVATE
+        src/communication/ZrddsCommunication.cpp
         dds/generated/UavState.cpp
         dds/generated/UavStateTypeSupport.cpp
     )
@@ -89,12 +89,12 @@ if(ENABLE_ZRDDS)
     endif()
 
     # Read the ZRDDS installation location from the Windows environment.
-   if("$ENV{ZRDDS_HOME}" STREQUAL "")
-       message(FATAL_ERROR
-           "ZRDDS_HOME is not set. "
-           "Set it to your ZRDDS 2.5.0 installation root."
-       )
-   endif()
+    if("$ENV{ZRDDS_HOME}" STREQUAL "")
+        message(FATAL_ERROR
+            "ZRDDS_HOME is not set. "
+            "Set it to your ZRDDS 2.5.0 installation root."
+        )
+    endif()
 
     file(
         TO_CMAKE_PATH
@@ -167,17 +167,17 @@ if(ENABLE_ZRDDS)
     )
 
     add_custom_command(
-       TARGET multi_uav_dds
-       POST_BUILD
-       COMMAND
-           ${CMAKE_COMMAND} -E copy_if_different
-           "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
-           "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
-           "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
-           "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
-           "$<TARGET_FILE_DIR:multi_uav_dds>"
-       COMMENT
-           "Copying ZRDDS runtime DLLs"
+        TARGET multi_uav_dds
+        POST_BUILD
+        COMMAND
+            ${CMAKE_COMMAND} -E copy_if_different
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
+            "$<TARGET_FILE_DIR:multi_uav_dds>"
+        COMMENT
+            "Copying ZRDDS runtime DLLs"
     )
 
     message(STATUS "ZRDDS support enabled")
@@ -521,7 +521,7 @@ if(BUILD_TESTING)
         NAME delay_compensation_evaluation_tests
         COMMAND delay_compensation_evaluation_tests
     )
-	    # --------------------------------------------------------
+    # --------------------------------------------------------
     # 确定性运动学模拟器测试
     # --------------------------------------------------------
 
@@ -541,4 +541,47 @@ if(BUILD_TESTING)
         NAME kinematic_simulator_tests
         COMMAND kinematic_simulator_tests
     )
+
+
+	if(ENABLE_ZRDDS)
+        add_executable(
+            zrdds_communication_integration_tests
+            tests/ZrddsCommunicationIntegrationTests.cpp
+            src/communication/ZrddsCommunication.cpp
+            dds/generated/UavState.cpp
+            dds/generated/UavStateTypeSupport.cpp
+        )
+
+        target_include_directories(
+            zrdds_communication_integration_tests
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+            "${ZRDDS_CORE_INCLUDE_DIR}"
+            "${ZRDDS_CPP_INCLUDE_DIR}"
+        )
+
+        target_compile_definitions(
+            zrdds_communication_integration_tests
+            PRIVATE
+            _ZRDDSCPPINTERFACE
+            _ZRDDSDLLIMPORT
+        )
+
+        target_link_libraries(
+            zrdds_communication_integration_tests
+            PRIVATE
+            Threads::Threads
+            debug
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+            optimized
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+        )
+
+        add_test(
+            NAME zrdds_communication_integration_tests
+            COMMAND zrdds_communication_integration_tests
+        )
+    endif()
+
 endif()
