@@ -8,45 +8,64 @@ from mpl_toolkits.mplot3d import Axes3D
 
 def main():
     parser = argparse.ArgumentParser(description="Multi-UAV Flight Trajectory Replay Script")
-    parser.add_argument("csv_path", nargs="?", default="mock_flight_data.csv", 
-                        help="Path to the flight data CSV file (default: mock_flight_data.csv)")
+    parser.add_argument("csv_path", nargs="?", default="mock_uav_status.csv", 
+                        help="Path to the flight data CSV file")
     args = parser.parse_args()
 
     csv_path = args.csv_path
 
     if not os.path.exists(csv_path):
         print(f"[Error] CSV file not found: {csv_path}")
-        print("Usage: python plot_replay.py <path_to_csv_file>")
         sys.exit(1)
 
-    # 1. 读取 CSV 文件
-    df = pd.read_csv(csv_path)
+    # 1. 容错读取 CSV
+    try:
+        df = pd.read_csv(csv_path)
+    except Exception as e:
+        print(f"[Error] Failed to parse CSV: {e}")
+        sys.exit(1)
 
-    # 2. 创建 3D 轨迹画板
-    fig = plt.figure(figsize=(10, 8))
+    if df.empty:
+        print("[Warning] CSV file is empty!")
+        sys.exit(0)
+
+    # 2. 创建 3D 轨迹与状态面板
+    fig = plt.figure(figsize=(12, 8))
     ax = fig.add_subplot(111, projection='3d')
 
-    # 3. 按 UAV ID 分组绘制轨迹（适配展开后的坐标字段，若无则兼容旧字段）
-    uav_ids = df['uav_id'].unique()
-    colors = ['red', 'blue', 'green', 'orange']
+    uav_ids = df['uav_id'].unique() if 'uav_id' in df.columns else []
+    colors = ['blue', 'green', 'purple', 'orange', 'cyan']
 
     x_col = 'pos_east_m' if 'pos_east_m' in df.columns else 'pos_x'
     y_col = 'pos_north_m' if 'pos_north_m' in df.columns else 'pos_y'
     z_col = 'pos_up_m' if 'pos_up_m' in df.columns else 'pos_z'
 
+    # 3. 按 UAV 绘制轨迹与起点/终点
     for i, uav_id in enumerate(uav_ids):
         uav_data = df[df['uav_id'] == uav_id]
+        if uav_data.empty:
+            continue
+            
         ax.plot(uav_data[x_col], uav_data[y_col], uav_data[z_col], 
                 label=f'UAV-{uav_id}', color=colors[i % len(colors)], linewidth=2)
-        # 标记起点与终点
-        ax.scatter(uav_data[x_col].iloc[0], uav_data[y_col].iloc[0], uav_data[z_col].iloc[0], marker='o', s=50)
-        ax.scatter(uav_data[x_col].iloc[-1], uav_data[y_col].iloc[-1], uav_data[z_col].iloc[-1], marker='^', s=50)
+        # 起点 (圆点) 与 终点 (三角)
+        ax.scatter(uav_data[x_col].iloc[0], uav_data[y_col].iloc[0], uav_data[z_col].iloc[0], 
+                   color=colors[i % len(colors)], marker='o', s=60, label=f'UAV-{uav_id} Start' if i==0 else "")
+        ax.scatter(uav_data[x_col].iloc[-1], uav_data[y_col].iloc[-1], uav_data[z_col].iloc[-1], 
+                   color=colors[i % len(colors)], marker='^', s=60)
 
-    ax.set_title("Multi-UAV Flight Trajectory Replay (Mock Data)")
+    # 4. 【核心增强】冲突高亮渲染 (conflict != 0 标记为红色散点)
+    if 'conflict' in df.columns:
+        conflict_df = df[df['conflict'] != 0]
+        if not conflict_df.empty:
+            ax.scatter(conflict_df[x_col], conflict_df[y_col], conflict_df[z_col], 
+                       color='red', marker='X', s=100, label='Conflict / Alert Point')
+
+    ax.set_title("Multi-UAV 3D Flight Trajectory & Conflict Replay")
     ax.set_xlabel("East / X (m)")
     ax.set_ylabel("North / Y (m)")
     ax.set_zlabel("Up / Z (m)")
-    ax.legend()
+    ax.legend(loc='best')
     plt.grid(True)
     plt.show()
 
