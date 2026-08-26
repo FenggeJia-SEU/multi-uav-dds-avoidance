@@ -26,7 +26,6 @@ target_include_directories(
     multi_uav_dds
     PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
 )
 
 # Pure avoidance algorithm library. It has no DDS/ZRDDS dependency.
@@ -146,6 +145,7 @@ if(ENABLE_ZRDDS)
     target_include_directories(
         multi_uav_dds
         PRIVATE
+		${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
         "${ZRDDS_CORE_INCLUDE_DIR}"
         "${ZRDDS_CPP_INCLUDE_DIR}"
     )

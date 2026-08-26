@@ -2,6 +2,7 @@
 
 #include <mutex>
 #include <utility>
+#include <map>
 
 #include "DomainParticipantFactory.h"
 #include "DomainParticipant.h"
@@ -151,7 +152,17 @@ namespace multi_uav
 							state.velocity.up_mps =
 								dds_state.velocity.up_mps;
 
-							owner->received_states.push_back(state);
+							auto last_timestamp =
+								owner->last_received_timestamps.find(state.uav_id);
+
+							if (last_timestamp == owner->last_received_timestamps.end() ||
+								state.timestamp_ms > last_timestamp->second)
+							{
+								owner->last_received_timestamps[state.uav_id] =
+									state.timestamp_ms;
+
+								owner->latest_received_states[state.uav_id] = state;
+							}
 						}
 					}
 
@@ -162,6 +173,9 @@ namespace multi_uav
 						sample_infos);
 				}
 			};
+
+			// Protects DDS entity lifecycle and Writer access.
+			std::mutex lifecycle_mutex;
 
 			// ZRDDS Factory。
 			DDS::DomainParticipantFactory* factory = nullptr;
@@ -194,7 +208,8 @@ namespace multi_uav
 			std::mutex queue_mutex;
 
 			// ZRDDS Listener 收到的状态队列。
-			std::vector<core::UavState> received_states;
+			std::map<core::UavId, core::UavState> latest_received_states;
+			std::map<core::UavId, core::TimestampMs> last_received_timestamps;
 
 			// Listener 必须在 DataReader 生命周期内保持有效。
 			Listener listener;
@@ -242,7 +257,8 @@ namespace multi_uav
 				std::lock_guard<std::mutex> lock(
 					queue_mutex);
 
-				received_states.clear();
+				latest_received_states.clear();
+				last_received_timestamps.clear();
 			}
 		};
 
@@ -280,6 +296,9 @@ namespace multi_uav
 				return false;
 			}
 
+			std::lock_guard<std::mutex> lifecycle_lock(
+				impl_->lifecycle_mutex);
+
 			// 同一个通信对象不能重复启动。
 			if (impl_->running)
 			{
@@ -293,8 +312,10 @@ namespace multi_uav
 
 			if (impl_->factory == nullptr)
 			{
+				impl_->cleanup();
 				return false;
 			}
+
 
 			// 1. 创建 DomainParticipant。
 			impl_->participant =
@@ -454,6 +475,9 @@ namespace multi_uav
 				return;
 			}
 
+			std::lock_guard<std::mutex> lifecycle_lock(
+				impl_->lifecycle_mutex);
+
 			impl_->cleanup();
 		}
 
@@ -463,6 +487,9 @@ namespace multi_uav
 		bool ZrddsCommunication::publishState(
 			const core::UavState& state)
 		{
+			std::lock_guard<std::mutex> lifecycle_lock(
+				impl_->lifecycle_mutex);
+
 			if (!impl_->running ||
 				impl_->state_writer == nullptr)
 			{
@@ -530,8 +557,14 @@ namespace multi_uav
 			std::lock_guard<std::mutex> lock(
 				impl_->queue_mutex);
 
-			result.swap(
-				impl_->received_states);
+			result.reserve(impl_->latest_received_states.size());
+
+			for (const auto& entry : impl_->latest_received_states)
+			{
+				result.push_back(entry.second);
+			}
+
+			impl_->latest_received_states.clear();
 
 			return result;
 		}
@@ -544,6 +577,9 @@ namespace multi_uav
 		bool ZrddsCommunication::publishAvoidanceCommand(
 			const core::AvoidanceCommand& command)
 		{
+			std::lock_guard<std::mutex> lifecycle_lock(
+				impl_->lifecycle_mutex);
+
 			if (!impl_->running)
 			{
 				return false;

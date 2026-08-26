@@ -3,6 +3,7 @@
 #include <iostream>
 #include <thread>
 #include <vector>
+#include <atomic>
 
 #include "multi_uav/communication/ZrddsCommunication.hpp"
 #include "multi_uav/core/Types.hpp"
@@ -123,6 +124,129 @@ namespace
 		return state;
 	}
 
+	bool concurrentPublishAndStopIsSafe()
+	{
+		ZrddsCommunication communication;
+
+		if (!communication.start(2001))
+		{
+			return false;
+		}
+
+		UavState state = makeState1();
+		state.uav_id = 2001;
+
+		std::atomic<bool> begin(false);
+		std::atomic<int> publish_attempts(0);
+
+		std::thread publisher(
+			[&communication, &state, &begin, &publish_attempts]()
+		{
+			while (!begin.load())
+			{
+				std::this_thread::yield();
+			}
+
+			for (int attempt = 0; attempt < 200; ++attempt)
+			{
+				++state.timestamp_ms;
+				++publish_attempts;
+
+				// stop() may make this return false. That is expected.
+				if (!communication.publishState(state))
+				{
+					break;
+				}
+			}
+		});
+
+		begin.store(true);
+
+		// Ensure the publishing thread has entered its test loop.
+		while (publish_attempts.load() == 0)
+		{
+			std::this_thread::yield();
+		}
+
+		// This intentionally races with publishState().
+		communication.stop();
+		publisher.join();
+
+		// Repeated stop must remain safe.
+		communication.stop();
+
+		// No publication may succeed after stop() has completed.
+		return !communication.publishState(state);
+	}
+
+	bool latestStateCacheKeepsNewest(
+		ZrddsCommunication& sender,
+		ZrddsCommunication& receiver)
+	{
+		receiver.takeReceivedStates();
+
+		UavState oldest = makeState1();
+		oldest.timestamp_ms += 1000;
+		oldest.position.east_m = 11.0;
+
+		UavState delayed = makeState1();
+		delayed.timestamp_ms += 2000;
+		delayed.position.east_m = 12.0;
+
+		UavState newest = makeState1();
+		newest.timestamp_ms += 3000;
+		newest.position.east_m = 13.0;
+
+		bool received_newest = false;
+
+		for (int attempt = 0; attempt < 20; ++attempt)
+		{
+			if (!sender.publishState(oldest) ||
+				!sender.publishState(newest) ||
+				!sender.publishState(delayed))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+
+			const std::vector<UavState> received =
+				receiver.takeReceivedStates();
+
+			if (containsState(received, newest))
+			{
+				if (received.size() != 1)
+				{
+					return false;
+				}
+
+				received_newest = true;
+				break;
+			}
+		}
+
+		if (!received_newest)
+		{
+			return false;
+		}
+
+		// Even after takeReceivedStates(), an older delayed sample
+		// must not become valid again.
+		for (int attempt = 0; attempt < 5; ++attempt)
+		{
+			if (!sender.publishState(delayed))
+			{
+				return false;
+			}
+		}
+
+		std::this_thread::sleep_for(
+			std::chrono::milliseconds(200));
+
+		return receiver.takeReceivedStates().empty();
+	}
+
 	int fail(const char* message)
 	{
 		std::cerr << "[FAIL] " << message << std::endl;
@@ -195,6 +319,13 @@ int main()
 		return fail("UAV 1001 received its own state");
 	}
 
+	if (!latestStateCacheKeepsNewest(uav1, uav2))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail("latest UAV state cache test failed");
+	}
+
 	// Drain old UAV 1001 samples before the reverse direction.
 	uav2.takeReceivedStates();
 
@@ -229,6 +360,11 @@ int main()
 	if (uav2.publishState(state2))
 	{
 		return fail("publishState succeeded after stop");
+	}
+
+	if (!concurrentPublishAndStopIsSafe())
+	{
+		return fail("concurrent publishState and stop test failed");
 	}
 
 	std::cout
