@@ -542,6 +542,24 @@ if(BUILD_TESTING)
         COMMAND kinematic_simulator_tests
     )
 
+    # Test-only application-to-simulator command integration.
+    add_executable(
+        test_avoidance_simulation_integration
+        tests/test_avoidance_simulation_integration.cpp
+        src/simulation/KinematicSimulator.cpp
+    )
+
+    target_link_libraries(
+        test_avoidance_simulation_integration
+        PRIVATE
+        multi_uav_application
+    )
+
+    add_test(
+        NAME test_avoidance_simulation_integration
+        COMMAND test_avoidance_simulation_integration
+    )
+
 
 	if(ENABLE_ZRDDS)
         add_executable(
