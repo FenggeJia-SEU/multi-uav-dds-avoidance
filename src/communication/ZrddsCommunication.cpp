@@ -163,6 +163,9 @@ namespace multi_uav
 				}
 			};
 
+			// Protects DDS entity lifecycle and Writer access.
+			std::mutex lifecycle_mutex;
+
 			// ZRDDS Factory。
 			DDS::DomainParticipantFactory* factory = nullptr;
 
@@ -280,6 +283,9 @@ namespace multi_uav
 				return false;
 			}
 
+			std::lock_guard<std::mutex> lifecycle_lock(
+				impl_->lifecycle_mutex);
+
 			// 同一个通信对象不能重复启动。
 			if (impl_->running)
 			{
@@ -293,8 +299,10 @@ namespace multi_uav
 
 			if (impl_->factory == nullptr)
 			{
+				impl_->cleanup();
 				return false;
 			}
+
 
 			// 1. 创建 DomainParticipant。
 			impl_->participant =
@@ -454,6 +462,9 @@ namespace multi_uav
 				return;
 			}
 
+			std::lock_guard<std::mutex> lifecycle_lock(
+				impl_->lifecycle_mutex);
+
 			impl_->cleanup();
 		}
 
@@ -463,6 +474,9 @@ namespace multi_uav
 		bool ZrddsCommunication::publishState(
 			const core::UavState& state)
 		{
+			std::lock_guard<std::mutex> lifecycle_lock(
+				impl_->lifecycle_mutex);
+
 			if (!impl_->running ||
 				impl_->state_writer == nullptr)
 			{
@@ -544,6 +558,9 @@ namespace multi_uav
 		bool ZrddsCommunication::publishAvoidanceCommand(
 			const core::AvoidanceCommand& command)
 		{
+			std::lock_guard<std::mutex> lifecycle_lock(
+				impl_->lifecycle_mutex);
+
 			if (!impl_->running)
 			{
 				return false;

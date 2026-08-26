@@ -3,6 +3,7 @@
 #include <iostream>
 #include <thread>
 #include <vector>
+#include <atomic>
 
 #include "multi_uav/communication/ZrddsCommunication.hpp"
 #include "multi_uav/core/Types.hpp"
@@ -123,6 +124,61 @@ namespace
 		return state;
 	}
 
+	bool concurrentPublishAndStopIsSafe()
+	{
+		ZrddsCommunication communication;
+
+		if (!communication.start(2001))
+		{
+			return false;
+		}
+
+		UavState state = makeState1();
+		state.uav_id = 2001;
+
+		std::atomic<bool> begin(false);
+		std::atomic<int> publish_attempts(0);
+
+		std::thread publisher(
+			[&communication, &state, &begin, &publish_attempts]()
+		{
+			while (!begin.load())
+			{
+				std::this_thread::yield();
+			}
+
+			for (int attempt = 0; attempt < 200; ++attempt)
+			{
+				++state.timestamp_ms;
+				++publish_attempts;
+
+				// stop() may make this return false. That is expected.
+				if (!communication.publishState(state))
+				{
+					break;
+				}
+			}
+		});
+
+		begin.store(true);
+
+		// Ensure the publishing thread has entered its test loop.
+		while (publish_attempts.load() == 0)
+		{
+			std::this_thread::yield();
+		}
+
+		// This intentionally races with publishState().
+		communication.stop();
+		publisher.join();
+
+		// Repeated stop must remain safe.
+		communication.stop();
+
+		// No publication may succeed after stop() has completed.
+		return !communication.publishState(state);
+	}
+
 	int fail(const char* message)
 	{
 		std::cerr << "[FAIL] " << message << std::endl;
@@ -229,6 +285,11 @@ int main()
 	if (uav2.publishState(state2))
 	{
 		return fail("publishState succeeded after stop");
+	}
+
+	if (!concurrentPublishAndStopIsSafe())
+	{
+		return fail("concurrent publishState and stop test failed");
 	}
 
 	std::cout
