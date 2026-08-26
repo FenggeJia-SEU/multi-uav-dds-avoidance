@@ -179,6 +179,74 @@ namespace
 		return !communication.publishState(state);
 	}
 
+	bool latestStateCacheKeepsNewest(
+		ZrddsCommunication& sender,
+		ZrddsCommunication& receiver)
+	{
+		receiver.takeReceivedStates();
+
+		UavState oldest = makeState1();
+		oldest.timestamp_ms += 1000;
+		oldest.position.east_m = 11.0;
+
+		UavState delayed = makeState1();
+		delayed.timestamp_ms += 2000;
+		delayed.position.east_m = 12.0;
+
+		UavState newest = makeState1();
+		newest.timestamp_ms += 3000;
+		newest.position.east_m = 13.0;
+
+		bool received_newest = false;
+
+		for (int attempt = 0; attempt < 20; ++attempt)
+		{
+			if (!sender.publishState(oldest) ||
+				!sender.publishState(newest) ||
+				!sender.publishState(delayed))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+
+			const std::vector<UavState> received =
+				receiver.takeReceivedStates();
+
+			if (containsState(received, newest))
+			{
+				if (received.size() != 1)
+				{
+					return false;
+				}
+
+				received_newest = true;
+				break;
+			}
+		}
+
+		if (!received_newest)
+		{
+			return false;
+		}
+
+		// Even after takeReceivedStates(), an older delayed sample
+		// must not become valid again.
+		for (int attempt = 0; attempt < 5; ++attempt)
+		{
+			if (!sender.publishState(delayed))
+			{
+				return false;
+			}
+		}
+
+		std::this_thread::sleep_for(
+			std::chrono::milliseconds(200));
+
+		return receiver.takeReceivedStates().empty();
+	}
+
 	int fail(const char* message)
 	{
 		std::cerr << "[FAIL] " << message << std::endl;
@@ -249,6 +317,13 @@ int main()
 		uav2.stop();
 		uav1.stop();
 		return fail("UAV 1001 received its own state");
+	}
+
+	if (!latestStateCacheKeepsNewest(uav1, uav2))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail("latest UAV state cache test failed");
 	}
 
 	// Drain old UAV 1001 samples before the reverse direction.
