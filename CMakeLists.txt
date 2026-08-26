@@ -600,6 +600,59 @@ if(BUILD_TESTING)
             NAME zrdds_communication_integration_tests
             COMMAND zrdds_communication_integration_tests
         )
+
+        add_executable(
+            test_avoidance_zrdds_input_integration
+            tests/test_avoidance_zrdds_input_integration.cpp
+            src/communication/ZrddsCommunication.cpp
+            src/detection/ConflictDetectionService.cpp
+            src/detection/ConstantVelocityStateProjector.cpp
+            src/detection/CpaConflictDetector.cpp
+            src/detection/UavStateCache.cpp
+            dds/generated/UavState.cpp
+            dds/generated/UavStateTypeSupport.cpp
+        )
+
+        target_include_directories(
+            test_avoidance_zrdds_input_integration
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+            "${ZRDDS_CORE_INCLUDE_DIR}"
+            "${ZRDDS_CPP_INCLUDE_DIR}"
+        )
+
+        target_compile_definitions(
+            test_avoidance_zrdds_input_integration
+            PRIVATE
+            _ZRDDSCPPINTERFACE
+            _ZRDDSDLLIMPORT
+        )
+
+        target_link_libraries(
+            test_avoidance_zrdds_input_integration
+            PRIVATE
+            multi_uav_avoidance
+            Threads::Threads
+            debug
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+            optimized
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+        )
+
+        add_test(
+            NAME test_avoidance_zrdds_input_integration
+            COMMAND test_avoidance_zrdds_input_integration
+        )
+
+        # Both tests share the adapter's fixed DDS domain and UAV_STATE topic.
+        # Serial execution prevents cross-test discovery and sample interference.
+        set_tests_properties(
+            zrdds_communication_integration_tests
+            test_avoidance_zrdds_input_integration
+            PROPERTIES
+            RUN_SERIAL TRUE
+        )
     endif()
 
 endif()
