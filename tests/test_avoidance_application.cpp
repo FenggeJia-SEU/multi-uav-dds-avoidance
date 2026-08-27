@@ -5,6 +5,7 @@
 
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -41,6 +42,11 @@ namespace
 			lhs.north_mps == rhs.north_mps &&
 			lhs.up_mps == rhs.up_mps;
 	}
+
+	struct CallOrder
+	{
+		std::vector<std::string> events;
+	};
 
 	core::UavState state(
 		core::UavId id,
@@ -87,11 +93,16 @@ namespace
 		detection::ConflictDetectionReport detect() override
 		{
 			++call_count;
+			if (order != nullptr)
+			{
+				order->events.push_back("detect");
+			}
 			return report_to_return;
 		}
 
 		int call_count = 0;
 		detection::ConflictDetectionReport report_to_return;
+		CallOrder* order = nullptr;
 	};
 
 	class MockAvoidanceCommandService final :
@@ -104,6 +115,10 @@ namespace
 			core::AvoidanceCommand& output_command) override
 		{
 			++call_count;
+			if (order != nullptr)
+			{
+				order->events.push_back("avoidance");
+			}
 			last_report = report;
 			last_preferred_velocity = preferred_velocity;
 			if (status_to_return ==
@@ -120,6 +135,7 @@ namespace
 		core::AvoidanceCommand command_to_return;
 		avoidance::AvoidanceServicePlanStatus status_to_return =
 			avoidance::AvoidanceServicePlanStatus::Success;
+		CallOrder* order = nullptr;
 	};
 
 	class MockCommandSink final : public application::ICommandSink
@@ -128,6 +144,10 @@ namespace
 		bool publish(const core::AvoidanceCommand& command) override
 		{
 			++call_count;
+			if (order != nullptr)
+			{
+				order->events.push_back("sink");
+			}
 			last_command = command;
 			return publish_result;
 		}
@@ -135,6 +155,26 @@ namespace
 		int call_count = 0;
 		bool publish_result = true;
 		core::AvoidanceCommand last_command;
+		CallOrder* order = nullptr;
+	};
+
+	class RecordingPreferredVelocitySource final :
+		public application::IPreferredVelocitySource
+	{
+	public:
+		core::Velocity3D getPreferredVelocity() override
+		{
+			++call_count;
+			if (order != nullptr)
+			{
+				order->events.push_back("preferred");
+			}
+			return value;
+		}
+
+		int call_count = 0;
+		core::Velocity3D value = velocity(1.0, 0.0, 0.0);
+		CallOrder* order = nullptr;
 	};
 
 	class RecordingPlanner final : public avoidance::IAvoidancePlanner
@@ -295,6 +335,101 @@ int main()
 			"invalid self state does not invoke planner") && ok;
 		ok = check(sink.call_count == 0,
 			"invalid self state does not publish command") && ok;
+	}
+
+	{
+		detection::UavStateCache cache;
+		cache.update(state(7, 9000, 0.0));
+		cache.update(state(8, 9000, 10.0));
+		detection::ConflictDetectionService detector;
+		int now_calls = 0;
+		application::DetectionReportSource source(
+			cache, detector, 7,
+			[&now_calls]() -> core::TimestampMs
+			{
+				++now_calls;
+				return 9000;
+			});
+
+		const detection::ConflictDetectionReport report = source.detect();
+		cache.update(state(8, 9100, 30.0));
+		ok = check(now_calls == 1,
+			"detection source evaluates injected time once") && ok;
+		ok = check(report.has_aligned_self_state &&
+			report.aligned_self_state.uav_id == 7,
+			"concrete source aligns self state") && ok;
+		ok = check(report.peer_evaluations.size() == 1 &&
+			report.peer_evaluations[0].aligned_peer_state.uav_id == 8 &&
+			report.peer_evaluations[0].peer_source_timestamp_ms == 9000 &&
+			report.peer_evaluations[0].conflict_result.peer_id == 8,
+			"concrete source preserves bound peer evaluation") && ok;
+		ok = check(report.peer_evaluations[0].aligned_peer_state.position.east_m == 10.0,
+			"returned report is an immutable snapshot of source input") && ok;
+	}
+
+	{
+		MockDetectionReportSource detection_source;
+		detection_source.report_to_return = reportWithPeer();
+		MockAvoidanceCommandService avoidance_service;
+		MockCommandSink sink;
+		const core::Velocity3D preferred = velocity(2.0, 3.0, 0.0);
+		application::FixedPreferredVelocitySource preferred_source(preferred);
+		application::AvoidanceApplication app(
+			detection_source, preferred_source, avoidance_service, sink);
+
+		const bool result = app.step();
+		ok = check(result && detection_source.call_count == 1 &&
+			avoidance_service.call_count == 1 && sink.call_count == 1,
+			"source-based application cycle succeeds") && ok;
+		ok = check(sameVelocity(
+			avoidance_service.last_preferred_velocity, preferred),
+			"preferred velocity source reaches avoidance service") && ok;
+		ok = check(preferred_source.getPreferredVelocity().east_mps == 2.0 &&
+			preferred_source.getPreferredVelocity().north_mps == 3.0,
+			"fixed preferred velocity source is stable") && ok;
+	}
+
+	{
+		MockDetectionReportSource detection_source;
+		detection_source.report_to_return.evaluation_timestamp_ms = 9100;
+		detection_source.report_to_return.has_aligned_self_state = false;
+		RecordingPlanner planner;
+		avoidance::AvoidanceService pure_service(planner);
+		application::AvoidanceServiceAdapter avoidance_service(pure_service);
+		MockCommandSink sink;
+		application::FixedPreferredVelocitySource preferred_source(
+			velocity(1.0, 0.0, 0.0));
+		application::AvoidanceApplication app(
+			detection_source, preferred_source, avoidance_service, sink);
+
+		const bool result = app.step();
+		ok = check(!result && planner.call_count == 0 && sink.call_count == 0,
+			"source-based invalid self cycle fails without planner or sink") && ok;
+	}
+
+	{
+		CallOrder order;
+		MockDetectionReportSource detection_source;
+		detection_source.report_to_return = reportWithPeer();
+		detection_source.order = &order;
+		MockAvoidanceCommandService avoidance_service;
+		avoidance_service.order = &order;
+		MockCommandSink sink;
+		sink.order = &order;
+		RecordingPreferredVelocitySource preferred_source;
+		preferred_source.order = &order;
+		application::AvoidanceApplication app(
+			detection_source, preferred_source, avoidance_service, sink);
+
+		const bool result = app.step();
+		const std::vector<std::string> expected =
+			{"detect", "preferred", "avoidance", "sink"};
+		ok = check(result && order.events == expected,
+			"single-cycle call order is detect-preferred-avoidance-sink") && ok;
+		ok = check(detection_source.call_count == 1 &&
+			preferred_source.call_count == 1 &&
+			avoidance_service.call_count == 1 && sink.call_count == 1,
+			"single-cycle components are each called once") && ok;
 	}
 
 	if (!ok)

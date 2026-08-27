@@ -29,6 +29,19 @@ namespace multi_uav
 			IAvoidanceCommandService& avoidance_service,
 			ICommandSink& command_sink)
 			: detection_source_(detection_source),
+			  preferred_velocity_source_(nullptr),
+			  avoidance_service_(avoidance_service),
+			  command_sink_(command_sink)
+		{
+		}
+
+		AvoidanceApplication::AvoidanceApplication(
+			IDetectionReportSource& detection_source,
+			IPreferredVelocitySource& preferred_velocity_source,
+			IAvoidanceCommandService& avoidance_service,
+			ICommandSink& command_sink)
+			: detection_source_(detection_source),
+			  preferred_velocity_source_(&preferred_velocity_source),
 			  avoidance_service_(avoidance_service),
 			  command_sink_(command_sink)
 		{
@@ -39,6 +52,29 @@ namespace multi_uav
 		{
 			const detection::ConflictDetectionReport report =
 				detection_source_.detect();
+			core::AvoidanceCommand command;
+			const avoidance::AvoidanceServicePlanStatus status =
+				avoidance_service_.tryPlan(
+					report, preferred_velocity, command);
+			if (status != avoidance::AvoidanceServicePlanStatus::Success)
+			{
+				return false;
+			}
+
+			return command_sink_.publish(command);
+		}
+
+		bool AvoidanceApplication::step()
+		{
+			if (preferred_velocity_source_ == nullptr)
+			{
+				return false;
+			}
+
+			const detection::ConflictDetectionReport report =
+				detection_source_.detect();
+			const core::Velocity3D preferred_velocity =
+				preferred_velocity_source_->getPreferredVelocity();
 			core::AvoidanceCommand command;
 			const avoidance::AvoidanceServicePlanStatus status =
 				avoidance_service_.tryPlan(
