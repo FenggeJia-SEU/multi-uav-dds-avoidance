@@ -100,6 +100,62 @@ namespace multi_uav
 		};
 
 		/**
+         * @brief 碰撞告警风险等级。
+         */
+		enum class CollisionRiskLevel : std::uint8_t
+		{
+			NONE = 0,
+			WARNING = 1,
+			CRITICAL = 2
+		};
+
+		/**
+		 * @brief 通过通信层发布的无人机碰撞告警。
+		 *
+		 * 每个 self_id 和 peer_id 组合表示一个独立告警实例。
+		 * sequence_number 用于识别更新、重复消息和乱序消息。
+		 */
+		struct CollisionAlert
+		{
+			// 发布告警的本机无人机编号，同时是 DDS Key。
+			UavId self_id = 0;
+
+			// 与本机存在潜在冲突的对方无人机编号，同时是 DDS Key。
+			UavId peer_id = 0;
+
+			// 当前告警实例的单调递增序号。
+			std::uint64_t sequence_number = 0;
+
+			// 告警生成时刻，单位为毫秒。
+			TimestampMs alert_timestamp_ms = 0;
+
+			// 本机状态数据的来源时间，单位为毫秒。
+			TimestampMs self_state_timestamp_ms = 0;
+
+			// 对方状态数据的来源时间，单位为毫秒。
+			TimestampMs peer_state_timestamp_ms = 0;
+
+			// 当前冲突是否仍然存在。
+			bool active = false;
+
+			// 当前告警的风险等级。
+			CollisionRiskLevel risk_level =
+				CollisionRiskLevel::NONE;
+
+			// 预计到达最近点的时间，单位为秒。
+			double tcpa_s = 0.0;
+
+			// 最近点处的三维间隔，单位为米。
+			double dcpa_3d_m = 0.0;
+
+			// 最近点处的水平间隔，单位为米。
+			double horizontal_separation_m = 0.0;
+
+			// 最近点处的垂直间隔绝对值，单位为米。
+			double vertical_separation_m = 0.0;
+		};
+
+		/**
 		 * @brief 避障模块生成的速度控制指令。
 		 *
 		 * 当前阶段采用“期望速度”作为算法输出。
