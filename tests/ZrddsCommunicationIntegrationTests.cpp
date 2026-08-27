@@ -13,6 +13,7 @@ namespace
 
 	using multi_uav::communication::ZrddsCommunication;
 	using multi_uav::core::UavState;
+	using multi_uav::core::AvoidanceCommand;
 
 	bool sameState(
 		const UavState& lhs,
@@ -122,6 +123,78 @@ namespace
 		state.velocity.up_mps = -1.5;
 
 		return state;
+	}
+
+	/**
+     * @brief 构造用于真实 ZRDDS Writer 测试的避障指令。
+     */
+	AvoidanceCommand makeAvoidanceCommand(
+		multi_uav::core::UavId target_uav_id)
+	{
+		AvoidanceCommand command;
+
+		command.uav_id = target_uav_id;
+		command.timestamp_ms = 246813579;
+		command.active = true;
+
+		command.desired_velocity.east_mps = 3.5;
+		command.desired_velocity.north_mps = -1.25;
+		command.desired_velocity.up_mps = 0.5;
+
+		return command;
+	}
+
+	/**
+ * @brief 比较两条避障指令的全部业务字段。
+ */
+	bool sameAvoidanceCommand(
+		const AvoidanceCommand& lhs,
+		const AvoidanceCommand& rhs)
+	{
+		return
+			lhs.uav_id == rhs.uav_id &&
+			lhs.timestamp_ms == rhs.timestamp_ms &&
+			lhs.active == rhs.active &&
+			lhs.desired_velocity.east_mps ==
+			rhs.desired_velocity.east_mps &&
+			lhs.desired_velocity.north_mps ==
+			rhs.desired_velocity.north_mps &&
+			lhs.desired_velocity.up_mps ==
+			rhs.desired_velocity.up_mps;
+	}
+
+	/**
+	 * @brief 重试发布，直到目标节点收到完整避障指令。
+	 */
+	bool waitForAvoidanceCommand(
+		ZrddsCommunication& sender,
+		ZrddsCommunication& receiver,
+		const AvoidanceCommand& expected)
+	{
+		const int max_attempts = 50;
+
+		for (int attempt = 0;
+			attempt < max_attempts;
+			++attempt)
+		{
+			if (!sender.publishAvoidanceCommand(expected))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+
+			AvoidanceCommand received;
+
+			if (receiver.takeLatestAvoidanceCommand(received) &&
+				sameAvoidanceCommand(received, expected))
+			{
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	bool concurrentPublishAndStopIsSafe()
@@ -247,6 +320,80 @@ namespace
 		return receiver.takeReceivedStates().empty();
 	}
 
+	/**
+     * @brief 验证乱序到达时只保留时间戳最新的指令。
+     */
+	bool latestAvoidanceCommandCacheKeepsNewest(
+		ZrddsCommunication& sender,
+		ZrddsCommunication& receiver)
+	{
+		// 清除前面测试可能留下的待处理指令。
+		AvoidanceCommand received;
+		receiver.takeLatestAvoidanceCommand(received);
+
+		AvoidanceCommand oldest =
+			makeAvoidanceCommand(1002);
+
+		oldest.timestamp_ms += 100;
+		oldest.desired_velocity.east_mps = 1.0;
+
+		AvoidanceCommand delayed =
+			makeAvoidanceCommand(1002);
+
+		delayed.timestamp_ms += 200;
+		delayed.desired_velocity.east_mps = 2.0;
+
+		AvoidanceCommand newest =
+			makeAvoidanceCommand(1002);
+
+		newest.timestamp_ms += 300;
+		newest.desired_velocity.east_mps = 3.0;
+
+		bool newest_received = false;
+
+		for (int attempt = 0;
+			attempt < 20;
+			++attempt)
+		{
+			// 按“旧、新、延迟旧”的顺序发布。
+			if (!sender.publishAvoidanceCommand(oldest) ||
+				!sender.publishAvoidanceCommand(newest) ||
+				!sender.publishAvoidanceCommand(delayed))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+
+			if (receiver.takeLatestAvoidanceCommand(received) &&
+				sameAvoidanceCommand(received, newest))
+			{
+				newest_received = true;
+				break;
+			}
+		}
+
+		if (!newest_received)
+		{
+			return false;
+		}
+
+		// 即使最新指令已经被 take，延迟旧指令也不能重新生效。
+		for (int attempt = 0; attempt < 5; ++attempt)
+		{
+			if (!sender.publishAvoidanceCommand(delayed))
+			{
+				return false;
+			}
+		}
+
+		std::this_thread::sleep_for(
+			std::chrono::milliseconds(200));
+
+		return !receiver.takeLatestAvoidanceCommand(received);
+	}
+
 	int fail(const char* message)
 	{
 		std::cerr << "[FAIL] " << message << std::endl;
@@ -285,6 +432,29 @@ int main()
 		return fail("starting an already-running node should fail");
 	}
 
+	// 使用不存在的目标编号验证：即使当前没有匹配的 Reader，
+    // DDS DataWriter 仍应能够成功写入合法样本。
+	const AvoidanceCommand writer_smoke_command =
+		makeAvoidanceCommand(9999);
+
+	if (!uav1.publishAvoidanceCommand(writer_smoke_command))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail("failed to publish AVOIDANCE_COMMAND");
+	}
+
+	// 目标 UAV 编号 0 无效，通信层必须拒绝发布。
+	AvoidanceCommand invalid_command = writer_smoke_command;
+	invalid_command.uav_id = 0;
+
+	if (uav1.publishAvoidanceCommand(invalid_command))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail("AVOIDANCE_COMMAND with target 0 was accepted");
+	}
+
 	const UavState state1 = makeState1();
 	const UavState state2 = makeState2();
 
@@ -299,6 +469,54 @@ int main()
 	// Allow DDS discovery to begin before the first transfer.
 	std::this_thread::sleep_for(
 		std::chrono::milliseconds(500));
+
+	// UAV 1001 向 UAV 1002 发布真实 AVOIDANCE_COMMAND。
+	const AvoidanceCommand command_to_uav2 =
+		makeAvoidanceCommand(1002);
+
+	if (!waitForAvoidanceCommand(
+		uav1,
+		uav2,
+		command_to_uav2))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"UAV 1002 did not receive AVOIDANCE_COMMAND");
+	}
+
+	// UAV 1001 不是目标节点，不应接收到发给 UAV 1002 的指令。
+	AvoidanceCommand unexpected_command;
+
+	if (uav1.takeLatestAvoidanceCommand(
+		unexpected_command))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"UAV 1001 received command for UAV 1002");
+	}
+
+	// take 操作只能消费一次。
+	if (uav2.takeLatestAvoidanceCommand(
+		unexpected_command))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"AVOIDANCE_COMMAND was returned more than once");
+	}
+
+	// 验证真实 DDS 环境下的最新指令缓存和乱序过滤。
+	if (!latestAvoidanceCommandCacheKeepsNewest(
+		uav1,
+		uav2))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"latest AVOIDANCE_COMMAND cache test failed");
+	}
 
 	// UAV 1001 -> UAV 1002.
 	if (!waitForState(uav1, uav2, state1))
@@ -362,13 +580,19 @@ int main()
 		return fail("publishState succeeded after stop");
 	}
 
+	// 通信停止后不允许继续访问 DDS Writer。
+	if (uav1.publishAvoidanceCommand(writer_smoke_command))
+	{
+		return fail("AVOIDANCE_COMMAND was published after stop");
+	}
+
 	if (!concurrentPublishAndStopIsSafe())
 	{
 		return fail("concurrent publishState and stop test failed");
 	}
 
 	std::cout
-		<< "[PASS] ZRDDS UAV_STATE bidirectional integration test"
+		<< "[PASS] ZRDDS UAV_STATE and AVOIDANCE_COMMAND integration test"
 		<< std::endl;
 
 	return EXIT_SUCCESS;

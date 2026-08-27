@@ -44,11 +44,17 @@ namespace multi_uav
 				const core::AvoidanceCommand& command
 			) override;
 
+			bool takeLatestAvoidanceCommand(
+				core::AvoidanceCommand& output_command
+			) override;
+
 		private:
 			/**
 			 * @brief 将其他节点发布的状态放入本节点接收队列。
 			 */
 			void enqueueState(const core::UavState& state);
+			void enqueueAvoidanceCommand(
+				const core::AvoidanceCommand& command);
 
 			// 当前节点对应的无人机编号。
 			core::UavId local_uav_id_;
@@ -61,6 +67,15 @@ namespace multi_uav
 
 			// 等待上层处理的其他无人机状态。
 			std::vector<core::UavState> received_states_;
+			std::mutex command_mutex_;
+
+			core::AvoidanceCommand latest_avoidance_command_;
+
+			bool has_pending_avoidance_command_;
+
+			core::TimestampMs last_avoidance_command_timestamp_;
+
+			bool has_avoidance_command_timestamp_;
 
 			// 保护进程内模拟通信总线。
 			static std::mutex bus_mutex_;

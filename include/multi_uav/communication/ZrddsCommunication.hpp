@@ -70,6 +70,9 @@ namespace multi_uav
 			bool publishAvoidanceCommand(
 				const core::AvoidanceCommand& command) override;
 
+			bool takeLatestAvoidanceCommand(
+				core::AvoidanceCommand& output_command) override;
+
 		private:
 			/**
 			 * @brief ZRDDS 具体实现。

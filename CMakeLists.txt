@@ -106,6 +106,8 @@ if(ENABLE_ZRDDS)
         src/communication/ZrddsCommunication.cpp
         dds/generated/UavState.cpp
         dds/generated/UavStateTypeSupport.cpp
+		dds/generated/AvoidanceCommand.cpp
+        dds/generated/AvoidanceCommandTypeSupport.cpp
     )
 
     # The currently installed package is Windows x64 with VS2015 libraries.
@@ -590,6 +592,22 @@ if(BUILD_TESTING)
         COMMAND test_avoidance_simulation_integration
     )
 
+	add_executable(
+        mock_communication_command_tests
+        tests/MockCommunicationCommandTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_include_directories(
+        mock_communication_command_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME mock_communication_command_tests
+        COMMAND mock_communication_command_tests
+    )
 
 	if(ENABLE_ZRDDS)
         add_executable(
@@ -598,6 +616,8 @@ if(BUILD_TESTING)
             src/communication/ZrddsCommunication.cpp
             dds/generated/UavState.cpp
             dds/generated/UavStateTypeSupport.cpp
+			dds/generated/AvoidanceCommand.cpp
+            dds/generated/AvoidanceCommandTypeSupport.cpp
         )
 
         target_include_directories(
