@@ -20,6 +20,10 @@
 #include "UavStateDataWriter.h"
 #include "UavStateDataReader.h"
 
+#include "AvoidanceCommand.h"
+#include "AvoidanceCommandTypeSupport.h"
+#include "AvoidanceCommandDataWriter.h"
+
 namespace
 {
 	// 当前阶段暂时使用独立的 DDS Domain。
@@ -28,6 +32,9 @@ namespace
 
 	// 项目统一 UAV_STATE Topic。
 	const char* const kUavStateTopic = "UAV_STATE";
+
+	// Project-wide DDS Topic for avoidance velocity commands.
+	const char* const kAvoidanceCommandTopic = "AVOIDANCE_COMMAND";
 }
 
 namespace multi_uav
@@ -186,6 +193,9 @@ namespace multi_uav
 			// UAV_STATE Topic。
 			DDS::Topic* topic = nullptr;
 
+			// AVOIDANCE_COMMAND Topic.
+			DDS::Topic* avoidance_command_topic = nullptr;
+
 			// DDS Publisher / Subscriber。
 			DDS::Publisher* publisher = nullptr;
 			DDS::Subscriber* subscriber = nullptr;
@@ -194,9 +204,15 @@ namespace multi_uav
 			DDS::DataWriter* datawriter = nullptr;
 			DDS::DataReader* datareader = nullptr;
 
+			// Generic DataWriter owned by the Publisher.
+			DDS::DataWriter* avoidance_command_datawriter = nullptr;
+
 			// UavState 专用 Writer / Reader。
 			::UavStateDataWriter* state_writer = nullptr;
 			::UavStateDataReader* state_reader = nullptr;
+
+			// Typed writer generated from AvoidanceCommand.idl.
+			::AvoidanceCommandDataWriter* avoidance_command_writer = nullptr;
 
 			// 当前节点的无人机编号。
 			core::UavId local_uav_id = 0;
@@ -250,6 +266,9 @@ namespace multi_uav
 				state_writer = nullptr;
 				state_reader = nullptr;
 				factory = nullptr;
+				avoidance_command_topic = nullptr;
+				avoidance_command_datawriter = nullptr;
+				avoidance_command_writer = nullptr;
 
 				running = false;
 				local_uav_id = 0;
@@ -354,6 +373,29 @@ namespace multi_uav
 				return false;
 			}
 
+			// 注册 AvoidanceCommand DDS 类型。
+			const DDS::Char* avoidance_command_type_name =
+				::AvoidanceCommandTypeSupport::get_instance()
+				->get_type_name();
+
+			if (avoidance_command_type_name == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			rtn =
+				::AvoidanceCommandTypeSupport::get_instance()
+				->register_type(
+					impl_->participant,
+					avoidance_command_type_name);
+
+			if (rtn != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
 			// 3. 创建 UAV_STATE Topic。
 			impl_->topic =
 				impl_->participant->create_topic(
@@ -364,6 +406,21 @@ namespace multi_uav
 					DDS::STATUS_MASK_NONE);
 
 			if (impl_->topic == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 创建 AVOIDANCE_COMMAND Topic。
+			impl_->avoidance_command_topic =
+				impl_->participant->create_topic(
+					kAvoidanceCommandTopic,
+					avoidance_command_type_name,
+					DDS::TOPIC_QOS_DEFAULT,
+					nullptr,
+					DDS::STATUS_MASK_NONE);
+
+			if (impl_->avoidance_command_topic == nullptr)
 			{
 				impl_->cleanup();
 				return false;
@@ -409,6 +466,41 @@ namespace multi_uav
 					impl_->datawriter);
 
 			if (impl_->state_writer == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 获取 AVOIDANCE_COMMAND DataWriter 的默认 QoS。
+			DDS::DataWriterQos avoidance_writer_qos;
+
+			impl_->publisher->get_default_datawriter_qos(
+				avoidance_writer_qos);
+
+			// 指令通道只需要保留最新的一条指令。
+			// RELIABLE 和 Lifespan 参数将在正式 QoS 阶段统一设置。
+			avoidance_writer_qos.history.depth = 1;
+
+			// 创建 AVOIDANCE_COMMAND 通用 DataWriter。
+			impl_->avoidance_command_datawriter =
+				impl_->publisher->create_datawriter(
+					impl_->avoidance_command_topic,
+					avoidance_writer_qos,
+					nullptr,
+					DDS::STATUS_MASK_NONE);
+
+			if (impl_->avoidance_command_datawriter == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 转换为 ZRDDSGen 生成的强类型 DataWriter。
+			impl_->avoidance_command_writer =
+				dynamic_cast<::AvoidanceCommandDataWriter*>(
+					impl_->avoidance_command_datawriter);
+
+			if (impl_->avoidance_command_writer == nullptr)
 			{
 				impl_->cleanup();
 				return false;
@@ -574,26 +666,50 @@ namespace multi_uav
 		 *
 		 * 当前尚未接入 AVOIDANCE_COMMAND。
 		 */
+		 /**
+  * @brief 通过 ZRDDS 发布避障速度指令。
+  */
 		bool ZrddsCommunication::publishAvoidanceCommand(
 			const core::AvoidanceCommand& command)
 		{
 			std::lock_guard<std::mutex> lifecycle_lock(
 				impl_->lifecycle_mutex);
 
-			if (!impl_->running)
+			if (!impl_->running ||
+				impl_->avoidance_command_writer == nullptr)
 			{
 				return false;
 			}
 
-			if (command.uav_id != impl_->local_uav_id)
+			// uav_id 表示目标无人机，0 为无效目标。
+			if (command.uav_id == 0)
 			{
 				return false;
 			}
 
-			// TODO:
-			// 等 AVOIDANCE_COMMAND IDL / Topic / QoS
-			// 冻结后再接入对应 DataWriter。
-			return false;
+			// 将公共业务类型转换为 ZRDDSGen 生成的 DDS 类型。
+			::AvoidanceCommand sample;
+
+			sample.uav_id = command.uav_id;
+			sample.timestamp_ms = command.timestamp_ms;
+			sample.active = command.active;
+
+			sample.desired_velocity.east_mps =
+				command.desired_velocity.east_mps;
+
+			sample.desired_velocity.north_mps =
+				command.desired_velocity.north_mps;
+
+			sample.desired_velocity.up_mps =
+				command.desired_velocity.up_mps;
+
+			// DDS 写入成功不要求当前一定存在匹配的 Reader。
+			const DDS::ReturnCode_t rtn =
+				impl_->avoidance_command_writer->write(
+					sample,
+					DDS::HANDLE_NIL_NATIVE);
+
+			return rtn == DDS::RETCODE_OK;
 		}
 
 		bool ZrddsCommunication::takeLatestAvoidanceCommand(

@@ -13,6 +13,7 @@ namespace
 
 	using multi_uav::communication::ZrddsCommunication;
 	using multi_uav::core::UavState;
+	using multi_uav::core::AvoidanceCommand;
 
 	bool sameState(
 		const UavState& lhs,
@@ -122,6 +123,25 @@ namespace
 		state.velocity.up_mps = -1.5;
 
 		return state;
+	}
+
+	/**
+     * @brief 构造用于真实 ZRDDS Writer 测试的避障指令。
+     */
+	AvoidanceCommand makeAvoidanceCommand(
+		multi_uav::core::UavId target_uav_id)
+	{
+		AvoidanceCommand command;
+
+		command.uav_id = target_uav_id;
+		command.timestamp_ms = 246813579;
+		command.active = true;
+
+		command.desired_velocity.east_mps = 3.5;
+		command.desired_velocity.north_mps = -1.25;
+		command.desired_velocity.up_mps = 0.5;
+
+		return command;
 	}
 
 	bool concurrentPublishAndStopIsSafe()
@@ -285,6 +305,29 @@ int main()
 		return fail("starting an already-running node should fail");
 	}
 
+	// 使用不存在的目标编号验证：即使当前没有匹配的 Reader，
+    // DDS DataWriter 仍应能够成功写入合法样本。
+	const AvoidanceCommand writer_smoke_command =
+		makeAvoidanceCommand(9999);
+
+	if (!uav1.publishAvoidanceCommand(writer_smoke_command))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail("failed to publish AVOIDANCE_COMMAND");
+	}
+
+	// 目标 UAV 编号 0 无效，通信层必须拒绝发布。
+	AvoidanceCommand invalid_command = writer_smoke_command;
+	invalid_command.uav_id = 0;
+
+	if (uav1.publishAvoidanceCommand(invalid_command))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail("AVOIDANCE_COMMAND with target 0 was accepted");
+	}
+
 	const UavState state1 = makeState1();
 	const UavState state2 = makeState2();
 
@@ -360,6 +403,12 @@ int main()
 	if (uav2.publishState(state2))
 	{
 		return fail("publishState succeeded after stop");
+	}
+
+	// 通信停止后不允许继续访问 DDS Writer。
+	if (uav1.publishAvoidanceCommand(writer_smoke_command))
+	{
+		return fail("AVOIDANCE_COMMAND was published after stop");
 	}
 
 	if (!concurrentPublishAndStopIsSafe())
