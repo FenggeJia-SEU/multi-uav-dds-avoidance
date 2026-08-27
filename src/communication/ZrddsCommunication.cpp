@@ -23,6 +23,7 @@
 #include "AvoidanceCommand.h"
 #include "AvoidanceCommandTypeSupport.h"
 #include "AvoidanceCommandDataWriter.h"
+#include "AvoidanceCommandDataReader.h"
 
 namespace
 {
@@ -181,6 +182,124 @@ namespace multi_uav
 				}
 			};
 
+			/**
+             * @brief 接收 AVOIDANCE_COMMAND 并更新本机最新指令缓存。
+             */
+			struct AvoidanceCommandListener :
+				public DDS::DataReaderListener
+			{
+				Impl* owner;
+
+				explicit AvoidanceCommandListener(Impl* owner_ptr)
+					: owner(owner_ptr)
+				{
+				}
+
+				void on_data_available(
+					DDS::DataReader* reader) override
+				{
+					// 转换为 ZRDDSGen 生成的强类型 DataReader。
+					::AvoidanceCommandDataReader* command_reader =
+						dynamic_cast<::AvoidanceCommandDataReader*>(
+							reader);
+
+					if (command_reader == nullptr)
+					{
+						return;
+					}
+
+					::AvoidanceCommandSeq data_values;
+					DDS::SampleInfoSeq sample_infos;
+
+					const DDS::ReturnCode_t rtn =
+						command_reader->take(
+							data_values,
+							sample_infos,
+							LENGTH_UNLIMITED,
+							DDS::ANY_SAMPLE_STATE,
+							DDS::ANY_VIEW_STATE,
+							DDS::ANY_INSTANCE_STATE);
+
+					if (rtn != DDS::RETCODE_OK)
+					{
+						return;
+					}
+
+					{
+						std::lock_guard<std::mutex> lock(
+							owner->avoidance_command_mutex);
+
+						for (unsigned int i = 0;
+							i < sample_infos.length();
+							++i)
+						{
+							// 跳过实例状态通知等无效样本。
+							if (!sample_infos[i].valid_data)
+							{
+								continue;
+							}
+
+							const ::AvoidanceCommand& dds_command =
+								data_values[i];
+
+							// 每个节点只接收发给本机 UAV 的指令。
+							if (dds_command.uav_id !=
+								owner->local_uav_id)
+							{
+								continue;
+							}
+
+							// 已消费后的时间戳上界仍然保留，
+							// 防止延迟旧指令重新成为有效指令。
+							if (owner->has_avoidance_command_timestamp &&
+								dds_command.timestamp_ms <=
+								owner->last_avoidance_command_timestamp)
+							{
+								continue;
+							}
+
+							// 将 DDS 类型转换为公共业务类型。
+							core::AvoidanceCommand command;
+
+							command.uav_id =
+								dds_command.uav_id;
+
+							command.timestamp_ms =
+								dds_command.timestamp_ms;
+
+							command.active =
+								dds_command.active != 0;
+
+							command.desired_velocity.east_mps =
+								dds_command.desired_velocity.east_mps;
+
+							command.desired_velocity.north_mps =
+								dds_command.desired_velocity.north_mps;
+
+							command.desired_velocity.up_mps =
+								dds_command.desired_velocity.up_mps;
+
+							owner->latest_avoidance_command =
+								command;
+
+							owner->last_avoidance_command_timestamp =
+								command.timestamp_ms;
+
+							owner->has_avoidance_command_timestamp =
+								true;
+
+							owner->has_pending_avoidance_command =
+								true;
+						}
+					}
+
+					// take() 获得的 loan 必须归还给 ZRDDS。
+					command_reader->return_loan(
+						data_values,
+						sample_infos);
+				}
+			};
+
 			// Protects DDS entity lifecycle and Writer access.
 			std::mutex lifecycle_mutex;
 
@@ -207,12 +326,18 @@ namespace multi_uav
 			// Generic DataWriter owned by the Publisher.
 			DDS::DataWriter* avoidance_command_datawriter = nullptr;
 
+			// AVOIDANCE_COMMAND 通用 DataReader。
+			DDS::DataReader* avoidance_command_datareader = nullptr;
+
 			// UavState 专用 Writer / Reader。
 			::UavStateDataWriter* state_writer = nullptr;
 			::UavStateDataReader* state_reader = nullptr;
 
 			// Typed writer generated from AvoidanceCommand.idl.
 			::AvoidanceCommandDataWriter* avoidance_command_writer = nullptr;
+
+			// 由 AvoidanceCommand.idl 生成的强类型 DataReader。
+			::AvoidanceCommandDataReader* avoidance_command_reader = nullptr;
 
 			// 当前节点的无人机编号。
 			core::UavId local_uav_id = 0;
@@ -227,11 +352,30 @@ namespace multi_uav
 			std::map<core::UavId, core::UavState> latest_received_states;
 			std::map<core::UavId, core::TimestampMs> last_received_timestamps;
 
+			// 保护避障指令接收缓存。
+			std::mutex avoidance_command_mutex;
+
+			// 尚未被上层取走的最新避障指令。
+			core::AvoidanceCommand latest_avoidance_command;
+
+			// 是否存在待消费的避障指令。
+			bool has_pending_avoidance_command = false;
+
+			// 当前节点已经接受的最大指令时间戳。
+			core::TimestampMs last_avoidance_command_timestamp = 0;
+
+			// 区分“尚未收到指令”和“时间戳恰好为 0”。
+			bool has_avoidance_command_timestamp = false;
+
 			// Listener 必须在 DataReader 生命周期内保持有效。
 			Listener listener;
 
+			// AVOIDANCE_COMMAND DataReader 使用的监听器。
+			AvoidanceCommandListener avoidance_command_listener;
+
 			Impl()
-				: listener(this)
+				: listener(this),
+				avoidance_command_listener(this)
 			{
 			}
 
@@ -269,15 +413,32 @@ namespace multi_uav
 				avoidance_command_topic = nullptr;
 				avoidance_command_datawriter = nullptr;
 				avoidance_command_writer = nullptr;
+				avoidance_command_datareader = nullptr;
+				avoidance_command_reader = nullptr;
 
 				running = false;
 				local_uav_id = 0;
 
-				std::lock_guard<std::mutex> lock(
-					queue_mutex);
+				// 清空 UAV_STATE 接收缓存。
+				{
+					std::lock_guard<std::mutex> state_lock(queue_mutex);
 
-				latest_received_states.clear();
-				last_received_timestamps.clear();
+					latest_received_states.clear();
+					last_received_timestamps.clear();
+				}
+
+				// 清空 AVOIDANCE_COMMAND 接收缓存。
+				{
+					std::lock_guard<std::mutex> command_lock(
+						avoidance_command_mutex);
+
+					latest_avoidance_command =
+						core::AvoidanceCommand();
+
+					has_pending_avoidance_command = false;
+					last_avoidance_command_timestamp = 0;
+					has_avoidance_command_timestamp = false;
+				}
 			}
 		};
 
@@ -551,6 +712,41 @@ namespace multi_uav
 				return false;
 			}
 
+			// 获取 AVOIDANCE_COMMAND DataReader 的默认 QoS。
+			DDS::DataReaderQos avoidance_reader_qos;
+
+			impl_->subscriber->get_default_datareader_qos(
+				avoidance_reader_qos);
+
+			// 接收端只需要保留最新的一条指令。
+			avoidance_reader_qos.history.depth = 1;
+
+			// 创建 AVOIDANCE_COMMAND 通用 DataReader，
+			// 数据到达时由专用 Listener 更新最新指令缓存。
+			impl_->avoidance_command_datareader =
+				impl_->subscriber->create_datareader(
+					impl_->avoidance_command_topic,
+					avoidance_reader_qos,
+					&impl_->avoidance_command_listener,
+					DDS::DATA_AVAILABLE_STATUS);
+
+			if (impl_->avoidance_command_datareader == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 转换为 ZRDDSGen 生成的强类型 DataReader。
+			impl_->avoidance_command_reader =
+				dynamic_cast<::AvoidanceCommandDataReader*>(
+					impl_->avoidance_command_datareader);
+
+			if (impl_->avoidance_command_reader == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
 			// 所有通信实体都创建成功。
 			impl_->running = true;
 
@@ -712,11 +908,35 @@ namespace multi_uav
 			return rtn == DDS::RETCODE_OK;
 		}
 
+		/**
+         * @brief 取出当前节点尚未处理的最新避障指令。
+         */
 		bool ZrddsCommunication::takeLatestAvoidanceCommand(
 			core::AvoidanceCommand& output_command)
 		{
-			(void)output_command;
-			return false;
+			if (impl_ == nullptr)
+			{
+				return false;
+			}
+
+			std::lock_guard<std::mutex> lock(
+				impl_->avoidance_command_mutex);
+
+			// 当前没有待处理的新指令。
+			if (!impl_->has_pending_avoidance_command)
+			{
+				return false;
+			}
+
+			// 成功取出后仅清除“待消费”标记，
+			// 最大时间戳仍然保留，用于拒绝延迟旧指令。
+			output_command =
+				impl_->latest_avoidance_command;
+
+			impl_->has_pending_avoidance_command =
+				false;
+
+			return true;
 		}
 	} // namespace communication
 } // namespace multi_uav
