@@ -596,5 +596,11 @@ namespace multi_uav
 			return false;
 		}
 
+		bool ZrddsCommunication::takeLatestAvoidanceCommand(
+			core::AvoidanceCommand& output_command)
+		{
+			(void)output_command;
+			return false;
+		}
 	} // namespace communication
 } // namespace multi_uav

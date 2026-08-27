@@ -14,7 +14,10 @@ namespace multi_uav
 
 		MockCommunication::MockCommunication()
 			: local_uav_id_(0),
-			running_(false)
+			running_(false),
+			has_pending_avoidance_command_(false),
+			last_avoidance_command_timestamp_(0),
+			has_avoidance_command_timestamp_(false)
 		{
 		}
 
@@ -77,6 +80,13 @@ namespace multi_uav
 			// 停止后清空尚未处理的接收数据。
 			std::lock_guard<std::mutex> queue_lock(queue_mutex_);
 			received_states_.clear();
+
+			std::lock_guard<std::mutex> command_lock(command_mutex_);
+
+			latest_avoidance_command_ = core::AvoidanceCommand();
+			has_pending_avoidance_command_ = false;
+			last_avoidance_command_timestamp_ = 0;
+			has_avoidance_command_timestamp_ = false;
 		}
 
 		bool MockCommunication::publishState(
@@ -119,15 +129,43 @@ namespace multi_uav
 		}
 
 		bool MockCommunication::publishAvoidanceCommand(
-			const core::AvoidanceCommand& command
-		)
+			const core::AvoidanceCommand& command)
 		{
 			std::lock_guard<std::mutex> lock(bus_mutex_);
 
-			// 当前 Mock 阶段只验证指令是否合法。
-			// 后续接入飞控或 ZRDDS 后，再执行真实指令发布。
-			return running_ &&
-				command.uav_id == local_uav_id_;
+			if (!running_ || command.uav_id == 0)
+			{
+				return false;
+			}
+
+			for (MockCommunication* node : nodes_)
+			{
+				if (node != nullptr &&
+					node->running_ &&
+					node->local_uav_id_ == command.uav_id)
+				{
+					node->enqueueAvoidanceCommand(command);
+				}
+			}
+
+			// DDS write may succeed even when no matching reader exists.
+			return true;
+		}
+
+		bool MockCommunication::takeLatestAvoidanceCommand(
+			core::AvoidanceCommand& output_command)
+		{
+			std::lock_guard<std::mutex> lock(command_mutex_);
+
+			if (!has_pending_avoidance_command_)
+			{
+				return false;
+			}
+
+			output_command = latest_avoidance_command_;
+			has_pending_avoidance_command_ = false;
+
+			return true;
 		}
 
 		void MockCommunication::enqueueState(
@@ -136,6 +174,21 @@ namespace multi_uav
 		{
 			std::lock_guard<std::mutex> lock(queue_mutex_);
 			received_states_.push_back(state);
+		}
+
+		void MockCommunication::enqueueAvoidanceCommand(
+			const core::AvoidanceCommand& command)
+		{
+			std::lock_guard<std::mutex> lock(command_mutex_);
+
+			if (!has_avoidance_command_timestamp_ ||
+				command.timestamp_ms > last_avoidance_command_timestamp_)
+			{
+				latest_avoidance_command_ = command;
+				last_avoidance_command_timestamp_ = command.timestamp_ms;
+				has_avoidance_command_timestamp_ = true;
+				has_pending_avoidance_command_ = true;
+			}
 		}
 
 	} // namespace communication

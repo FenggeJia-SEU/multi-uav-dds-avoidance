@@ -560,6 +560,22 @@ if(BUILD_TESTING)
         COMMAND test_avoidance_simulation_integration
     )
 
+	add_executable(
+        mock_communication_command_tests
+        tests/MockCommunicationCommandTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_include_directories(
+        mock_communication_command_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME mock_communication_command_tests
+        COMMAND mock_communication_command_tests
+    )
 
 	if(ENABLE_ZRDDS)
         add_executable(

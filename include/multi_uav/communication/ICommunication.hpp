@@ -73,6 +73,10 @@ namespace multi_uav
 			virtual bool publishAvoidanceCommand(
 				const core::AvoidanceCommand& command
 			) = 0;
+
+			virtual bool takeLatestAvoidanceCommand(
+				core::AvoidanceCommand& output_command
+			) = 0;
 		};
 
 	} // namespace communication
