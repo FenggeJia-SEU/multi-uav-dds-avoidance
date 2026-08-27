@@ -631,8 +631,12 @@ namespace multi_uav
 			// 5. 创建 UavState DataWriter。
 			DDS::DataWriterQos writer_qos;
 
-			impl_->publisher->get_default_datawriter_qos(
-				writer_qos);
+			if (impl_->publisher->get_default_datawriter_qos(
+				writer_qos) != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
 
 			/*
  * UAV_STATE 是 10 Hz（100 ms）周期更新的实时状态数据。
@@ -739,8 +743,12 @@ namespace multi_uav
 			// 7. 创建 UavState DataReader。
 			DDS::DataReaderQos reader_qos;
 
-			impl_->subscriber->get_default_datareader_qos(
-				reader_qos);
+			if (impl_->subscriber->get_default_datareader_qos(
+				reader_qos) != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
 
 			/*
  * Reader 与 UAV_STATE Writer 使用兼容的 QoS。

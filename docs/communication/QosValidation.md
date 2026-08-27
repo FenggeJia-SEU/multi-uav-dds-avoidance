@@ -10,7 +10,11 @@
 examples/zrdds_qos_probe.cpp
 ```
 
-实验程序直接使用现有 `UavState` 生成代码，不修改公共通信接口、正式 `ZrddsCommunication`、IDL、正式 QoS、根 CMake 或主程序。正式通信层的 QoS 参数仍由负责人根据实验结果统一确定。
+本 PR 使用独立 `zrdds_qos_probe` 在 Windows + ZRDDS 2.5.0
+真实环境中验证 UAV_STATE 的 QoS 行为，并将本轮确定的 UAV_STATE
+QoS 参数接入正式 `ZrddsCommunication`。
+
+实验程序本身不修改公共通信接口、IDL、根 CMake 或主程序。
 
 默认实验 Topic 为：
 
@@ -20,7 +24,104 @@ UAV_STATE_QOS_PROBE
 
 这样不会与项目正式 `UAV_STATE` Topic 混用。若需要和其他测试程序互通，可通过 `--topic` 显式指定同一 Topic 名称。
 
-> 当前仓库检查环境不是 Windows + ZRDDS 2.5.0，因此本文档中的“预期现象”不是伪造的实测结果。所有标记为“待实机验证”的项目必须在真实环境运行后填写实际输出和结论。
+> 本文档已经根据 Windows + ZRDDS 2.5.0 的实际运行结果更新。
+> 各实验项只记录真实执行得到的配置、事件和统计结果；
+> 未经实测的数据不作为验证结论。
+
+### 正式通信层的异常事件感知边界
+
+本 PR 已将 UAV_STATE 的 Reliability、History、Deadline、Lifespan
+和 Liveliness QoS 参数接入正式 `ZrddsCommunication`，并通过独立
+`zrdds_qos_probe` 在 Windows + ZRDDS 2.5.0 环境中验证对应 DDS
+QoS 行为和状态事件。
+
+当前正式 `ZrddsCommunication` 的 DataReader Listener 仅注册
+`DDS::DATA_AVAILABLE_STATUS`，用于接收 UAV_STATE 数据；
+DataWriter 当前未注册 Deadline、Liveliness、Incompatible QoS
+等状态 Listener。
+
+因此，本阶段已经完成：
+
+- UAV_STATE QoS 参数配置；
+- 独立 `zrdds_qos_probe` 下的 DDS QoS 行为实机验证；
+- Deadline、Liveliness、Reliability incompatible 等 DDS 状态事件验证。
+
+当前正式业务通信层尚未完成：
+
+- 将 Deadline miss 转换为业务层通信事件；
+- 将 Liveliness changed/lost 转换为业务层通信事件；
+- 将 Incompatible QoS 等状态转换为业务层通信事件；
+- 将上述状态统一接入 `CommunicationStatus` / `CommunicationEvent`。
+
+因此，本 PR 中的异常事件验证由独立 `zrdds_qos_probe` 完成；
+正式 `ZrddsCommunication` 当前负责应用 QoS 配置和 UAV_STATE
+数据收发，不声称业务层已经能够直接感知全部 QoS 异常事件。
+
+### DDS Lifespan 与业务状态新鲜度的职责边界
+
+本 PR 中 UAV_STATE DataWriter 配置：
+
+```text
+DDS Lifespan = 500 ms
+```
+
+Lifespan 属于 DDS 中间件 QoS，用于限制样本在 DDS 数据路径中的
+有效存活时间。超过 Lifespan 的样本不应继续作为有效 DDS 数据
+交付给应用层。
+
+项目业务层同时保留基于 `UavState.timestamp_ms` 的独立状态
+新鲜度判断。当前 `UavStateCacheConfig` 默认配置为：
+
+```text
+max_state_age_ms = 1000
+```
+
+`UavStateCache` 在读取状态时使用当前时间 `now_ms` 与
+`UavState.timestamp_ms` 判断状态新鲜度：
+
+```text
+state_age_ms = now_ms - timestamp_ms
+```
+
+当：
+
+```text
+state_age_ms > max_state_age_ms
+```
+
+时，该状态被分类为 `Stale`。
+
+`readFresh()` 只有在状态被分类为 `Fresh` 时，才会将该状态复制给
+调用方；若状态为 `Stale`，则直接返回对应状态，不作为 Fresh 状态
+继续提供给业务逻辑。
+
+`readSnapshot()` 同样调用相同的新鲜度分类逻辑，对缓存中的各 UAV
+状态进行状态标记。
+
+另外，当：
+
+```text
+timestamp_ms > now_ms
+```
+
+时，该状态被分类为 `FutureTimestamp`。
+
+需要说明的是，`UavStateCache::update()` 主要负责缓存状态更新、
+Duplicate 和 OutOfOrder 等判断；基于当前时间的业务新鲜度判断
+主要发生在 `readFresh()` 和 `readSnapshot()` 的读取阶段。
+
+因此，DDS Lifespan 与 `UavStateCache` 的时间戳检查职责不同：
+
+* `Lifespan = 500 ms` 是 DDS 传输/缓存层的样本生命周期限制；
+* `UavState.timestamp_ms + max_state_age_ms = 1000 ms` 是业务层独立的新鲜度判断；
+* DDS Lifespan 不能替代业务层的 `timestamp_ms` 校验；
+* 即使状态已经进入应用层缓存，业务代码在实际使用状态时仍通过
+  `readFresh()` / `readSnapshot()` 判断其是否仍然有效。
+
+当前数值上，DDS Lifespan 500 ms 比业务层默认
+`max_state_age_ms = 1000 ms` 更严格，但二者不构成相互替代关系：
+前者约束 DDS 样本在中间件中的生命周期，后者依据 UAV_STATE 自身的
+源时间戳提供独立的业务级新鲜度保护。
 
 ---
 
@@ -191,133 +292,346 @@ sample_rejected
 
 **目的**
 
-验证同一个 `uav_id` 实例在 Reader 端 `KEEP_LAST(1)` 下，当应用层暂时不取数时是否只留下最新状态。
+验证同一个 `uav_id` 实例在 Reader 端使用 `KEEP_LAST(1)` 时，
+当应用层延迟取数，Reader 是否只保留最新的未读样本。
 
 **终端 A：Subscriber**
 
-```bat
-zrdds_qos_probe.exe sub ^
-  --reliability reliable ^
-  --history-depth 1 ^
-  --take-mode poll ^
-  --initial-wait-ms 3000 ^
-  --poll-ms 1000 ^
-  --duration-ms 7000
+本轮在 Git Bash 中实际执行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe sub \
+  --reliability reliable \
+  --history-depth 1 \
+  --take-mode poll \
+  --initial-wait-ms 8000 \
+  --poll-ms 500 \
+  --duration-ms 12000
 ```
 
 **终端 B：Publisher**
 
-在 Subscriber 启动后执行：
+Subscriber 启动后执行：
 
-```bat
-zrdds_qos_probe.exe pub ^
-  --reliability reliable ^
-  --history-depth 1 ^
-  --uav-id 9001 ^
-  --count 20 ^
-  --interval-ms 20
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe pub \
+  --reliability reliable \
+  --history-depth 1 \
+  --count 20 \
+  --interval-ms 100 \
+  --linger-ms 10000
 ```
 
-**观察重点**
+**实际输出**
 
-首次 `take()` 前 Publisher 已快速发送多条同 Key 样本。重点查看 `[DATA] seq=...` 是否只出现末尾最新序号，或明显只保留 depth 允许的最后样本。
+Subscriber 延迟取数后实际取得：
 
-**通过标准**
+```text
+[DATA] total=1 uav_id=9001 seq=20 timestamp_ms=1787817569910
+```
 
-- Reader/Writer 成功匹配；
-- 不出现崩溃；
-- 延迟取数后，同 Key 的历史样本数量符合 `KEEP_LAST(1)` 行为；
-- 记录实际收到的序号。
+最终统计：
 
-**当前状态**：待实机验证。
+```text
+[SUMMARY] samples_received=1 invalid_samples=0 reader_deadline_missed=0 reader_liveliness_changed=1 reader_sample_lost=1 reader_sample_rejected=0 reader_incompatible_qos=0 reader_matches=1 writer_deadline_missed=0 writer_liveliness_lost=0 writer_incompatible_qos=0 writer_matches=0 last_receive_wallclock_ms=1787817574867
+```
+
+**结果分析**
+
+本轮 Publisher 共发送 20 个样本。Subscriber 配置
+`initial_wait_ms=8000`，在延迟取数后实际只取得 1 个样本，
+该样本序号为：
+
+```text
+seq=20
+```
+
+因此，本轮实际结果符合 `KEEP_LAST(1)` 在延迟读取条件下只保留
+最新未读样本的预期行为。
+
+本轮同时实际记录到：
+
+```text
+reader_sample_lost=1
+reader_sample_rejected=0
+reader_incompatible_qos=0
+```
+
+其中 `reader_sample_lost=1` 作为本轮实际观察结果保留，
+本文不对其产生原因作进一步推断。
+
+**当前状态**：实机验证 PASS。
 
 ---
 
 ### QOS-02 KEEP_LAST 深度对照
 
-把双方改成：
+**目的**
 
-```text
---history-depth 5
+在与 QOS-01 相同的延迟取数条件下，仅将 History depth 从 1
+增加到 5，验证 Reader 可保留的未读历史样本数量是否随 depth 增加。
+
+**终端 A：Subscriber**
+
+本轮在 Git Bash 中实际执行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe sub \
+  --reliability reliable \
+  --history-depth 5 \
+  --take-mode poll \
+  --initial-wait-ms 8000 \
+  --poll-ms 500 \
+  --duration-ms 12000
 ```
 
-其他参数同 QOS-01。
+**终端 B：Publisher**
 
-**通过标准**
+Subscriber 启动后执行：
 
-延迟 `take()` 后可观察到最多约 5 条该实例的最新未读样本，结果应与 depth=1 有明显差异。
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe pub \
+  --reliability reliable \
+  --history-depth 5 \
+  --count 20 \
+  --interval-ms 100 \
+  --linger-ms 10000
+```
 
-**当前状态**：待实机验证。
+**实际输出**
+
+本轮 Subscriber 最终统计：
+
+```text
+[SUMMARY] samples_received=5 invalid_samples=0 reader_deadline_missed=0 reader_liveliness_changed=1 reader_sample_lost=1 reader_sample_rejected=0 reader_incompatible_qos=0 reader_matches=1 writer_deadline_missed=0 writer_liveliness_lost=0 writer_incompatible_qos=0 writer_matches=0 last_receive_wallclock_ms=1787817685807
+```
+
+已保存的部分 DATA 输出为：
+
+```text
+[DATA] total=3 uav_id=9001 seq=18 timestamp_ms=1787817681500
+[DATA] total=4 uav_id=9001 seq=19 timestamp_ms=1787817681606
+[DATA] total=5 uav_id=9001 seq=20 timestamp_ms=1787817681719
+```
+
+**结果分析**
+
+QOS-01 与本轮 QOS-02 使用相同的 Reliability、Publisher 发送数量、
+发送周期和 Subscriber 延迟取数参数，仅修改 History depth：
+
+```text
+QOS-01: KEEP_LAST(1) -> samples_received=1
+QOS-02: KEEP_LAST(5) -> samples_received=5
+```
+
+在相同延迟读取条件下，将 History depth 从 1 增加到 5 后，
+Subscriber 实际取得的未读样本数量从 1 增加到 5。
+
+本轮同时实际记录到：
+
+```text
+reader_sample_lost=1
+reader_sample_rejected=0
+reader_incompatible_qos=0
+```
+
+其中 `reader_sample_lost=1` 作为本轮实际观察结果保留，
+本文不对其产生原因作进一步推断。
+
+**当前状态**：实机验证 PASS。
+
 
 ---
 
 ### QOS-03 BEST_EFFORT / RELIABLE 正常匹配
 
-先验证双方都为 BEST_EFFORT：
+**目的**
 
-```bat
-zrdds_qos_probe.exe sub --reliability best_effort --duration-ms 10000
-zrdds_qos_probe.exe pub --reliability best_effort --count 50 --interval-ms 50
-```
+验证 Writer 和 Reader 使用相同 Reliability 配置时，
+BEST_EFFORT 和 RELIABLE 均能够正常发现、匹配并传输 UAV_STATE 数据。
 
-再验证双方都为 RELIABLE：
+本项结论使用本轮已经实际执行并保存的实机实验结果，
+不另外将未执行的示例命令作为实测结果。
 
-```bat
-zrdds_qos_probe.exe sub --reliability reliable --duration-ms 10000
-zrdds_qos_probe.exe pub --reliability reliable --count 50 --interval-ms 50
-```
+#### BEST_EFFORT
 
-**通过标准**
-
-- 两组都应能匹配并接收数据；
-- 保存 `[SUMMARY] samples_received`、`sample_lost` 等结果；
-- 不要求在同机无丢包环境下强行观察到 BEST_EFFORT 丢包。
-
-**说明**
-
-“BEST_EFFORT 一定丢包、RELIABLE 一定不丢包”不是本地双进程环境下可保证出现的现象。真正比较丢包恢复能力时，需要可控网络损伤、跨机网络或足够压力；否则应重点验证匹配关系和统计事件。
-
-**当前状态**：待实机验证。
-
----
-
-### QOS-04 Reliability 不兼容
-
-DDS Requested/Offered 语义下，RELIABLE Reader 对 BEST_EFFORT Writer 通常不兼容。使用下列组合验证 ZRDDS 2.5.0 的实际行为。
-
-**Subscriber**
-
-```bat
-zrdds_qos_probe.exe sub ^
-  --reliability reliable ^
-  --duration-ms 10000
-```
-
-**Publisher**
-
-```bat
-zrdds_qos_probe.exe pub ^
-  --reliability best_effort ^
-  --count 50 ^
-  --interval-ms 100 ^
-  --linger-ms 3000
-```
-
-**观察重点**
+已实际执行的 BEST_EFFORT 实验配置包括：
 
 ```text
-requested_incompatible_qos
-offered_incompatible_qos
-subscription_matched
-publication_matched
-samples_received
+reliability=BEST_EFFORT
+history=KEEP_LAST(1)
+deadline_ms=300
+liveliness=AUTOMATIC
+lease_ms=1500
 ```
 
-**通过标准**
+Subscriber 实际观察到：
 
-记录是否不匹配、是否触发 incompatible QoS 事件以及 ZRDDS 输出的 `last_policy_id`。
+```text
+[EVENT] liveliness_changed alive=1 alive_change=1 not_alive=0 not_alive_change=0
+[EVENT] subscription_matched current=1 current_change=1 total=1
+```
 
-**当前状态**：待实机验证。
+最终统计：
+
+```text
+[SUMMARY] samples_received=72 invalid_samples=0 reader_deadline_missed=0 reader_liveliness_changed=1 reader_sample_lost=0 reader_sample_rejected=0 reader_incompatible_qos=0 reader_matches=1 writer_deadline_missed=0 writer_liveliness_lost=0 writer_incompatible_qos=0 writer_matches=0 last_receive_wallclock_ms=1787749841906
+```
+
+该结果表明本轮 BEST_EFFORT Writer/Reader 成功匹配，
+Subscriber 实际接收到 72 个样本，且未记录到 incompatible QoS。
+
+#### RELIABLE
+
+RELIABLE 的正常匹配行为已经在 QOS-01/QOS-02 的实机实验中实际观察到。
+例如 QOS-02 双方均配置：
+
+```text
+reliability=RELIABLE
+history=KEEP_LAST(5)
+```
+
+Subscriber 最终统计为：
+
+```text
+[SUMMARY] samples_received=5 invalid_samples=0 reader_deadline_missed=0 reader_liveliness_changed=1 reader_sample_lost=1 reader_sample_rejected=0 reader_incompatible_qos=0 reader_matches=1 writer_deadline_missed=0 writer_liveliness_lost=0 writer_incompatible_qos=0 writer_matches=0 last_receive_wallclock_ms=1787817685807
+```
+
+该结果表明本轮 RELIABLE Writer/Reader 同样成功匹配并实际接收到数据，
+且 `reader_incompatible_qos=0`。
+
+**结果分析**
+
+当前实机结果可以确认：
+
+```text
+BEST_EFFORT / BEST_EFFORT -> 成功匹配并接收数据
+RELIABLE / RELIABLE       -> 成功匹配并接收数据
+```
+
+本项只验证相同 Reliability 配置下的发现、匹配和正常数据传输，
+不根据同机双进程实验推断 BEST_EFFORT 与 RELIABLE 的网络丢包恢复能力。
+
+“BEST_EFFORT 一定丢包、RELIABLE 一定不丢包”并不是本地双进程环境下
+必须出现的现象。若需要比较网络损伤条件下的可靠传输能力，
+应另外使用可控网络损伤或跨机环境进行测试。
+
+**当前状态**：实机验证 PASS。
+
+---
+### QOS-04 Reliability 不兼容
+
+**目的**
+
+验证 DDS Requested/Offered Reliability 语义下，
+RELIABLE Reader 与 BEST_EFFORT Writer 是否无法正常匹配，
+以及 ZRDDS 2.5.0 是否能够触发对应的 incompatible QoS 状态事件。
+
+**终端 A：Subscriber**
+
+本轮在 Git Bash 中实际执行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe sub \
+  --reliability reliable \
+  --history-depth 1 \
+  --duration-ms 20000
+```
+
+Subscriber 配置为：
+
+```text
+reliability=RELIABLE
+history=KEEP_LAST(1)
+```
+
+**终端 B：Publisher**
+
+本轮在 Git Bash 中实际执行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe pub \
+  --reliability best_effort \
+  --history-depth 1 \
+  --count 20 \
+  --interval-ms 500 \
+  --linger-ms 5000
+```
+
+Publisher 配置为：
+
+```text
+reliability=BEST_EFFORT
+history=KEEP_LAST(1)
+```
+
+**实际输出**
+
+Subscriber 实际触发：
+
+```text
+[EVENT] requested_incompatible_qos total=1 change=1 last_policy_id=11
+```
+
+Subscriber 最终统计：
+
+```text
+[SUMMARY] samples_received=0 invalid_samples=0 reader_deadline_missed=0 reader_liveliness_changed=0 reader_sample_lost=0 reader_sample_rejected=0 reader_incompatible_qos=1 reader_matches=0 writer_deadline_missed=0 writer_liveliness_lost=0 writer_incompatible_qos=0 writer_matches=0 last_receive_wallclock_ms=0
+```
+
+Publisher 实际触发：
+
+```text
+[EVENT] offered_incompatible_qos total=1 change=1 last_policy_id=11
+```
+
+Publisher 最终统计中记录：
+
+```text
+writer_incompatible_qos=1
+writer_matches=0
+```
+
+同时，ZRDDS 运行日志明确报告：
+
+```text
+Reliability incompatible
+```
+
+**结果分析**
+
+本轮实际配置为：
+
+```text
+Reader = RELIABLE
+Writer = BEST_EFFORT
+```
+
+实际运行结果为：
+
+```text
+Reader:
+reader_incompatible_qos=1
+reader_matches=0
+samples_received=0
+
+Writer:
+writer_incompatible_qos=1
+writer_matches=0
+```
+
+Reader 和 Writer 两端分别触发了
+`requested_incompatible_qos` 和 `offered_incompatible_qos`，
+两端记录的 `last_policy_id` 均为 `11`。
+
+Subscriber 最终没有与 Publisher 建立匹配，
+并且实际接收样本数为 0。
+
+因此，本轮实机结果确认：
+RELIABLE Reader 与 BEST_EFFORT Writer 在当前 ZRDDS 2.5.0
+环境下发生 Reliability QoS 不兼容，无法建立正常的数据通信匹配。
+
+**当前状态**：实机验证 PASS。
 
 ---
 
@@ -325,255 +639,1222 @@ samples_received
 
 **目的**
 
-发布周期明显低于（慢于）Deadline 要求时，验证 Reader 的 RequestedDeadlineMissed 和 Writer 的 OfferedDeadlineMissed。
+验证实际发布周期无法满足 Deadline 要求时，
+Reader 是否触发 RequestedDeadlineMissed，
+Writer 是否触发 OfferedDeadlineMissed。
 
-**Subscriber**
+**终端 A：Subscriber**
 
-```bat
-zrdds_qos_probe.exe sub ^
-  --reliability reliable ^
-  --deadline-ms 500 ^
-  --duration-ms 8000
+本轮在 Git Bash 中实际执行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe sub \
+  --reliability reliable \
+  --deadline-ms 500 \
+  --duration-ms 12000
 ```
 
-**Publisher**
+Subscriber 实际配置包括：
 
-```bat
-zrdds_qos_probe.exe pub ^
-  --reliability reliable ^
-  --deadline-ms 500 ^
-  --count 4 ^
-  --interval-ms 1500 ^
+```text
+reliability=RELIABLE
+history=KEEP_LAST(1)
+deadline_ms=500
+duration_ms=12000
+```
+
+**终端 B：Publisher**
+
+本轮在 Git Bash 中实际执行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe pub \
+  --reliability reliable \
+  --deadline-ms 500 \
+  --count 5 \
+  --interval-ms 1500 \
+  --linger-ms 3000
+```
+
+Publisher 实际配置包括：
+
+```text
+reliability=RELIABLE
+history=KEEP_LAST(1)
+deadline_ms=500
+count=5
+interval_ms=1500
+linger_ms=3000
+```
+
+**测试条件**
+
+本轮设置：
+
+```text
+Deadline = 500 ms
+Publisher interval = 1500 ms
+```
+
+Publisher 的实际发送间隔大于 Deadline，因此本轮用于主动制造
+Deadline miss。
+
+**实际输出**
+
+Subscriber 成功发现并匹配 Publisher：
+
+```text
+[EVENT] liveliness_changed alive=1 alive_change=1 not_alive=0 not_alive_change=0
+[EVENT] subscription_matched current=1 current_change=1 total=1
+```
+
+运行过程中，Subscriber 连续触发
+`requested_deadline_missed`，最终累计到：
+
+```text
+[EVENT] requested_deadline_missed total=13 change=1
+```
+
+Subscriber 最终统计：
+
+```text
+[SUMMARY] samples_received=4 invalid_samples=0 reader_deadline_missed=13 reader_liveliness_changed=1 reader_sample_lost=1 reader_sample_rejected=0 reader_incompatible_qos=0 reader_matches=1 writer_deadline_missed=0 writer_liveliness_lost=0 writer_incompatible_qos=0 writer_matches=0 last_receive_wallclock_ms=1787741480370
+```
+
+Publisher 运行过程中连续触发
+`offered_deadline_missed`，最终累计到：
+
+```text
+[EVENT] offered_deadline_missed total=17 change=1
+```
+
+Publisher 最终统计中记录：
+
+```text
+writer_deadline_missed=17
+writer_liveliness_lost=0
+writer_incompatible_qos=0
+writer_matches=0
+```
+
+**结果分析**
+
+本轮实际测试条件为：
+
+```text
+Deadline = 500 ms
+Publish interval = 1500 ms
+```
+
+在 Publisher 的发送周期明显超过 Deadline 后，两端均实际检测到了
+Deadline miss：
+
+```text
+Reader:
+reader_deadline_missed=13
+
+Writer:
+writer_deadline_missed=17
+```
+
+因此，本轮实机结果确认 ZRDDS 2.5.0 在当前配置下能够分别通过
+Reader 的 RequestedDeadlineMissed 和 Writer 的
+OfferedDeadlineMissed 状态报告 Deadline 违约。
+
+Subscriber 在测试过程中仍实际接收到 4 个样本，并最终正常输出
+`[SUMMARY]`。本轮还实际记录到：
+
+```text
+reader_sample_lost=1
+reader_incompatible_qos=0
+```
+
+其中 `reader_sample_lost=1` 作为本轮实际观察结果保留，
+本文不对其产生原因作进一步推断。
+
+#### 正式 Deadline 参数补充验证：300 ms
+
+为进一步确认正式 `ZrddsCommunication` 当前采用的
+`Deadline = 300 ms` 参数，本轮补充执行与正式 Deadline 数值一致的
+违约实验。
+
+**终端 A：Subscriber**
+
+本轮在 Git Bash 中实际执行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe sub \
+  --reliability reliable \
+  --deadline-ms 300 \
+  --duration-ms 10000
+```
+
+Subscriber 实际配置：
+
+```text
+reliability=RELIABLE
+history=KEEP_LAST(1)
+deadline_ms=300
+duration_ms=10000
+```
+
+**终端 B：Publisher**
+
+本轮在 Git Bash 中实际执行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe pub \
+  --reliability reliable \
+  --deadline-ms 300 \
+  --count 5 \
+  --interval-ms 1000 \
   --linger-ms 2000
 ```
 
-**预期观察**
-
-至少出现一类 Deadline miss 事件，通常 Reader 会看到：
+Publisher 实际配置：
 
 ```text
-[EVENT] requested_deadline_missed ...
+reliability=RELIABLE
+history=KEEP_LAST(1)
+deadline_ms=300
+interval_ms=1000
+count=5
+linger_ms=2000
 ```
 
-Publisher 侧也可能看到：
+**测试条件**
+
+本轮实际条件为：
 
 ```text
-[EVENT] offered_deadline_missed ...
+Deadline = 300 ms
+Publisher interval = 1000 ms
 ```
 
-**通过标准**
+Publisher 的发送周期明显超过正式配置的 300 ms Deadline，
+因此本轮用于直接验证正式 Deadline 参数发生违约时的 DDS 状态行为。
 
-- Deadline 事件累计计数大于 0；
-- 事件发生时程序仍可继续收发/退出；
-- 记录事件首次出现时间和最终累计次数。
+**实际输出**
 
-**当前状态**：待实机验证。
+Subscriber 成功发现并匹配 Publisher：
+
+```text
+[EVENT] liveliness_changed alive=1 alive_change=1 not_alive=0 not_alive_change=0
+[EVENT] subscription_matched current=1 current_change=1 total=1
+```
+
+Subscriber 实际接收到：
+
+```text
+[DATA] total=1 uav_id=9001 seq=2 timestamp_ms=1787831087684
+[DATA] total=2 uav_id=9001 seq=3 timestamp_ms=1787831088697
+[DATA] total=3 uav_id=9001 seq=4 timestamp_ms=1787831089701
+[DATA] total=4 uav_id=9001 seq=5 timestamp_ms=1787831090714
+```
+
+运行过程中，Subscriber 连续触发
+`requested_deadline_missed`，最终累计到：
+
+```text
+[EVENT] requested_deadline_missed total=16 change=1
+```
+
+Subscriber 最终统计：
+
+```text
+[SUMMARY] samples_received=4 invalid_samples=0 reader_deadline_missed=16 reader_liveliness_changed=1 reader_sample_lost=1 reader_sample_rejected=0 reader_incompatible_qos=0 reader_matches=1 writer_deadline_missed=0 writer_liveliness_lost=0 writer_incompatible_qos=0 writer_matches=0 last_receive_wallclock_ms=1787831090715
+```
+
+Publisher 运行过程中连续触发
+`offered_deadline_missed`，最终累计到：
+
+```text
+[EVENT] offered_deadline_missed total=22 change=1
+```
+
+Publisher 最终统计：
+
+```text
+writer_deadline_missed=22
+writer_liveliness_lost=0
+writer_incompatible_qos=0
+writer_matches=0
+```
+
+**结果分析**
+
+本轮补充实验直接使用正式 `ZrddsCommunication` 当前采用的
+`Deadline = 300 ms` 参数。
+
+在 Publisher 实际发送周期为 1000 ms、明显超过 300 ms Deadline
+的情况下，两端均实际检测到 Deadline 违约：
+
+```text
+Reader:
+reader_deadline_missed=16
+
+Writer:
+writer_deadline_missed=22
+```
+
+因此，本轮实机结果进一步确认：在当前 Windows + ZRDDS 2.5.0
+环境下，正式采用的 300 ms Deadline 在发布周期无法满足要求时，
+Reader 和 Writer 均能够通过对应 DDS Deadline 状态报告违约。
+
+本轮同时实际记录到：
+
+```text
+samples_received=4
+reader_sample_lost=1
+reader_incompatible_qos=0
+```
+
+其中 `reader_sample_lost=1` 作为本轮实际观察结果保留，
+本文不对其产生原因作进一步推断。
+
+**当前状态**：实机验证 PASS。
 
 ---
-
 ### QOS-06 长时间不发数据：Deadline 与 Liveliness 区分
 
 **目的**
 
-验证“Writer 进程仍在线，但长时间不写数据”时，Deadline 与 Liveliness 是否表现不同。
+验证 Writer DDS 实体仍然存在、但一段时间不再发送业务数据时，
+Deadline 与 Liveliness 是否表现为不同的状态语义。
 
-**Subscriber**
+Deadline 用于检测数据是否按照约定周期更新；
+Liveliness 用于反映 DDS Writer 是否仍然存活。
+因此，“没有新的业务数据”与“Writer 已失活”不应被视为同一事件。
 
-```bat
-zrdds_qos_probe.exe sub ^
-  --reliability reliable ^
-  --deadline-ms 500 ^
-  --liveliness-lease-ms 2000 ^
-  --duration-ms 10000
+**终端 A：Subscriber**
+
+本轮在 Git Bash 中实际执行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe sub \
+  --reliability reliable \
+  --history-depth 1 \
+  --deadline-ms 500 \
+  --liveliness-lease-ms 2000 \
+  --duration-ms 15000
 ```
 
-**Publisher**
+Subscriber 实际配置：
 
-```bat
-zrdds_qos_probe.exe pub ^
-  --reliability reliable ^
-  --deadline-ms 500 ^
-  --liveliness-lease-ms 2000 ^
-  --count 1 ^
+```text
+reliability=RELIABLE
+history=KEEP_LAST(1)
+deadline_ms=500
+liveliness=AUTOMATIC
+lease_ms=2000
+duration_ms=15000
+```
+
+**终端 B：Publisher**
+
+本轮在 Git Bash 中实际执行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe pub \
+  --reliability reliable \
+  --history-depth 1 \
+  --deadline-ms 500 \
+  --liveliness-lease-ms 2000 \
+  --count 5 \
+  --interval-ms 200 \
   --linger-ms 7000
 ```
 
-**观察重点**
+Publisher 实际配置：
 
-Writer 发 1 条后仍保留 DDS 实体，但不再写数据。
+```text
+reliability=RELIABLE
+history=KEEP_LAST(1)
+deadline_ms=500
+liveliness=AUTOMATIC
+lease_ms=2000
+interval_ms=200
+count=5
+linger_ms=7000
+```
 
-如果 ZRDDS 的 AUTOMATIC Liveliness 按预期由中间件自动维持，则应主要出现 Deadline miss，而不应仅因为“没发业务数据”就立即判断节点失活。
+**实际输出**
 
-**当前状态**：待实机验证。
+Subscriber 首先成功发现 Publisher：
+
+```text
+[EVENT] liveliness_changed alive=1 alive_change=1 not_alive=0 not_alive_change=0
+[EVENT] subscription_matched current=1 current_change=1 total=1
+```
+
+Subscriber 实际收到：
+
+```text
+[DATA] total=1 uav_id=9001 seq=2 timestamp_ms=1787822603698
+[DATA] total=2 uav_id=9001 seq=3 timestamp_ms=1787822603899
+[DATA] total=3 uav_id=9001 seq=4 timestamp_ms=1787822604104
+[DATA] total=4 uav_id=9001 seq=5 timestamp_ms=1787822604307
+```
+
+Publisher 发完最后一个样本后明确进入保持 Writer 存活阶段：
+
+```text
+[INFO] final write complete; keeping writer alive for 7000 ms
+```
+
+在不再发送新业务数据期间，Subscriber 连续触发
+`requested_deadline_missed`，最终累计：
+
+```text
+[EVENT] requested_deadline_missed total=14 change=1
+```
+
+Subscriber 最终统计：
+
+```text
+[SUMMARY] samples_received=4 invalid_samples=0 reader_deadline_missed=14 reader_liveliness_changed=1 reader_sample_lost=1 reader_sample_rejected=0 reader_incompatible_qos=0 reader_matches=1 writer_deadline_missed=0 writer_liveliness_lost=0 writer_incompatible_qos=0 writer_matches=0 last_receive_wallclock_ms=1787822604307
+```
+
+Publisher 在保持 Writer 存活但停止发送业务数据期间连续触发
+`offered_deadline_missed`，最终统计：
+
+```text
+[SUMMARY] samples_received=0 invalid_samples=0 reader_deadline_missed=0 reader_liveliness_changed=0 reader_sample_lost=0 reader_sample_rejected=0 reader_incompatible_qos=0 reader_matches=0 writer_deadline_missed=15 writer_liveliness_lost=0 writer_incompatible_qos=0 writer_matches=0 last_receive_wallclock_ms=0
+```
+
+**结果分析**
+
+Publisher 完成 5 次 write 后继续保持 DDS Writer 存活 7000 ms，
+但不再发送新的 UAV_STATE。
+
+在此期间实际观察到：
+
+```text
+Reader Deadline miss = 14
+Writer Deadline miss = 15
+Writer Liveliness lost = 0
+```
+
+Subscriber 最终仍记录：
+
+```text
+reader_liveliness_changed=1
+reader_matches=1
+```
+
+其中 `reader_liveliness_changed=1` 对应 Publisher 最初被发现并进入
+`alive=1` 状态；本轮 Subscriber 日志中没有观察到由于“停止发送业务数据”
+而产生的 `alive=0` 事件。
+
+因此，本轮实际结果表明：
+
+- Writer 保持存活但停止更新 UAV_STATE 时，Deadline miss 会持续触发；
+- AUTOMATIC Liveliness 没有因为停止发送业务数据而同步失效；
+- Deadline 与 Liveliness 在当前 ZRDDS 2.5.0 实测环境中体现了不同的状态语义。
+
+本轮同时实际记录到：
+
+```text
+reader_sample_lost=1
+reader_sample_rejected=0
+reader_incompatible_qos=0
+```
+
+其中 `reader_sample_lost=1` 作为实际观察结果保留，
+本文不对其产生原因作进一步推断。
+
+**当前状态**：实机验证 PASS。
 
 ---
-
 ### QOS-07 Lifespan 到期样本不再被接收
 
 **目的**
 
-Publisher 给样本设置短 Lifespan；Subscriber 故意延迟 `take()`，验证过期样本是否被淘汰。
+通过 A/B 对照实验验证 Publisher 配置 Lifespan 后，
+超过 Lifespan 的 DDS 样本是否仍会在 Subscriber 延迟取数时交付给应用层。
+
+两组实验保持 Reliability、History、Publisher 发送数量、发送周期以及
+Subscriber 延迟取数时间一致，仅修改 Publisher 的 Lifespan。
+
+#### A 组：不设置有限 Lifespan
 
 **Subscriber**
 
-```bat
-zrdds_qos_probe.exe sub ^
-  --reliability reliable ^
-  --history-depth 10 ^
-  --take-mode poll ^
-  --initial-wait-ms 2500 ^
-  --poll-ms 500 ^
-  --duration-ms 6000
+本轮在 Git Bash 中实际执行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe sub \
+  --reliability reliable \
+  --history-depth 10 \
+  --take-mode poll \
+  --initial-wait-ms 8000 \
+  --poll-ms 500 \
+  --duration-ms 12000
 ```
 
 **Publisher**
 
-```bat
-zrdds_qos_probe.exe pub ^
-  --reliability reliable ^
-  --history-depth 10 ^
-  --lifespan-ms 500 ^
-  --count 3 ^
-  --interval-ms 100
+本轮在 Git Bash 中实际执行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe pub \
+  --reliability reliable \
+  --history-depth 10 \
+  --count 10 \
+  --interval-ms 100 \
+  --linger-ms 10000
 ```
 
-**通过标准**
-
-首次取数发生在 2.5 秒之后，远大于 500 ms Lifespan。过期样本不应再作为有效数据交付给应用层。
-
-记录：
+Publisher 实际配置中：
 
 ```text
-samples_received
-invalid_samples
-sample_lost
-sample_rejected
+reliability=RELIABLE
+history=KEEP_LAST(10)
+count=10
+lifespan_ms=0
+linger_ms=10000
 ```
 
-**当前状态**：待实机验证。
+Publisher 实际执行了 10 次写入。
+
+Subscriber 配置：
+
+```text
+take_mode=poll
+poll_ms=500
+initial_wait_ms=8000
+duration_ms=12000
+```
+
+首次取数前等待 8000 ms。
+
+Subscriber 实际取得 9 个样本，收到的序号为 `seq=2` 至 `seq=10`：
+
+```text
+[DATA] total=1 uav_id=9001 seq=2 timestamp_ms=1787743356173
+[DATA] total=2 uav_id=9001 seq=3 timestamp_ms=1787743356281
+[DATA] total=3 uav_id=9001 seq=4 timestamp_ms=1787743356390
+[DATA] total=4 uav_id=9001 seq=5 timestamp_ms=1787743356499
+[DATA] total=5 uav_id=9001 seq=6 timestamp_ms=1787743356608
+[DATA] total=6 uav_id=9001 seq=7 timestamp_ms=1787743356716
+[DATA] total=7 uav_id=9001 seq=8 timestamp_ms=1787743356826
+[DATA] total=8 uav_id=9001 seq=9 timestamp_ms=1787743356934
+[DATA] total=9 uav_id=9001 seq=10 timestamp_ms=1787743357044
+```
+
+Subscriber 最终统计中实际记录到：
+
+```text
+samples_received=9
+invalid_samples=0
+reader_deadline_missed=0
+reader_liveliness_changed=1
+reader_sample_lost=1
+reader_sample_rejected=0
+reader_incompatible_qos=0
+reader_matches=1
+```
+
+本轮 Publisher 输出中，`seq=1` 的 WRITE 出现在
+`publication_matched` 事件之前：
+
+```text
+[WRITE] seq=1 timestamp_ms=1787743356066 result=0
+[EVENT] publication_matched current=1 current_change=1 total=1
+[WRITE] seq=2 timestamp_ms=1787743356173 result=0
+```
+
+因此本文只记录实际现象：Subscriber 最终取得 `seq=2` 至
+`seq=10` 共 9 个样本，不将未收到的 `seq=1` 归因于 Lifespan。
+
+#### B 组：Lifespan = 500 ms
+
+Subscriber 使用与 A 组相同的配置：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe sub \
+  --reliability reliable \
+  --history-depth 10 \
+  --take-mode poll \
+  --initial-wait-ms 8000 \
+  --poll-ms 500 \
+  --duration-ms 12000
+```
+
+Publisher 在其他主要实验参数保持一致的情况下增加：
+
+```text
+--lifespan-ms 500
+```
+
+实际执行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe pub \
+  --reliability reliable \
+  --history-depth 10 \
+  --lifespan-ms 500 \
+  --count 10 \
+  --interval-ms 100 \
+  --linger-ms 10000
+```
+
+Publisher 实际配置中：
+
+```text
+reliability=RELIABLE
+history=KEEP_LAST(10)
+count=10
+lifespan_ms=500
+linger_ms=10000
+```
+
+Publisher 实际成功执行 10 次写入：
+
+```text
+[WRITE] seq=1 timestamp_ms=1787743454190 result=0
+[WRITE] seq=2 timestamp_ms=1787743454296 result=0
+[WRITE] seq=3 timestamp_ms=1787743454405 result=0
+[WRITE] seq=4 timestamp_ms=1787743454515 result=0
+[WRITE] seq=5 timestamp_ms=1787743454624 result=0
+[WRITE] seq=6 timestamp_ms=1787743454734 result=0
+[WRITE] seq=7 timestamp_ms=1787743454842 result=0
+[WRITE] seq=8 timestamp_ms=1787743454952 result=0
+[WRITE] seq=9 timestamp_ms=1787743455061 result=0
+[WRITE] seq=10 timestamp_ms=1787743455170 result=0
+```
+
+Subscriber 同样延迟 8000 ms 后开始取数，但本轮没有取得有效数据。
+
+Subscriber 最终统计中实际记录到：
+
+```text
+samples_received=0
+invalid_samples=0
+reader_deadline_missed=0
+reader_liveliness_changed=1
+reader_sample_lost=1
+reader_sample_rejected=0
+reader_incompatible_qos=0
+reader_matches=1
+```
+
+**结果分析**
+
+两组实验的主要条件和实际结果如下：
+
+| 条件 | A 组 | B 组 |
+|---|---:|---:|
+| Reliability | RELIABLE | RELIABLE |
+| History | KEEP_LAST(10) | KEEP_LAST(10) |
+| Publisher count | 10 | 10 |
+| Publisher interval | 100 ms | 100 ms |
+| Subscriber initial wait | 8000 ms | 8000 ms |
+| Lifespan | 0 | 500 ms |
+| samples_received | 9 | 0 |
+
+A 组未设置有限 Lifespan 时，Subscriber 延迟 8000 ms 后再取数，
+仍实际取得了 9 个历史样本。
+
+B 组将 Publisher Lifespan 设置为 500 ms 后，在相同的 8000 ms
+延迟取数条件下，Publisher 虽然成功执行了 10 次写入，
+但 Subscriber 最终 `samples_received=0`。
+
+因此，本轮 A/B 实机结果表明，在当前 Windows + ZRDDS 2.5.0
+实验环境下，配置 `Lifespan=500 ms` 后，超过 Lifespan 的样本没有在
+Subscriber 延迟取数时作为有效数据交付给应用层。
+
+两组实验均实际记录到：
+
+```text
+reader_sample_lost=1
+```
+
+本文仅保留该实际观察结果，不将 `reader_sample_lost` 的计数解释为
+Lifespan 淘汰样本的数量。
+
+本项仅验证 DDS Lifespan 的中间件行为。Lifespan 不替代业务层基于
+`UavState.timestamp_ms` 的新鲜度判断；两者职责关系见本文
+“DDS Lifespan 与业务状态新鲜度的职责边界”。
+
+**当前状态**：实机验证 PASS。
 
 ---
-
 ### QOS-08 Publisher 强制退出后的 Liveliness
 
 **目的**
 
-验证 Publisher 非正常退出后 Subscriber 是否观察到 Liveliness 变化。
+验证 Publisher 在正常通信过程中被强制终止后，
+Subscriber 是否能够通过 DDS Liveliness 状态变化检测 Writer 失活。
 
-**Subscriber**
+本轮使用 `AUTOMATIC` Liveliness，并设置 Lease Duration 为 1500 ms。
 
-```bat
-zrdds_qos_probe.exe sub ^
-  --reliability reliable ^
-  --liveliness-lease-ms 1500
+**终端 A：Subscriber**
+
+本轮实际运行的 Subscriber 配置为：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe sub \
+  --reliability reliable \
+  --history-depth 1 \
+  --liveliness-lease-ms 1500 \
+  --duration-ms 60000
 ```
 
-**Publisher**
+关键 QoS：
 
-```bat
-zrdds_qos_probe.exe pub ^
-  --reliability reliable ^
-  --liveliness-lease-ms 1500 ^
+```text
+Reliability      = RELIABLE
+History          = KEEP_LAST(1)
+Liveliness       = AUTOMATIC
+Lease Duration   = 1500 ms
+```
+
+**终端 B：Publisher**
+
+本轮实际运行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe pub \
+  --reliability reliable \
+  --history-depth 1 \
+  --liveliness-lease-ms 1500 \
+  --count 0 \
   --interval-ms 100
 ```
 
-等待两端出现匹配和数据后，在另一个终端找到进程：
-
-```bat
-tasklist | findstr zrdds_qos_probe.exe
-```
-
-然后强制结束 Publisher：
-
-```bat
-taskkill /F /PID <publisher_pid>
-```
-
-**观察重点**
-
-Subscriber 是否在 Lease 到期后输出：
+其中：
 
 ```text
-[EVENT] liveliness_changed alive=... not_alive=...
+count             = 0
+interval_ms       = 100
 ```
 
-**通过标准**
+Publisher 持续发送 UAV_STATE，直到被外部强制终止。
 
-- 强制退出前 Writer/Reader 已匹配；
-- 强制退出后，在合理时间内出现 Liveliness 变化或匹配数下降；
-- Subscriber 不崩溃；
-- 记录从强制退出到事件出现的大致时间。
+**查询 Publisher PID**
 
-**当前状态**：待实机验证。
+实验过程中使用 PowerShell 查询正在运行的
+`zrdds_qos_probe.exe`：
+
+```bash
+powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='zrdds_qos_probe.exe'\" | Select-Object ProcessId,CommandLine | Format-List"
+```
+
+实际查询结果中：
+
+```text
+Subscriber PID = 23944
+Publisher PID  = 34036
+```
+
+Publisher 对应的命令行包含：
+
+```text
+zrdds_qos_probe.exe pub
+--reliability reliable
+--history-depth 1
+--liveliness-lease-ms 1500
+--count 0
+--interval-ms 100
+```
+
+因此本轮强制终止的目标进程确认为 Publisher。
+
+**强制终止 Publisher**
+
+强杀前记录时间：
+
+```text
+KILL_TIME: 2026-08-26 20:08:00
+```
+
+随后实际执行：
+
+```bash
+powershell.exe -NoProfile -Command "Stop-Process -Id 34036 -Force"
+```
+
+**强杀前实际状态**
+
+Publisher / Subscriber 已经建立正常通信。
+
+Subscriber 持续接收 UAV_STATE，强杀前最后保存的接收输出为：
+
+```text
+[DATA] total=251 uav_id=9001 seq=252 timestamp_ms=1787746096302
+```
+
+**强杀后实际输出**
+
+Publisher 被强制终止后，Subscriber 实际触发：
+
+```text
+[EVENT] liveliness_changed alive=0 alive_change=-1 not_alive=1 not_alive_change=1
+```
+
+Subscriber 最终统计中记录：
+
+```text
+samples_received=251
+invalid_samples=1
+reader_deadline_missed=0
+reader_liveliness_changed=2
+reader_sample_lost=1
+reader_sample_rejected=0
+reader_incompatible_qos=0
+reader_matches=1
+```
+
+**结果分析**
+
+强制终止前，Publisher 与 Subscriber 已完成匹配并持续进行
+UAV_STATE 数据通信。
+
+Publisher PID `34036` 在运行过程中通过：
+
+```text
+Stop-Process -Force
+```
+
+被非正常终止。
+
+强杀后 Subscriber 明确观察到：
+
+```text
+alive=0
+alive_change=-1
+not_alive=1
+not_alive_change=1
+```
+
+说明 Reader 观察到对应 Writer 从 alive 状态转为 not_alive 状态。
+
+本轮最终：
+
+```text
+reader_liveliness_changed=2
+reader_incompatible_qos=0
+```
+
+其中两次 Liveliness 状态变化分别包含 Writer 被发现后的 alive 状态变化，
+以及 Publisher 强制退出后的 not_alive 状态变化。
+
+本轮 `reader_sample_lost=1` 作为实际观察结果保留，
+本文不对其产生原因作进一步推断。
+
+本实验重点验证 Publisher 强制退出后的 Liveliness 状态检测。
+虽然本轮最终统计中 `reader_matches=1`，但不以匹配计数下降作为
+本项通过条件；本项的核心证据是强杀后实际触发的
+`liveliness_changed` 以及 `not_alive=1`。
+
+因此，本轮实机结果确认，在当前 Windows + ZRDDS 2.5.0 环境下，
+`AUTOMATIC` Liveliness、Lease Duration 为 1500 ms 时，
+Subscriber 能够检测 Publisher 的非正常退出并观察到 Writer
+由 alive 转为 not_alive。
+
+**当前状态**：实机验证 PASS。
 
 ---
 
 ### QOS-09 Publisher 退出后重新启动
 
-沿用 QOS-08 的 Subscriber。
+**目的**
 
-1. 启动 Publisher；
-2. 确认匹配并收到数据；
-3. `taskkill /F` 强制结束 Publisher；
-4. 等待 Liveliness/匹配事件；
-5. 使用完全相同参数重新启动 Publisher。
+验证 Publisher 结束后使用相同通信参数重新启动时，
+Subscriber 是否能够在自身不重启的情况下重新发现 Publisher、
+恢复 Writer/Reader 匹配并继续接收 UAV_STATE 数据。
 
-**通过标准**
+Publisher 强制退出后的 Liveliness 行为已经由 QOS-08 单独验证。
+本项重点验证 Publisher 结束并重新启动后的通信恢复能力。
 
-- Subscriber 无需重启；
-- 新 Publisher 能重新发现并匹配；
-- 数据恢复接收；
-- 事件计数变化合理；
-- 无永久卡死或重复启动导致的异常状态。
+**终端 A：Subscriber**
 
-**当前状态**：待实机验证。
+本轮在 Git Bash 中实际执行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe sub \
+  --reliability best_effort \
+  --history-depth 1 \
+  --deadline-ms 300 \
+  --liveliness-lease-ms 1500 \
+  --duration-ms 30000
+```
+
+Subscriber 实际配置为：
+
+```text
+role=subscriber
+domain=80
+topic=UAV_STATE_QOS_PROBE
+reliability=BEST_EFFORT
+history=KEEP_LAST(1)
+deadline_ms=300
+liveliness=AUTOMATIC
+lease_ms=1500
+take_mode=listener
+poll_ms=100
+initial_wait_ms=0
+duration_ms=30000
+```
+
+实验过程中 Subscriber 保持运行，不进行重启。
+
+**终端 B：第一次启动 Publisher**
+
+本轮实际执行：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe pub \
+  --reliability best_effort \
+  --history-depth 1 \
+  --deadline-ms 300 \
+  --lifespan-ms 500 \
+  --liveliness-lease-ms 1500 \
+  --interval-ms 100 \
+  --count 30
+```
+
+Publisher 完成本轮发送并结束后，保持 Subscriber 继续运行。
+
+随后使用完全相同的命令重新启动 Publisher：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe pub \
+  --reliability best_effort \
+  --history-depth 1 \
+  --deadline-ms 300 \
+  --lifespan-ms 500 \
+  --liveliness-lease-ms 1500 \
+  --interval-ms 100 \
+  --count 30
+```
+
+**第一次 Publisher 启动后的实际输出**
+
+Subscriber 实际观察到：
+
+```text
+[EVENT] liveliness_changed alive=1 alive_change=1 not_alive=0 not_alive_change=0
+[EVENT] subscription_matched current=1 current_change=1 total=1
+```
+
+随后开始接收 UAV_STATE 数据。
+
+第一次 Publisher 结束前保存的最后一条数据为：
+
+```text
+[DATA] total=29 uav_id=9001 seq=30 timestamp_ms=1787797270788
+```
+
+**第一次 Publisher 结束后的实际输出**
+
+Publisher 结束后，Subscriber 实际观察到：
+
+```text
+[EVENT] liveliness_changed alive=0 alive_change=-1 not_alive=0 not_alive_change=0
+[EVENT] subscription_matched current=0 current_change=-1 total=1
+```
+
+此时 Subscriber 继续运行，没有重新启动。
+
+**Publisher 重新启动后的实际输出**
+
+使用相同参数重新启动 Publisher 后，Subscriber 实际观察到：
+
+```text
+[EVENT] liveliness_changed alive=1 alive_change=1 not_alive=0 not_alive_change=0
+[EVENT] subscription_matched current=1 current_change=1 total=2
+```
+
+随后 UAV_STATE 数据恢复接收：
+
+```text
+[DATA] total=30 uav_id=9001 seq=2 timestamp_ms=1787797281453
+[DATA] total=31 uav_id=9001 seq=3 timestamp_ms=1787797281563
+[DATA] total=32 uav_id=9001 seq=4 timestamp_ms=1787797281674
+```
+
+第二次 Publisher 运行期间数据继续接收，保存的最后一条数据为：
+
+```text
+[DATA] total=58 uav_id=9001 seq=30 timestamp_ms=1787797284482
+```
+
+**第二次 Publisher 结束后的实际输出**
+
+第二次 Publisher 结束后，Subscriber 再次观察到：
+
+```text
+[EVENT] liveliness_changed alive=0 alive_change=-1 not_alive=0 not_alive_change=0
+[EVENT] subscription_matched current=0 current_change=-1 total=2
+```
+
+**最终统计**
+
+Subscriber 最终实际输出：
+
+```text
+[SUMMARY] samples_received=58 invalid_samples=2 reader_deadline_missed=0 reader_liveliness_changed=4 reader_sample_lost=0 reader_sample_rejected=0 reader_incompatible_qos=0 reader_matches=0 writer_deadline_missed=0 writer_liveliness_lost=0 writer_incompatible_qos=0 writer_matches=0 last_receive_wallclock_ms=1787797284482
+```
+
+**结果分析**
+
+本轮实验中 Subscriber 始终保持运行。
+
+第一次 Publisher 建立通信后：
+
+```text
+subscription_matched current=1 total=1
+```
+
+第一次 Publisher 结束后：
+
+```text
+liveliness_changed alive=0 alive_change=-1
+subscription_matched current=0 current_change=-1 total=1
+```
+
+随后使用相同参数重新启动 Publisher，Subscriber 无需重启即观察到：
+
+```text
+liveliness_changed alive=1 alive_change=1
+subscription_matched current=1 current_change=1 total=2
+```
+
+并重新开始接收 UAV_STATE 数据。
+
+第二轮数据接收从：
+
+```text
+total=30, seq=2
+```
+
+持续到：
+
+```text
+total=58, seq=30
+```
+
+最终实际统计为：
+
+```text
+samples_received=58
+invalid_samples=2
+reader_liveliness_changed=4
+reader_sample_lost=0
+reader_sample_rejected=0
+reader_incompatible_qos=0
+reader_matches=0
+```
+
+其中最终 `reader_matches=0` 与第二次 Publisher 已结束后的状态一致。
+
+本轮 `invalid_samples=2` 作为实际观察结果保留，
+本文不对其产生原因作进一步推断。
+
+因此，本轮实机结果确认：Publisher 结束后重新启动，
+Subscriber 无需重启即可重新发现并匹配新的 Writer，
+随后恢复 UAV_STATE 数据接收，未观察到永久卡死或无法重新匹配的问题。
+
+**当前状态**：实机验证 PASS。
 
 ---
 
 ### QOS-10 Subscriber 后启动
 
-**Publisher 先启动**
+**目的**
 
-```bat
-zrdds_qos_probe.exe pub ^
-  --reliability reliable ^
-  --interval-ms 100
+验证 Publisher 已经启动并持续发送数据后，
+Subscriber 再启动时是否仍能够完成 DDS 发现和匹配，
+并开始接收之后持续发布的新 UAV_STATE 数据。
+
+默认未配置 Durability 时，本项不要求 Subscriber 接收到其启动之前
+已经发布的历史样本。
+
+**终端 A：Publisher**
+
+本轮在 Git Bash 中先启动 Publisher：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe pub \
+  --reliability reliable \
+  --history-depth 1 \
+  --interval-ms 100 \
+  --count 0
 ```
 
-等待 3 秒后启动 Subscriber：
+Publisher 实际配置为：
 
-```bat
-zrdds_qos_probe.exe sub ^
-  --reliability reliable ^
+```text
+role=publisher
+domain=80
+topic=UAV_STATE_QOS_PROBE
+reliability=RELIABLE
+history=KEEP_LAST(1)
+deadline_ms=0
+liveliness=AUTOMATIC
+lease_ms=0
+interval_ms=100
+count=0
+lifespan_ms=0
+linger_ms=0
+duration_ms=0
+```
+
+Publisher 启动后持续发送 UAV_STATE。
+
+在 Subscriber 建立匹配之前，Publisher 已经实际执行到：
+
+```text
+[WRITE] seq=37 timestamp_ms=1787826116278 result=0
+```
+
+随后 Publisher 实际观察到：
+
+```text
+[EVENT] publication_matched current=1 current_change=1 total=1
+```
+
+建立匹配后的下一次写入为：
+
+```text
+[WRITE] seq=38 timestamp_ms=1787826116385 result=0
+```
+
+**终端 B：Subscriber**
+
+Publisher 已经运行一段时间后，再启动 Subscriber：
+
+```bash
+./build-qos-probe/Debug/zrdds_qos_probe.exe sub \
+  --reliability reliable \
+  --history-depth 1 \
   --duration-ms 8000
 ```
 
-**通过标准**
+Subscriber 实际配置为：
 
-- Subscriber 后启动后能完成发现和匹配；
-- 能接收之后持续发布的新数据；
-- 默认未配置 Durability 时，不把“必须收到 Subscriber 启动前的旧样本”作为通过条件。
+```text
+role=subscriber
+domain=80
+topic=UAV_STATE_QOS_PROBE
+reliability=RELIABLE
+history=KEEP_LAST(1)
+deadline_ms=0
+liveliness=AUTOMATIC
+lease_ms=0
+take_mode=listener
+poll_ms=100
+initial_wait_ms=0
+duration_ms=8000
+```
 
-**当前状态**：待实机验证。
+**实际输出**
+
+Subscriber 后启动后实际观察到：
+
+```text
+[EVENT] liveliness_changed alive=1 alive_change=1 not_alive=0 not_alive_change=0
+[EVENT] subscription_matched current=1 current_change=1 total=1
+```
+
+说明后启动的 Subscriber 成功发现并匹配已经运行的 Publisher。
+
+Subscriber 匹配后的第一条实际数据为：
+
+```text
+[DATA] total=1 uav_id=9001 seq=38 timestamp_ms=1787826116385
+```
+
+随后 Subscriber 持续接收数据，保存的最后一条数据为：
+
+```text
+[DATA] total=74 uav_id=9001 seq=111 timestamp_ms=1787826124309
+```
+
+Subscriber 最终统计为：
+
+```text
+[SUMMARY] samples_received=74 invalid_samples=0 reader_deadline_missed=0 reader_liveliness_changed=1 reader_sample_lost=37 reader_sample_rejected=0 reader_incompatible_qos=0 reader_matches=1 writer_deadline_missed=0 writer_liveliness_lost=0 writer_incompatible_qos=0 writer_matches=0 last_receive_wallclock_ms=1787826124309
+```
+
+**结果分析**
+
+本轮 Publisher 先启动并持续发送 UAV_STATE。
+
+在 Subscriber 建立通信匹配之前，Publisher 已经发送到：
+
+```text
+seq=37
+```
+
+随后 Publisher 观察到：
+
+```text
+publication_matched current=1
+```
+
+后启动的 Subscriber 实际观察到：
+
+```text
+liveliness_changed alive=1
+subscription_matched current=1
+```
+
+Subscriber 建立匹配后的第一条有效数据为：
+
+```text
+seq=38
+```
+
+随后持续接收数据，保存的最后一条数据为：
+
+```text
+seq=111
+```
+
+最终实际统计为：
+
+```text
+samples_received=74
+invalid_samples=0
+reader_matches=1
+reader_incompatible_qos=0
+```
+
+因此，本轮实机结果确认：Publisher 已经运行并持续发送数据后，
+再启动 Subscriber，Subscriber 仍能够完成 DDS 发现和匹配，
+并开始持续接收之后发布的新 UAV_STATE 数据。
+
+本项未将“必须取得 Subscriber 启动之前已经发布的旧样本”
+作为通过条件。
+
+本轮同时实际记录到：
+
+```text
+reader_sample_lost=37
+reader_sample_rejected=0
+```
+
+上述计数作为本轮实际观察结果保留。
+本文不对 `reader_sample_lost=37` 的产生原因作进一步推断，
+也不将其作为本项通过条件。
+
+**当前状态**：实机验证 PASS。
 
 ---
 
 ## 6. 异常通信与稳定性回归
 
-以下测试在独立 probe 完成后先执行一轮；负责人提供项目正式双进程 Demo 后，再对项目代码重复执行。
+本节为后续“通信异常与稳定性测试”独立 PR 的回归计划。
 
-| ID | 场景 | 独立 Probe | 正式 Demo | 结果 |
-| --- | --- | --- | --- | --- |
-| ABN-01 | Subscriber 先启动 | 待测 | 待测 | 待填写 |
-| ABN-02 | Publisher 先启动 | 待测 | 待测 | 待填写 |
-| ABN-03 | Publisher 运行中退出 | 待测 | 待测 | 待填写 |
-| ABN-04 | Publisher 退出后重启 | 待测 | 待测 | 待填写 |
-| ABN-05 | 发布频率慢于 Deadline | 待测 | 待测 | 待填写 |
-| ABN-06 | 节点长时间不发送业务数据 | 待测 | 待测 | 待填写 |
-| ABN-07 | Writer/Reader 使用不兼容 QoS | 待测 | 待测 | 待填写 |
-| ABN-08 | 连续长时间运行 | 待测 | 待测 | 待填写 |
-| ABN-09 | 正常关闭资源释放 | 待测 | 待测 | 待填写 |
-| ABN-10 | Debug / Release 均可运行 | 待测 | 待测 | 待填写 |
+本 PR 已通过 zrdds_qos_probe 完成 UAV_STATE QoS 语义及相关 DDS
+状态事件的专项验证；项目正式通信层上的异常通信和长时间稳定性回归
+将在当前 QoS PR 合并 main 后，以最新 main 为基线单独执行并提交。
+
+因此，本节不将 QOS-01～QOS-10 的独立 probe 结果重复记为正式业务
+通信层 ABN 测试结果。
 
 ---
 
@@ -721,17 +2002,16 @@ QoS：
 
 | ID | 实验 | 关键参数 | 预期 | 实测 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| QOS-01 | KEEP_LAST(1) | depth=1, delayed take | 仅保留最新未读状态 | 待填写 | 待实机验证 |
-| QOS-02 | History 对照 | depth=5 | 与 depth=1 明显不同 | 待填写 | 待实机验证 |
-| QOS-03 | BE/RE 正常匹配 | 双方相同 Reliability | 均能匹配收发 | 待填写 | 待实机验证 |
-| QOS-04 | Reliability 不兼容 | Reader=RE, Writer=BE | 不匹配/触发不兼容事件 | 待填写 | 待实机验证 |
-| QOS-05 | Deadline | deadline=500ms, publish=1500ms | Deadline miss > 0 | 待填写 | 待实机验证 |
-| QOS-06 | 不发业务数据 | finite Deadline + Liveliness | Deadline 与在线状态可区分 | 待填写 | 待实机验证 |
-| QOS-07 | Lifespan | lifespan=500ms, delayed take=2500ms | 过期样本不交付 | 待填写 | 待实机验证 |
-| QOS-08 | 强制退出 | lease=1500ms | Liveliness/匹配变化 | 待填写 | 待实机验证 |
-| QOS-09 | 退出后重启 | 同参数重启 | 自动重新发现并恢复数据 | 待填写 | 待实机验证 |
-| QOS-10 | Subscriber 后启动 | Publisher 先运行 | 后启动仍可发现并收新数据 | 待填写 | 待实机验证 |
-
+| QOS-01 | KEEP_LAST(1) | depth=1, delayed take | 仅保留最新未读状态 | Publisher 发送 20 个样本，Subscriber 延迟取数后仅取得 seq=20，samples_received=1 | PASS |
+| QOS-02 | History 对照 | depth=5, delayed take | depth 增大后可保留更多未读样本 | 与 QOS-01 相同主要条件下，depth=5 时 samples_received=5 | PASS |
+| QOS-03 | BE/RE 正常匹配 | 双方使用相同 Reliability | BEST_EFFORT 和 RELIABLE 均可正常匹配收发 | BEST_EFFORT 实测 samples_received=72；RELIABLE 实验同样成功匹配并接收数据 | PASS |
+| QOS-04 | Reliability 不兼容 | Reader=RELIABLE, Writer=BEST_EFFORT | 无法正常匹配并触发 incompatible QoS | Reader/Writer 均触发 incompatible QoS，reader_matches=0，samples_received=0 | PASS |
+| QOS-05 | Deadline | deadline=500ms / 300ms 违约验证 | 发布周期超过 Deadline 后产生 Deadline miss | 500ms 组：Reader=13、Writer=17；正式 300ms 组：Reader=16、Writer=22 | PASS |
+| QOS-06 | 不发业务数据 | deadline=500ms, lease=2000ms | Deadline 与 Writer 在线状态可以区分 | Writer 保持存活但停止发送数据时 Reader deadline miss=14、Writer deadline miss=15、writer_liveliness_lost=0 | PASS |
+| QOS-07 | Lifespan | lifespan=500ms, delayed take=8000ms | 超过 Lifespan 的样本不再作为有效数据交付 | Lifespan=0 时 samples_received=9；Lifespan=500ms 时相同延迟条件下 samples_received=0 | PASS |
+| QOS-08 | Publisher 强制退出 | lease=1500ms | Reader 检测 Writer 从 alive 转为 not_alive | 强杀 Publisher 后触发 liveliness_changed，alive=0、not_alive=1 | PASS |
+| QOS-09 | Publisher 退出后重启 | 相同参数重新启动 Publisher | Subscriber 无需重启即可重新发现并恢复收数 | Subscriber 保持运行时重新匹配新 Writer，累计 samples_received=58 | PASS |
+| QOS-10 | Subscriber 后启动 | Publisher 先运行，RELIABLE + KEEP_LAST(1) | 后启动仍可发现、匹配并接收之后的新数据 | Publisher 已发送到 seq=37 后建立匹配；Subscriber 从 seq=38 开始收数，最终 samples_received=74 | PASS |
 ---
 
 ## 11. 提交给负责人的结果
@@ -739,8 +2019,10 @@ QoS：
 完成实机测试后，建议给负责人提供四类信息：
 
 1. **结论表**：每项 QoS 是否按预期工作；
-2. **参数建议依据**：例如 10 Hz `UAV_STATE` 在 500 ms / 300 ms / 200 ms Deadline 下的实际表现；
+2. **参数建议依据**：例如 `UAV_STATE` 在 500 ms Deadline 以及正式 300 ms Deadline 参数下的实际表现；
 3. **异常现象**：ZRDDS 2.5.0 的事件触发时间、QoS 不兼容表现、进程强退后的恢复行为；
 4. **可复现证据**：命令、完整日志、Debug/Release、机器与网络环境。
 
-正式 QoS 数值不在本实验程序中固化，由负责人依据这些实测结果写入 `dds/qos/` 并接入正式通信实现。
+本 PR 已根据上述实测结果将确定的 UAV_STATE QoS 参数接入正式
+`ZrddsCommunication`。独立 `zrdds_qos_probe` 仅作为 QoS 行为和
+DDS 状态事件的验证工具，不作为正式业务通信实现。
