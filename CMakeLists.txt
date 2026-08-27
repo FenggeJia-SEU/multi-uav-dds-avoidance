@@ -63,6 +63,7 @@ add_library(
     multi_uav_application
     STATIC
     src/application/AvoidanceApplication.cpp
+    src/application/CommunicationCommandSink.cpp
     src/application/DetectionReportSource.cpp
     src/application/PreferredVelocitySource.cpp
 )
@@ -446,6 +447,22 @@ if(BUILD_TESTING)
     add_test(
         NAME test_avoidance_application
         COMMAND test_avoidance_application
+    )
+
+    add_executable(
+        test_communication_command_sink
+        tests/test_communication_command_sink.cpp
+    )
+
+    target_link_libraries(
+        test_communication_command_sink
+        PRIVATE
+        multi_uav_application
+    )
+
+    add_test(
+        NAME test_communication_command_sink
+        COMMAND test_communication_command_sink
     )
 
     add_executable(
