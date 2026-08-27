@@ -29,19 +29,26 @@ def main():
         print("[Warning] CSV file is empty!")
         sys.exit(0)
 
-    # 2. 【核心增强】必要字段校验，防止 KeyError 与 Traceback 崩溃
+    # 2. 【核心增强】必要字段校验，禁止 ENU / XYZ 坐标系混搭
     if 'uav_id' not in df.columns:
         print("[Error] Invalid CSV schema: Missing required field 'uav_id'.")
         sys.exit(1)
 
-    # 自动推导 ENU 坐标或旧版 XYZ 坐标组合
-    x_col = 'pos_east_m' if 'pos_east_m' in df.columns else ('pos_x' if 'pos_x' in df.columns else None)
-    y_col = 'pos_north_m' if 'pos_north_m' in df.columns else ('pos_y' if 'pos_y' in df.columns else None)
-    z_col = 'pos_up_m' if 'pos_up_m' in df.columns else ('pos_z' if 'pos_z' in df.columns else None)
+    # 完整定义两套坐标系组合
+    enu_cols = ['pos_east_m', 'pos_north_m', 'pos_up_m']
+    xyz_cols = ['pos_x', 'pos_y', 'pos_z']
 
-    if not (x_col and y_col and z_col):
-        print(f"[Error] Invalid CSV schema: Missing required position fields. "
-              f"Expected ('pos_east_m', 'pos_north_m', 'pos_up_m') or ('pos_x', 'pos_y', 'pos_z').")
+    has_enu = all(col in df.columns for col in enu_cols)
+    has_xyz = all(col in df.columns for col in xyz_cols)
+
+    # 优先匹配 ENU，其次匹配 XYZ
+    if has_enu:
+        x_col, y_col, z_col = enu_cols
+    elif has_xyz:
+        x_col, y_col, z_col = xyz_cols
+    else:
+        # 两套都不完整或存在混搭时，统一输出 Error 并退出
+        print("[Error] Invalid CSV schema")
         sys.exit(1)
 
     # 3. 创建 3D 轨迹与状态面板

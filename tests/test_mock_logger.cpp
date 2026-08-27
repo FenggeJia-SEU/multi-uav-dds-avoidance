@@ -52,39 +52,44 @@ void test_normal_logging() {
 	assert(history_data.size() == 300 && "[断言失败] 数据条数不符合预期的 300 条");
 	std::cout << "[2/4] Mock 数据生成完毕，已写入 " << history_data.size() << " 条轨迹帧数据。" << std::endl;
 
-	// 3. 【新增】落盘断言：重新读取 CSV 文件，校验表头 20 字段、行数及 conflict 标志
+	// 3. 【严格校验】落盘断言：重新读取 CSV 文件，校验 Schema、行数及 conflict 标志
 	std::ifstream in_file(csv_file);
 	assert(in_file.is_open() && "[断言失败] 无法重新打开生成的 CSV 文件！");
 
 	std::string header_line;
 	std::getline(in_file, header_line);
 
-	// 校验字段数是否为 20 个
-	int field_count = 0;
-	std::stringstream ss(header_line);
-	std::string field;
-	while (std::getline(ss, field, ',')) {
-		field_count++;
-	}
-	assert(field_count == 20 && "[断言失败] CSV 落盘表头字段数不是 20 个！");
+	// 3.1 校验完整的 20 字段 Schema 名称与顺序
+	std::string expected_header = "timestamp_ms,uav_id,pos_east_m,pos_north_m,pos_up_m,vel_east_mps,vel_north_mps,vel_up_mps,target_east_m,target_north_m,target_up_m,planner,mode,conflict,tcpa_s,dcpa_m,min_separation_m,state_age_ms,drop,compute_time_ms";
+	assert(header_line == expected_header && "[断言失败] CSV 落盘表头 Schema 与标准 20 字段不符！");
 
-	// 校验数据总行数 (应为 300 行) 以及第 50 步冲突位的正确落盘
+	// 3.2 校验数据总行数 (应为 300 行) 及精确定位 第 14 列 (index 13) 的 conflict 字段
 	int line_count = 0;
-	bool found_conflict_in_file = false;
+	int conflict_count = 0;
 	std::string data_line;
+
 	while (std::getline(in_file, data_line)) {
 		if (data_line.empty()) continue;
 		line_count++;
-		// 简单校验包含 conflict 标志 1 的记录
-		if (data_line.find(",1,") != std::string::npos || data_line.rfind(",1") == data_line.length() - 2) {
-			found_conflict_in_file = true;
+
+		// 按逗号解析列
+		std::stringstream line_ss(data_line);
+		std::string cell;
+		std::vector<std::string> row_fields;
+		while (std::getline(line_ss, cell, ',')) {
+			row_fields.push_back(cell);
+		}
+
+		// 确保当前行至少有 14 列，且第 14 列 (Index 13) 恰好为 conflict==1
+		if (row_fields.size() >= 14 && row_fields[13] == "1") {
+			conflict_count++;
 		}
 	}
 	in_file.close();
 
 	assert(line_count == 300 && "[断言失败] CSV 实测落盘数据行数不是 300 行！");
-	assert(found_conflict_in_file && "[断言失败] CSV 落盘文件中未检测到写入的冲突标志！");
-	std::cout << "[3/4] CSV 落盘断言通过：成功验证 20 字段表头、300 行数据及冲突标志落盘。" << std::endl;
+	assert(conflict_count == 1 && "[断言失败] CSV 落盘文件中 conflict=1 的记录不恰好等于 1 条！");
+	std::cout << "[3/4] CSV 落盘断言通过：成功验证 20 字段完整 Schema、300 行数据及恰好 1 条 conflict=1 标志。" << std::endl;
 
 	// 4. 验证 Metrics 指标计算
 	PerformanceMetrics metrics = MetricsCalculator::evaluate(history_data);

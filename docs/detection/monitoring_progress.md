@@ -1,6 +1,6 @@
 ## 监控与可视化模块（Monitoring & Visualization）开发进度记录
-文档版本：V0.2
-更新时间：2026-08-25
+文档版本：V0.3
+更新时间：2026-08-27
 分支名称：feature/visualization
 
 
@@ -71,14 +71,27 @@ CTest 测试注册补全（修改项）：
   mock_provider.hpp 补全 <cmath> 头文件，解决 sin/cos 编译缺失。
   MetricsCalculator 控制台输出增加 [MOCK PLACEHOLDER] 显式标注，防止与真实 DDS 通信统计混淆。
 
+[2026-08-27] 队长 Review 意见彻底修复与严格断言补全
+
+CSV 落盘与断言严格化（修改项）：
+  - 修改 `tests/test_mock_logger.cpp`：对生成的 CSV 日志增加表头 20 字段（`timestamp_ms` 至 `compute_time_ms`）名称与顺序的严格逐字比对断言。
+  - 增加冲突落盘准确性校验：按逗号解析每一行，精准提取第 14 列（Index 13，即 `conflict` 字段），严格断言落盘数据中 `conflict == 1` 的记录数恰好只有 1 条。
+
+可视化脚本坐标系安全校验（修改项）：
+  - 修改 `visualization/plot_replay.py`：强化输入 CSV 的 Schema 拦截逻辑。明确定义 ENU（`pos_east_m, pos_north_m, pos_up_m`）与 XYZ（`pos_x, pos_y, pos_z`）两套坐标系校验规则，严禁坐标系混搭；若格式非法或混搭直接打印 Error 并异常退出。
+
+编译与全量 CTest 验证（验证项）：
+  - 开启 `-DENABLE_ZRDDS=ON` 宏并完成 Debug 增量编译，全量运行 19 项单元与集成测试（包含 `zrdds_communication_integration_tests`），测试通过率 100%。
+
 ## 5. 当前测试与验证状态
-编译与构建：VS2017 / Visual Studio 2022 Debug (v140/v143) 构建无 error/warning。
+编译与构建：VS2017 / Visual Studio 2022 Debug (v140/v143) + ZRDDS 开启状态下构建无 error/warning。
 CTest 自动化测试：
-  运行命令：ctest --output-on-failure
-  验证结果：test_mock_logger 顺利运行并通过，可稳定生成 300 条符合 20 字段规范的轨迹 Mock 日志。
+  运行命令：ctest -C Debug --output-on-failure
+  验证结果：19/19 项测试（包含 test_mock_logger 及 zrdds_communication_integration_tests）全部 Passed，通过率 100%（耗时约 2.35s）。
+  落盘校验：已验证包含 20 字段完整 Schema、300 行轨迹帧数据以及精准的 1 条 conflict=1 异常标记落盘。
 3D 轨迹回放验证：
   运行命令：python visualization/plot_replay.py mock_uav_status.csv
-  验证结果：成功解析 20 字段 CSV，并渲染出清晰带有起点/终点标记的三维螺旋飞行轨迹图。
+  验证结果：支持 ENU/XYZ 规范坐标系校验与异常混搭拦截，成功解析并渲染三维飞行轨迹图。
 
 ## 6. 与其他模块对接接口规范
 通信/避障/冲突检测模块在与本模块对接时请遵循以下规则：
