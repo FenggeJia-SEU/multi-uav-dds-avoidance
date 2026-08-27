@@ -297,6 +297,76 @@ int main()
 			"invalid self state does not publish command") && ok;
 	}
 
+	{
+		detection::UavStateCache cache;
+		cache.update(state(7, 9000, 0.0));
+		cache.update(state(8, 9000, 10.0));
+		detection::ConflictDetectionService detector;
+		int now_calls = 0;
+		application::DetectionReportSource source(
+			cache, detector, 7,
+			[&now_calls]() -> core::TimestampMs
+			{
+				++now_calls;
+				return 9000;
+			});
+
+		const detection::ConflictDetectionReport report = source.detect();
+		cache.update(state(8, 9100, 30.0));
+		ok = check(now_calls == 1,
+			"detection source evaluates injected time once") && ok;
+		ok = check(report.has_aligned_self_state &&
+			report.aligned_self_state.uav_id == 7,
+			"concrete source aligns self state") && ok;
+		ok = check(report.peer_evaluations.size() == 1 &&
+			report.peer_evaluations[0].aligned_peer_state.uav_id == 8 &&
+			report.peer_evaluations[0].peer_source_timestamp_ms == 9000 &&
+			report.peer_evaluations[0].conflict_result.peer_id == 8,
+			"concrete source preserves bound peer evaluation") && ok;
+		ok = check(report.peer_evaluations[0].aligned_peer_state.position.east_m == 10.0,
+			"returned report is an immutable snapshot of source input") && ok;
+	}
+
+	{
+		MockDetectionReportSource detection_source;
+		detection_source.report_to_return = reportWithPeer();
+		MockAvoidanceCommandService avoidance_service;
+		MockCommandSink sink;
+		const core::Velocity3D preferred = velocity(2.0, 3.0, 0.0);
+		application::FixedPreferredVelocitySource preferred_source(preferred);
+		application::AvoidanceApplication app(
+			detection_source, preferred_source, avoidance_service, sink);
+
+		const bool result = app.step();
+		ok = check(result && detection_source.call_count == 1 &&
+			avoidance_service.call_count == 1 && sink.call_count == 1,
+			"source-based application cycle succeeds") && ok;
+		ok = check(sameVelocity(
+			avoidance_service.last_preferred_velocity, preferred),
+			"preferred velocity source reaches avoidance service") && ok;
+		ok = check(preferred_source.getPreferredVelocity().east_mps == 2.0 &&
+			preferred_source.getPreferredVelocity().north_mps == 3.0,
+			"fixed preferred velocity source is stable") && ok;
+	}
+
+	{
+		MockDetectionReportSource detection_source;
+		detection_source.report_to_return.evaluation_timestamp_ms = 9100;
+		detection_source.report_to_return.has_aligned_self_state = false;
+		RecordingPlanner planner;
+		avoidance::AvoidanceService pure_service(planner);
+		application::AvoidanceServiceAdapter avoidance_service(pure_service);
+		MockCommandSink sink;
+		application::FixedPreferredVelocitySource preferred_source(
+			velocity(1.0, 0.0, 0.0));
+		application::AvoidanceApplication app(
+			detection_source, preferred_source, avoidance_service, sink);
+
+		const bool result = app.step();
+		ok = check(!result && planner.call_count == 0 && sink.call_count == 0,
+			"source-based invalid self cycle fails without planner or sink") && ok;
+	}
+
 	if (!ok)
 	{
 		return 1;

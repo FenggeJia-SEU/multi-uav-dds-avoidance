@@ -51,6 +51,8 @@ add_library(
     multi_uav_application
     STATIC
     src/application/AvoidanceApplication.cpp
+    src/application/DetectionReportSource.cpp
+    src/application/PreferredVelocitySource.cpp
 )
 
 target_include_directories(
@@ -403,6 +405,10 @@ if(BUILD_TESTING)
     add_executable(
         test_avoidance_application
         tests/test_avoidance_application.cpp
+        src/detection/ConflictDetectionService.cpp
+        src/detection/ConstantVelocityStateProjector.cpp
+        src/detection/CpaConflictDetector.cpp
+        src/detection/UavStateCache.cpp
     )
 
     target_link_libraries(
