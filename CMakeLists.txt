@@ -668,7 +668,7 @@ if(BUILD_TESTING)
             COMMAND zrdds_communication_integration_tests
         )
 
-        add_executable(
+		add_executable(
             test_avoidance_zrdds_input_integration
             tests/test_avoidance_zrdds_input_integration.cpp
             src/communication/ZrddsCommunication.cpp
@@ -678,8 +678,9 @@ if(BUILD_TESTING)
             src/detection/UavStateCache.cpp
             dds/generated/UavState.cpp
             dds/generated/UavStateTypeSupport.cpp
-        )
-
+            dds/generated/AvoidanceCommand.cpp
+            dds/generated/AvoidanceCommandTypeSupport.cpp
+	    )
         target_include_directories(
             test_avoidance_zrdds_input_integration
             PRIVATE

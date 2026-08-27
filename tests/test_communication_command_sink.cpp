@@ -84,12 +84,21 @@ namespace
 			return publish_command_result;
 		}
 
+		bool takeLatestAvoidanceCommand(
+			core::AvoidanceCommand& output_command) override
+		{
+			(void)output_command;
+			++take_command_calls;
+			return false;
+		}
+
 		bool publish_command_result = true;
 		int publish_command_calls = 0;
 		int start_calls = 0;
 		int stop_calls = 0;
 		int publish_state_calls = 0;
 		int take_state_calls = 0;
+		int take_command_calls = 0;
 		core::AvoidanceCommand last_command;
 		const core::AvoidanceCommand* last_command_address = nullptr;
 	};
@@ -116,7 +125,8 @@ int main()
 		ok = check(communication.start_calls == 0 &&
 			communication.stop_calls == 0 &&
 			communication.publish_state_calls == 0 &&
-			communication.take_state_calls == 0,
+			communication.take_state_calls == 0 &&
+			communication.take_command_calls == 0,
 			"sink does not invoke unrelated communication operations") && ok;
 	}
 
