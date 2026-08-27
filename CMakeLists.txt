@@ -76,6 +76,8 @@ if(ENABLE_ZRDDS)
         src/communication/ZrddsCommunication.cpp
         dds/generated/UavState.cpp
         dds/generated/UavStateTypeSupport.cpp
+		dds/generated/AvoidanceCommand.cpp
+        dds/generated/AvoidanceCommandTypeSupport.cpp
     )
 
     # The currently installed package is Windows x64 with VS2015 libraries.
@@ -584,6 +586,8 @@ if(BUILD_TESTING)
             src/communication/ZrddsCommunication.cpp
             dds/generated/UavState.cpp
             dds/generated/UavStateTypeSupport.cpp
+			dds/generated/AvoidanceCommand.cpp
+            dds/generated/AvoidanceCommandTypeSupport.cpp
         )
 
         target_include_directories(

@@ -1,0 +1,59 @@
+/**
+ * @brief Desired velocity carried by an avoidance command.
+ *
+ * The velocity uses the local ENU coordinate system:
+ * - east_mps: east velocity in metres per second;
+ * - north_mps: north velocity in metres per second;
+ * - up_mps: upward velocity in metres per second.
+ *
+ * This DDS type maps to core::Velocity3D.
+ */
+struct AvoidanceVelocity3D
+{
+	double east_mps;
+	double north_mps;
+	double up_mps;
+};
+
+/**
+ * @brief Latest velocity command sent to a target UAV.
+ *
+ * This DDS type maps to core::AvoidanceCommand.
+ *
+ * Receiver semantics:
+ * 1. Only the command addressed to the local UAV is accepted.
+ * 2. Only a command with a newer timestamp may replace the cache.
+ * 3. DDS Lifespan performs transport-level expiration filtering.
+ * 4. The application checks timestamp freshness again before execution.
+ */
+struct AvoidanceCommand
+{
+	/**
+	 * @brief Target UAV identifier.
+	 *
+	 * This is the command receiver, not the publisher identifier.
+	 * The field is used as the DDS instance Key.
+	 */
+	unsigned long uav_id; //@key
+
+	/**
+	 * @brief Command generation time in milliseconds.
+	 *
+	 * The receiver uses this value to reject delayed or
+	 * out-of-order commands.
+	 */
+	unsigned long long timestamp_ms;
+
+	/**
+	 * @brief Whether collision avoidance is currently active.
+	 *
+	 * true means the desired velocity was produced for avoidance.
+	 * false means the desired velocity represents normal flight.
+	 */
+	boolean active;
+
+	/**
+	 * @brief Desired velocity to be applied by the target UAV.
+	 */
+	AvoidanceVelocity3D desired_velocity;
+};
