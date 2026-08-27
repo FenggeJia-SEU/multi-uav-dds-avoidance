@@ -1,97 +1,110 @@
-## �������ӻ�ģ�飨Monitoring & Visualization���������ȼ�¼
-�ĵ��汾��V0.2
-����ʱ�䣺2026-08-25
-��֧���ƣ�feature/visualization
+## 监控与可视化模块（Monitoring & Visualization）开发进度记录
+文档版本：V0.3
+更新时间：2026-08-27
+分支名称：feature/visualization
 
 
-##  1. ģ��Ŀ���붨λ
-�������ӻ�ģ����Ҫ����
-���ݼ�¼��־û���ʵʱ����/ģ������˻�����״̬�����Ա�׼��ʽ���Ϊ 20 �ֶ� CSV �ļ��������º�ط��������
-Mock �������ɣ��� DDS ͨ������ʵ�ڵ�δ��ȫ��λǰ���ṩ�߱���Ķ�� 3D ����/Բ�η��й켣ģ�����ݡ�
-ϵͳ�����밲ȫָ���������Է�����ʷ�����еİ�ȫ���롢�����ӳټ�ͨ����������ͳ��������
-�켣 3D �ط�����ӻ����ṩ Python ����/ʵʱ 3D �켣���ƹ��ߣ�ֱ��չʾ���������̬��Ŀ���ֲ���
+##  1. 模块目的与定位
+监控与可视化模块主要负责：
+数据记录与持久化：实时接收/模拟多无人机运行状态，并以标准格式落地为 20 字段 CSV 文件，用于事后回放与分析。
+Mock 数据生成：在 DDS 通信与真实节点未完全就位前，提供高逼真的多机 3D 螺旋/圆形飞行轨迹模拟数据。
+系统性能与安全指标评估：对飞行历史数据中的安全距离、数据延迟及通信质量进行统计评估。
+轨迹 3D 回放与可视化：提供 Python 离线/实时 3D 轨迹绘制工具，直观展示多机飞行形态与目标点分布。
 
-## 2. �������ݽṹ��淶
-Ϊ��֤ȫ��Ŀ�����ֶζ����һ���ԣ����ģ��ֱ�Ӹ���ȫ��Ŀͳһ�Ļ����������͡�
-���ݽṹ���� (include/multi_uav/monitoring/system_monitor.hpp)
+## 2. 核心数据结构与规范
+为保证全项目公共字段定义的一致性，监控模块直接复用全项目统一的基础数据类型。
+数据结构定义 (include/multi_uav/monitoring/system_monitor.hpp)
 struct UAVStatus {
-    // 1. ��������״̬��ֱ�����/����ȫ��Ŀͳһ�� core::UavState������ uav_id, timestamp_ms, position, velocity��
+    // 1. 基础飞行状态（直接组合/复用全项目统一的 core::UavState，包含 uav_id, timestamp_ms, position, velocity）
     core::UavState state;
 
-    // 2. Ŀ��� (ENU ����ϵ������ core::Position3D)
+    // 2. 目标点 (ENU 坐标系，复用 core::Position3D)
     core::Position3D target_position;
 
-    // 3. �㷨������״̬�ֶ�
-    std::string planner = "APF"; // �滮������
-    uint8_t mode = 0;            // ģʽ (0: AUTO, 1: MANUAL, 2: RTL)
-    uint8_t conflict = 0;        // ��ͻ״̬ (0: �޳�ͻ, 1: Ԥ��, 2: �������)
+    // 3. 算法与运行状态字段
+    std::string planner = "APF"; // 规划器名称
+    uint8_t mode = 0;            // 模式 (0: AUTO, 1: MANUAL, 2: RTL)
+    uint8_t conflict = 0;        // 冲突状态 (0: 无冲突, 1: 预警, 2: 紧急规避)
 
-    // 4. ��ȫ���㷨����ָ��
-    double tcpa_s = -1.0;            // Ԥ����ײʱ�� (s)
-    double dcpa_m = -1.0;            // Ԥ����С���� (m)
-    double min_separation_m = 15.0;  // ��ǰ������ڻ����� (m)
-    int64_t state_age_ms = 0;        // �������ʶ�/�ӳ� (ms)
-    int32_t drop_count = 0;          // ������/������ʧ֡��
-    double compute_time_ms = 0.0;    // �㷨��֡�����ʱ (ms)
+    // 4. 安全与算法评估指标
+    double tcpa_s = -1.0;            // 预计碰撞时间 (s)
+    double dcpa_m = -1.0;            // 预计最小距离 (m)
+    double min_separation_m = 15.0;  // 当前与最近邻机距离 (m)
+    int64_t state_age_ms = 0;        // 数据新鲜度/延迟 (ms)
+    int32_t drop_count = 0;          // 丢包数/连续丢失帧数
+    double compute_time_ms = 0.0;    // 算法单帧计算耗时 (ms)
 };
 
-## ��׼ CSV ���� 20 �ֶα�ͷ
-��־��¼�������ͷչƽΪ��׼ 20 �ֶΣ�˳���ϸ��Ӧ��timestamp_ms, uav_id, pos_east_m, pos_north_m, pos_up_m, vel_east_mps, vel_north_mps, vel_up_mps, target_east_m, target_north_m, target_up_m, planner, mode, conflict, tcpa_s, dcpa_m, min_separation_m, state_age_ms, drop, compute_time_ms
+## 标准 CSV 导出 20 字段表头
+日志记录器输出表头展平为标准 20 字段，顺序严格对应：timestamp_ms, uav_id, pos_east_m, pos_north_m, pos_up_m, vel_east_mps, vel_north_mps, vel_up_mps, target_east_m, target_north_m, target_up_m, planner, mode, conflict, tcpa_s, dcpa_m, min_separation_m, state_age_ms, drop, compute_time_ms
 
-## 3. ��Ҫ��������˵��
-include/multi_uav/monitoring/system_monitor.hpp                    ���Ľṹ�� UAVStatus������ core::UavState�������ı�����
+## 3. 主要代码与类说明
+include/multi_uav/monitoring/system_monitor.hpp                    核心结构体 UAVStatus（复用 core::UavState）及订阅表定义
 
 include/multi_uav/monitoring/csv_logger.hpp
-src/monitoring/csv_logger.cpp                                      CsvLogger���̰߳�ȫ�� CSV ��־д�������Զ���ʼ�� 20 �ֶα�ͷ����ʽ������
+src/monitoring/csv_logger.cpp                                      CsvLogger：线程安全的 CSV 日志写入器，自动初始化 20 字段表头并格式化落盘
 
-include/multi_uav/monitoring/mock_provider.hpp                     MockProvider��Mock ģ���������������ɻ������Ǻ�����̬���� 3D Բ��/��������˶��켣
+include/multi_uav/monitoring/mock_provider.hpp                     MockProvider：Mock 模拟数据生成器，可基于三角函数动态生成 3D 圆形/螺旋多机运动轨迹
 
-include/multi_uav/monitoring/metrics_calculator.hpp                MetricsCalculator���������������������������С��ȫ���룬����ʽ��ע [MOCK PLACEHOLDER] ռλָ��
+include/multi_uav/monitoring/metrics_calculator.hpp                MetricsCalculator：性能评估器，计算包数量、最小安全距离，并显式标注 [MOCK PLACEHOLDER] 占位指标
 
-visualization/plot_replay.py                                       3D �켣�طŽű������� Python/Matplotlib������ UTF-8 ��ǩ�����룬֧�������ж�̬���� CSV ·��
+visualization/plot_replay.py                                       3D 轨迹回放脚本：基于 Python/Matplotlib，采用 UTF-8 无签名编码，支持命令行动态传入 CSV 路径
 
-tests/test_mock_logger.cpp                                         ��Ԫ���Խű�����֤ Mock ״̬���ɡ�300 ���������ɼ� 20 �ֶ� CSV ��ȷ����
+tests/test_mock_logger.cpp                                         单元测试脚本：验证 Mock 状态生成、300 条数据生成及 20 字段 CSV 正确落盘
 
-## 4. �ؼ��޸����ع���־��Change Log��
-[2026-08-25] �ܹ��ع��� Review ��������޲�
+## 4. 关键修改与重构日志（Change Log）
+[2026-08-25] 架构重构与 Review 意见彻底修补
 
-�������ݽṹ����Ŀ Core ������루�޸����
-  �ع� UAVStatus�������������λ��/�ٶ��ֶθ�Ϊֱ����ϸ��� multi_uav::core::UavState �� core::Position3D��
-  ���������ʵ DDS ��Ϣ����ʱ�ظ����ݿ��������������ֶβ�ͬ����������
-  ͬ���޸� MockProvider �����߼��� CsvLogger 20 �ֶ����л���ȡ�߼���
+基础数据结构与项目 Core 解耦对齐（修改项）：
+  重构 UAVStatus，将独立定义的位置/速度字段改为直接组合复用 multi_uav::core::UavState 和 core::Position3D。
+  避免后续真实 DDS 消息接入时重复数据拷贝，消除公共字段不同步的隐患。
+  同步修改 MockProvider 生成逻辑与 CsvLogger 20 字段序列化提取逻辑。
 
-CTest ����ע�Ჹȫ���޸����
-  �ڶ��� CMakeLists.txt ����ʽ���� add_test(NAME test_mock_logger COMMAND test_mock_logger)��
-  ִ�� ctest -N ���������������� test_mock_logger ��Ԫ���ԡ�
+CTest 测试注册补全（修改项）：
+  在顶层 CMakeLists.txt 中显式添加 add_test(NAME test_mock_logger COMMAND test_mock_logger)。
+  执行 ctest -N 可正常检索并运行 test_mock_logger 单元测试。
 
-����淶���ƽ̨���ݣ��޸����
-  ͳһ plot_replay.py Ϊ������ UTF-8 ��ǩ�����룬��ֹ��ƽ̨/�� Windows ������ʱ�������롣
+编码规范与跨平台兼容（修改项）：
+  统一 plot_replay.py 为真正的 UTF-8 无签名编码，防止跨平台/跨 Windows 环境打开时产生乱码。
 
-ǰ�� Review �����޸�����ʷ���
-  mock_provider.hpp ��ȫ <cmath> ͷ�ļ������ sin/cos ����ȱʧ��
-  MetricsCalculator ����̨������� [MOCK PLACEHOLDER] ��ʽ��ע����ֹ����ʵ DDS ͨ��ͳ�ƻ�����
+前期 Review 存量修复（历史项）：
+  mock_provider.hpp 补全 <cmath> 头文件，解决 sin/cos 编译缺失。
+  MetricsCalculator 控制台输出增加 [MOCK PLACEHOLDER] 显式标注，防止与真实 DDS 通信统计混淆。
 
-## 5. ��ǰ��������֤״̬
-�����빹����VS2017 / Visual Studio 2022 Debug (v140/v143) ������ error/warning��
-CTest �Զ������ԣ�
-  �������ctest --output-on-failure
-  ��֤�����test_mock_logger ˳�����в�ͨ�������ȶ����� 300 ������ 20 �ֶι淶�Ĺ켣 Mock ��־��
-3D �켣�ط���֤��
-  �������python visualization/plot_replay.py mock_uav_status.csv
-  ��֤������ɹ����� 20 �ֶ� CSV������Ⱦ�������������/�յ��ǵ���ά�������й켣ͼ��
+[2026-08-27] 队长 Review 意见彻底修复与严格断言补全
 
-## 6. ������ģ��Խӽӿڹ淶
-ͨ��/����/��ͻ���ģ�����뱾ģ��Խ�ʱ����ѭ���¹���
+CSV 落盘与断言严格化（修改项）：
+  - 修改 `tests/test_mock_logger.cpp`：对生成的 CSV 日志增加表头 20 字段（`timestamp_ms` 至 `compute_time_ms`）名称与顺序的严格逐字比对断言。
+  - 增加冲突落盘准确性校验：按逗号解析每一行，精准提取第 14 列（Index 13，即 `conflict` 字段），严格断言落盘数据中 `conflict == 1` 的记录数恰好只有 1 条。
 
-DDS ״̬ת���״̬���� DDS �յ� UAV_STATE ��ֱ�Ӹ�ֵ�� UAVStatus::state (multi_uav::core::UavState)��������д�ֶβ�⡣
+可视化脚本坐标系安全校验（修改项）：
+  - 修改 `visualization/plot_replay.py`：强化输入 CSV 的 Schema 拦截逻辑。明确定义 ENU（`pos_east_m, pos_north_m, pos_up_m`）与 XYZ（`pos_x, pos_y, pos_z`）两套坐标系校验规则，严禁坐标系混搭；若格式非法或混搭直接打印 Error 并异常退出。
 
-��ͻ���㷨������䣺��ͻ���ģ�鷵�ص� tcpa / dcpa �Լ�����ģ��� planner / compute_time_ms ֱ������ UAVStatus ��չ�ֶΡ�
+编译与全量 CTest 验证（验证项）：
+  - 开启 `-DENABLE_ZRDDS=ON` 宏并完成 Debug 增量编译，全量运行 19 项单元与集成测试（包含 `zrdds_communication_integration_tests`），测试通过率 100%。
 
-��־��أ�����̵߳��� CsvLogger::logStatus(status) ��أ��ú����ڲ��߱� std::mutex �߳�������֤�������ð�ȫ��
+## 5. 当前测试与验证状态
+编译与构建：VS2017 + x64 + v140 + C++14 + ENABLE_ZRDDS=ON 构建无 error/warning。
+CTest 自动化测试：
+  运行命令：ctest -C Debug --output-on-failure
+  验证结果：19/19 项测试（包含 test_mock_logger 及 zrdds_communication_integration_tests）全部 Passed，通过率 100%（耗时约 2.35s）。
+  落盘校验：已验证包含 20 字段完整 Schema、300 行轨迹帧数据以及精准的 1 条 conflict=1 异常标记落盘。
+3D 轨迹回放验证：
+  运行命令：python visualization/plot_replay.py mock_uav_status.csv
+  验证结果：支持 ENU/XYZ 规范坐标系校验与异常混搭拦截，成功解析并渲染三维飞行轨迹图。
 
-## 7. ��һ�׶ν����ƻ���TODOs��
-[ ] ͨ�Žӿ��滻���ϲ�����֧���� main.cpp ���ؽڵ��н� MockProvider �滻Ϊ��ʵ ZRDDS ���Ļص���
+## 6. 与其他模块对接接口规范
+通信/避障/冲突检测模块在与本模块对接时请遵循以下规则：
 
-[ ] ��ʵ Metrics ͳ�ƣ��� MetricsCalculator �е�ʱ���붪���ʼ��������ʵ DDS ���к���߾���ʱ���ͳ�ơ�
+DDS 状态转监控状态：从 DDS 收到 UAV_STATE 后直接赋值给 UAVStatus::state (multi_uav::core::UavState)，无需手写字段拆解。
 
-[ ] ��ͻ������Ⱦ���� Python 3D �켣�طŽű��������߼�������⵽ conflict != 0 ʱ�Զ����켣����Ϊ��ɫԤ���㡣
+冲突与算法数据填充：冲突检测模块返回的 tcpa / dcpa 以及避障模块的 planner / compute_time_ms 直接填入 UAVStatus 扩展字段。
+
+日志落地：监控线程调用 CsvLogger::logStatus(status) 落地，该函数内部具备 std::mutex 线程锁，保证并发调用安全。
+
+## 7. 下一阶段接续计划（TODOs）
+[ ] 通信接口替换：合并主分支后，在 main.cpp 或监控节点中将 MockProvider 替换为真实 ZRDDS 订阅回调。
+
+[ ] 真实 Metrics 统计：将 MetricsCalculator 中的时延与丢包率计算接入真实 DDS 序列号与高精度时间戳统计。
+
+[ ] 冲突高亮渲染：在 Python 3D 轨迹回放脚本中添加逻辑，当检测到 conflict != 0 时自动将轨迹点标记为红色预警点。

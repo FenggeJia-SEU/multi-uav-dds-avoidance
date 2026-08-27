@@ -1,7 +1,19 @@
 # Minimum CMake version compatible with the project's Visual Studio 2017 setup.
 cmake_minimum_required(VERSION 3.8)
-
+set(CMAKE_SYSTEM_VERSION 10.0.19041.0 CACHE STRING "Windows SDK Version" FORCE)
 project(multi_uav_dds LANGUAGES CXX)
+
+# 如果是 MSVC 编译器，在编译所有文件前强制预包含指令集头文件
+if (MSVC)
+    # 针对 MSVC 强制在所有编译单元前包含 <intrin.h> 和 <immintrin.h>
+    add_compile_options(/FI"intrin.h" /FI"immintrin.h")
+    
+    # 确保使能 SSE2 及以上指令集
+    if (CMAKE_SIZEOF_VOID_P EQUAL 8)
+        # x64 默认开启 SSE2，可追加 AVX 避免低版本 MSVC 展开指令缺陷
+        add_compile_options(/arch:AVX)
+    endif()
+endif()
 
 # Keep compatibility with Visual Studio 2017 and the ZRDDS VS2015/VS2017 libraries.
 set(CMAKE_CXX_STANDARD 14)
