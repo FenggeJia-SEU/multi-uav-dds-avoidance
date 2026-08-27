@@ -55,6 +55,21 @@ add_library(
     src/application/PreferredVelocitySource.cpp
 )
 
+add_library(
+    multi_uav_detection
+    STATIC
+    src/detection/ConflictDetectionService.cpp
+    src/detection/ConstantVelocityStateProjector.cpp
+    src/detection/CpaConflictDetector.cpp
+    src/detection/UavStateCache.cpp
+)
+
+target_include_directories(
+    multi_uav_detection
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
 target_include_directories(
     multi_uav_application
     PUBLIC
@@ -65,6 +80,7 @@ target_link_libraries(
     multi_uav_application
     PUBLIC
     multi_uav_avoidance
+    multi_uav_detection
 )
 
 # ------------------------------------------------------------
@@ -405,10 +421,6 @@ if(BUILD_TESTING)
     add_executable(
         test_avoidance_application
         tests/test_avoidance_application.cpp
-        src/detection/ConflictDetectionService.cpp
-        src/detection/ConstantVelocityStateProjector.cpp
-        src/detection/CpaConflictDetector.cpp
-        src/detection/UavStateCache.cpp
     )
 
     target_link_libraries(

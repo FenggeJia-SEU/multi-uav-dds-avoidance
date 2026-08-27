@@ -5,6 +5,7 @@
 
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -41,6 +42,11 @@ namespace
 			lhs.north_mps == rhs.north_mps &&
 			lhs.up_mps == rhs.up_mps;
 	}
+
+	struct CallOrder
+	{
+		std::vector<std::string> events;
+	};
 
 	core::UavState state(
 		core::UavId id,
@@ -87,11 +93,16 @@ namespace
 		detection::ConflictDetectionReport detect() override
 		{
 			++call_count;
+			if (order != nullptr)
+			{
+				order->events.push_back("detect");
+			}
 			return report_to_return;
 		}
 
 		int call_count = 0;
 		detection::ConflictDetectionReport report_to_return;
+		CallOrder* order = nullptr;
 	};
 
 	class MockAvoidanceCommandService final :
@@ -104,6 +115,10 @@ namespace
 			core::AvoidanceCommand& output_command) override
 		{
 			++call_count;
+			if (order != nullptr)
+			{
+				order->events.push_back("avoidance");
+			}
 			last_report = report;
 			last_preferred_velocity = preferred_velocity;
 			if (status_to_return ==
@@ -120,6 +135,7 @@ namespace
 		core::AvoidanceCommand command_to_return;
 		avoidance::AvoidanceServicePlanStatus status_to_return =
 			avoidance::AvoidanceServicePlanStatus::Success;
+		CallOrder* order = nullptr;
 	};
 
 	class MockCommandSink final : public application::ICommandSink
@@ -128,6 +144,10 @@ namespace
 		bool publish(const core::AvoidanceCommand& command) override
 		{
 			++call_count;
+			if (order != nullptr)
+			{
+				order->events.push_back("sink");
+			}
 			last_command = command;
 			return publish_result;
 		}
@@ -135,6 +155,26 @@ namespace
 		int call_count = 0;
 		bool publish_result = true;
 		core::AvoidanceCommand last_command;
+		CallOrder* order = nullptr;
+	};
+
+	class RecordingPreferredVelocitySource final :
+		public application::IPreferredVelocitySource
+	{
+	public:
+		core::Velocity3D getPreferredVelocity() override
+		{
+			++call_count;
+			if (order != nullptr)
+			{
+				order->events.push_back("preferred");
+			}
+			return value;
+		}
+
+		int call_count = 0;
+		core::Velocity3D value = velocity(1.0, 0.0, 0.0);
+		CallOrder* order = nullptr;
 	};
 
 	class RecordingPlanner final : public avoidance::IAvoidancePlanner
@@ -365,6 +405,31 @@ int main()
 		const bool result = app.step();
 		ok = check(!result && planner.call_count == 0 && sink.call_count == 0,
 			"source-based invalid self cycle fails without planner or sink") && ok;
+	}
+
+	{
+		CallOrder order;
+		MockDetectionReportSource detection_source;
+		detection_source.report_to_return = reportWithPeer();
+		detection_source.order = &order;
+		MockAvoidanceCommandService avoidance_service;
+		avoidance_service.order = &order;
+		MockCommandSink sink;
+		sink.order = &order;
+		RecordingPreferredVelocitySource preferred_source;
+		preferred_source.order = &order;
+		application::AvoidanceApplication app(
+			detection_source, preferred_source, avoidance_service, sink);
+
+		const bool result = app.step();
+		const std::vector<std::string> expected =
+			{"detect", "preferred", "avoidance", "sink"};
+		ok = check(result && order.events == expected,
+			"single-cycle call order is detect-preferred-avoidance-sink") && ok;
+		ok = check(detection_source.call_count == 1 &&
+			preferred_source.call_count == 1 &&
+			avoidance_service.call_count == 1 && sink.call_count == 1,
+			"single-cycle components are each called once") && ok;
 	}
 
 	if (!ok)
