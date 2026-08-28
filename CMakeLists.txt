@@ -32,6 +32,7 @@ add_executable(multi_uav_dds
     src/communication/MockCommunication.cpp
     src/detection/CpaConflictDetector.cpp
     src/monitoring/csv_logger.cpp
+    src/monitoring/system_monitor_node.cpp
 )
 
 target_include_directories(
@@ -205,7 +206,7 @@ include(CTest)
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
 
-    # 监控模块 Mock Logger 测试
+    # 监控模块 Mock Logger 测试（百分之百保持原样）
     add_executable(test_mock_logger
         tests/test_mock_logger.cpp
         src/monitoring/csv_logger.cpp
@@ -221,6 +222,27 @@ if(BUILD_TESTING)
     add_test(
         NAME test_mock_logger 
         COMMAND test_mock_logger
+    )
+
+ 
+    # SystemMonitorNode 单元测试
+    add_executable(
+        test_system_monitor_node
+        tests/test_system_monitor_node.cpp
+        src/communication/MockCommunication.cpp
+        src/monitoring/csv_logger.cpp
+        src/monitoring/system_monitor_node.cpp
+    )
+
+    target_include_directories(
+        test_system_monitor_node
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME test_system_monitor_node
+        COMMAND test_system_monitor_node
     )
 
     # CPA conflict detector tests.
