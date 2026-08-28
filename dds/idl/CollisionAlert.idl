@@ -1,0 +1,83 @@
+/**
+ * @brief 碰撞告警风险等级。
+ */
+enum CollisionRiskLevel
+{
+	COLLISION_RISK_NONE,
+	COLLISION_RISK_WARNING,
+	COLLISION_RISK_CRITICAL
+};
+
+/**
+ * @brief 两架无人机之间的碰撞告警。
+ *
+ * 该 DDS 类型映射到 core::CollisionAlert。
+ *
+ * 接收语义：
+ * 1. self_id 和 peer_id 共同组成 DDS 实例 Key。
+ * 2. sequence_number 用于识别更新、重复和乱序消息。
+ * 3. active=false 表示冲突已经解除。
+ * 4. 接收节点默认只消费 self_id 为本机编号的告警。
+ */
+struct CollisionAlert
+{
+	/**
+	 * @brief 发布告警的本机无人机编号。
+	 */
+	unsigned long self_id; //@key
+
+	/**
+	 * @brief 与本机存在潜在冲突的对方无人机编号。
+	 */
+	unsigned long peer_id; //@key
+
+	/**
+	 * @brief 当前告警实例的单调递增序号。
+	 */
+	unsigned long long sequence_number;
+
+	/**
+	 * @brief 告警生成时刻，单位为毫秒。
+	 */
+	unsigned long long alert_timestamp_ms;
+
+	/**
+	 * @brief 本机状态数据的来源时间，单位为毫秒。
+	 */
+	unsigned long long self_state_timestamp_ms;
+
+	/**
+	 * @brief 对方状态数据的来源时间，单位为毫秒。
+	 */
+	unsigned long long peer_state_timestamp_ms;
+
+	/**
+	 * @brief 当前冲突是否仍然存在。
+	 */
+	boolean active;
+
+	/**
+	 * @brief 当前告警的风险等级。
+	 */
+	CollisionRiskLevel risk_level;
+
+	/**
+	 * @brief 预计到达最近点的时间，单位为秒。
+	 */
+	double tcpa_s;
+
+	/**
+	 * @brief 最近点处的三维间隔，单位为米。
+	 */
+	double dcpa_3d_m;
+
+	/**
+	 * @brief 最近点处的水平间隔，单位为米。
+	 */
+	double horizontal_separation_m;
+
+	/**
+	 * @brief 最近点处的垂直间隔绝对值，单位为米。
+	 */
+	double vertical_separation_m;
+};

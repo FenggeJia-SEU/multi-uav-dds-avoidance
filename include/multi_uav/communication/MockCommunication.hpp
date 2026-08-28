@@ -2,6 +2,8 @@
 
 #include <mutex>
 #include <vector>
+#include <cstdint>
+#include <map>
 
 #include "multi_uav/communication/ICommunication.hpp"
 
@@ -40,6 +42,13 @@ namespace multi_uav
 
 			std::vector<core::UavState> takeReceivedStates() override;
 
+			bool publishCollisionAlert(
+				const core::CollisionAlert& alert
+			) override;
+
+			std::vector<core::CollisionAlert>
+				takeReceivedCollisionAlerts() override;
+
 			bool publishAvoidanceCommand(
 				const core::AvoidanceCommand& command
 			) override;
@@ -53,6 +62,13 @@ namespace multi_uav
 			 * @brief 将其他节点发布的状态放入本节点接收队列。
 			 */
 			void enqueueState(const core::UavState& state);
+
+			/**
+             * @brief 将碰撞告警写入本节点的最新告警缓存。
+             */
+			void enqueueCollisionAlert(
+				const core::CollisionAlert& alert);
+
 			void enqueueAvoidanceCommand(
 				const core::AvoidanceCommand& command);
 
@@ -67,6 +83,18 @@ namespace multi_uav
 
 			// 等待上层处理的其他无人机状态。
 			std::vector<core::UavState> received_states_;
+
+			// 保护碰撞告警缓存和乱序判断基准。
+			std::mutex collision_alert_mutex_;
+
+			// 每个对方无人机对应的一条最新待处理告警。
+			std::map<core::UavId, core::CollisionAlert>
+				latest_collision_alerts_;
+
+			// 每个告警实例最后接受的序号；take 后仍然保留。
+			std::map<core::UavId, std::uint64_t>
+				last_collision_alert_sequences_;
+
 			std::mutex command_mutex_;
 
 			core::AvoidanceCommand latest_avoidance_command_;
