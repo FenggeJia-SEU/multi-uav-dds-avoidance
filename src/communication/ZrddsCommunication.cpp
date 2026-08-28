@@ -42,6 +42,21 @@ namespace
 	// Project-wide DDS Topic for avoidance velocity commands.
 	const char* const kAvoidanceCommandTopic = "AVOIDANCE_COMMAND";
 
+	// AVOIDANCE_COMMAND 按 10 Hz 控制周期持续更新。
+	const int kAvoidanceCommandUpdatePeriodMs = 100;
+
+	// 连续三个控制周期没有新指令时触发 Deadline 超时。
+	const int kAvoidanceCommandDeadlineMs =
+		3 * kAvoidanceCommandUpdatePeriodMs;
+
+	// 指令超过三个控制周期后不再具有执行价值。
+	const int kAvoidanceCommandLifespanMs =
+		3 * kAvoidanceCommandUpdatePeriodMs;
+
+	// 连续十五个控制周期无法确认发布者存活时判定节点失联。
+	const int kAvoidanceCommandLivelinessLeaseMs =
+		15 * kAvoidanceCommandUpdatePeriodMs;
+
 	// 项目统一使用的碰撞告警 Topic。
 	const char* const kCollisionAlertTopic = "COLLISION_ALERT";
 
@@ -1081,12 +1096,39 @@ namespace multi_uav
 			// 获取 AVOIDANCE_COMMAND DataWriter 的默认 QoS。
 			DDS::DataWriterQos avoidance_writer_qos;
 
-			impl_->publisher->get_default_datawriter_qos(
-				avoidance_writer_qos);
+			if (impl_->publisher->get_default_datawriter_qos(
+				avoidance_writer_qos) != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
 
-			// 指令通道只需要保留最新的一条指令。
-			// RELIABLE 和 Lifespan 参数将在正式 QoS 阶段统一设置。
+			// 控制指令必须可靠送达。
+			avoidance_writer_qos.reliability.kind =
+				DDS::RELIABLE_RELIABILITY_QOS;
+
+			// 不向后加入的订阅者重放历史控制指令。
+			avoidance_writer_qos.durability.kind =
+				DDS::VOLATILE_DURABILITY_QOS;
+
+			// 每个目标无人机只保留最新一条控制指令。
+			avoidance_writer_qos.history.kind =
+				DDS::KEEP_LAST_HISTORY_QOS;
 			avoidance_writer_qos.history.depth = 1;
+
+			// 三个控制周期未更新时报告指令更新超时。
+			avoidance_writer_qos.deadline.period =
+				durationFromMs(kAvoidanceCommandDeadlineMs);
+
+			// 超过三个控制周期的旧指令不得继续传输。
+			avoidance_writer_qos.lifespan.duration =
+				durationFromMs(kAvoidanceCommandLifespanMs);
+
+			// 使用自动活跃性检测指令发布节点是否仍然在线。
+			avoidance_writer_qos.liveliness.kind =
+				DDS::AUTOMATIC_LIVELINESS_QOS;
+			avoidance_writer_qos.liveliness.lease_duration =
+				durationFromMs(kAvoidanceCommandLivelinessLeaseMs);
 
 			// 创建 AVOIDANCE_COMMAND 通用 DataWriter。
 			impl_->avoidance_command_datawriter =
@@ -1243,11 +1285,35 @@ namespace multi_uav
 			// 获取 AVOIDANCE_COMMAND DataReader 的默认 QoS。
 			DDS::DataReaderQos avoidance_reader_qos;
 
-			impl_->subscriber->get_default_datareader_qos(
-				avoidance_reader_qos);
+			if (impl_->subscriber->get_default_datareader_qos(
+				avoidance_reader_qos) != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
 
-			// 接收端只需要保留最新的一条指令。
+			// 与 Writer 保持可靠性兼容。
+			avoidance_reader_qos.reliability.kind =
+				DDS::RELIABLE_RELIABILITY_QOS;
+
+			// 接收端不请求历史控制指令。
+			avoidance_reader_qos.durability.kind =
+				DDS::VOLATILE_DURABILITY_QOS;
+
+			// 每个目标无人机只保留最新一条控制指令。
+			avoidance_reader_qos.history.kind =
+				DDS::KEEP_LAST_HISTORY_QOS;
 			avoidance_reader_qos.history.depth = 1;
+
+			// 与 Writer 使用相同的指令更新周期约束。
+			avoidance_reader_qos.deadline.period =
+				durationFromMs(kAvoidanceCommandDeadlineMs);
+
+			// 与 Writer 保持活跃性策略兼容。
+			avoidance_reader_qos.liveliness.kind =
+				DDS::AUTOMATIC_LIVELINESS_QOS;
+			avoidance_reader_qos.liveliness.lease_duration =
+				durationFromMs(kAvoidanceCommandLivelinessLeaseMs);
 
 			// 创建 AVOIDANCE_COMMAND 通用 DataReader，
 			// 数据到达时由专用 Listener 更新最新指令缓存。

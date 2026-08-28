@@ -162,6 +162,34 @@ namespace
 			simulator.state().timestamp_ms == 5000;
 	}
 
+	bool testCommandFreshnessWindow()
+	{
+		simulation::KinematicSimulator simulator(
+			makeState(14, 8000),
+			simulation::KinematicSimulatorConfig(100, 10.0));
+		simulation::SimulationUavAdapter adapter(simulator);
+
+		// 恰好达到 300 ms 边界的指令仍然有效。
+		const core::AvoidanceCommand boundary =
+			makeCommand(14, 7700, true, 2.0, 0.0, 0.0);
+
+		// 超过 300 ms 的指令必须被拒绝。
+		const core::AvoidanceCommand stale =
+			makeCommand(14, 7699, true, 8.0, 0.0, 0.0);
+
+		// 仿真时钟尚未到达的未来指令也必须被拒绝。
+		const core::AvoidanceCommand future =
+			makeCommand(14, 8001, true, 9.0, 0.0, 0.0);
+
+		return adapter.applyCommand(boundary) &&
+			!adapter.applyCommand(stale) &&
+			!adapter.applyCommand(future) &&
+			adapter.step() &&
+			simulator.state().timestamp_ms == 8100 &&
+			nearlyEqual(
+				simulator.state().velocity.east_mps, 2.0);
+	}
+
 	bool testResetClearsCachedCommand()
 	{
 		simulation::KinematicSimulator simulator(
@@ -228,6 +256,10 @@ int main()
 	if (!testInvalidVelocityIsRejected())
 	{
 		return fail("non-finite velocity is rejected");
+	}
+	if (!testCommandFreshnessWindow())
+	{
+		return fail("command freshness window");
 	}
 	if (!testResetClearsCachedCommand())
 	{
