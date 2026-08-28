@@ -1,4 +1,5 @@
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <thread>
@@ -14,6 +15,8 @@ namespace
 	using multi_uav::communication::ZrddsCommunication;
 	using multi_uav::core::UavState;
 	using multi_uav::core::AvoidanceCommand;
+	using multi_uav::core::CollisionAlert;
+	using multi_uav::core::CollisionRiskLevel;
 
 	bool sameState(
 		const UavState& lhs,
@@ -195,6 +198,199 @@ namespace
 		}
 
 		return false;
+	}
+
+	/**
+	 * @brief 构造用于真实 ZRDDS 收发测试的碰撞告警。
+	 */
+	CollisionAlert makeCollisionAlert(
+		multi_uav::core::UavId self_id,
+		multi_uav::core::UavId peer_id,
+		std::uint64_t sequence_number)
+	{
+		CollisionAlert alert;
+
+		alert.self_id = self_id;
+		alert.peer_id = peer_id;
+		alert.sequence_number = sequence_number;
+		alert.alert_timestamp_ms = 135792468;
+		alert.self_state_timestamp_ms = 135792400;
+		alert.peer_state_timestamp_ms = 135792420;
+		alert.active = true;
+		alert.risk_level = CollisionRiskLevel::WARNING;
+		alert.tcpa_s = 4.25;
+		alert.dcpa_3d_m = 7.5;
+		alert.horizontal_separation_m = 6.75;
+		alert.vertical_separation_m = 3.25;
+
+		return alert;
+	}
+
+	/**
+	 * @brief 比较两条碰撞告警的全部业务字段。
+	 */
+	bool sameCollisionAlert(
+		const CollisionAlert& lhs,
+		const CollisionAlert& rhs)
+	{
+		return
+			lhs.self_id == rhs.self_id &&
+			lhs.peer_id == rhs.peer_id &&
+			lhs.sequence_number == rhs.sequence_number &&
+			lhs.alert_timestamp_ms == rhs.alert_timestamp_ms &&
+			lhs.self_state_timestamp_ms ==
+				rhs.self_state_timestamp_ms &&
+			lhs.peer_state_timestamp_ms ==
+				rhs.peer_state_timestamp_ms &&
+			lhs.active == rhs.active &&
+			lhs.risk_level == rhs.risk_level &&
+			lhs.tcpa_s == rhs.tcpa_s &&
+			lhs.dcpa_3d_m == rhs.dcpa_3d_m &&
+			lhs.horizontal_separation_m ==
+				rhs.horizontal_separation_m &&
+			lhs.vertical_separation_m ==
+				rhs.vertical_separation_m;
+	}
+
+	bool containsCollisionAlert(
+		const std::vector<CollisionAlert>& alerts,
+		const CollisionAlert& expected)
+	{
+		for (const CollisionAlert& alert : alerts)
+		{
+			if (sameCollisionAlert(alert, expected))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * @brief 重试发布，直到本节点收到完整碰撞告警。
+	 */
+	bool waitForCollisionAlert(
+		ZrddsCommunication& communication,
+		const CollisionAlert& expected)
+	{
+		const int max_attempts = 50;
+
+		for (int attempt = 0;
+			attempt < max_attempts;
+			++attempt)
+		{
+			if (!communication.publishCollisionAlert(expected))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+
+			const std::vector<CollisionAlert> received =
+				communication.takeReceivedCollisionAlerts();
+
+			if (containsCollisionAlert(received, expected))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * @brief 验证每个 peer_id 只保留序列号最新的告警。
+	 */
+	bool latestCollisionAlertCacheKeepsNewest(
+		ZrddsCommunication& communication)
+	{
+		communication.takeReceivedCollisionAlerts();
+
+		CollisionAlert oldest =
+			makeCollisionAlert(1001, 1002, 1000);
+
+		oldest.alert_timestamp_ms += 100;
+		oldest.tcpa_s = 6.0;
+
+		CollisionAlert delayed =
+			makeCollisionAlert(1001, 1002, 2000);
+
+		delayed.alert_timestamp_ms += 200;
+		delayed.tcpa_s = 5.0;
+
+		CollisionAlert newest =
+			makeCollisionAlert(1001, 1002, 3000);
+
+		newest.alert_timestamp_ms += 300;
+		newest.tcpa_s = 4.0;
+
+		bool newest_received = false;
+
+		for (int attempt = 0;
+			attempt < 20;
+			++attempt)
+		{
+			// 按“旧、新、延迟旧”的顺序发布，并等待 Listener
+			// 依次处理样本，避免 KEEP_LAST(1) 在传输层合并连续写入。
+			if (!communication.publishCollisionAlert(oldest))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+
+			if (!communication.publishCollisionAlert(newest))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+
+			if (!communication.publishCollisionAlert(delayed))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+
+			const std::vector<CollisionAlert> received =
+				communication.takeReceivedCollisionAlerts();
+
+			if (containsCollisionAlert(received, newest))
+			{
+				if (received.size() != 1)
+				{
+					return false;
+				}
+
+				newest_received = true;
+				break;
+			}
+		}
+
+		if (!newest_received)
+		{
+			return false;
+		}
+
+		// 即使最新告警已经被 take，延迟旧告警也不能重新生效。
+		for (int attempt = 0; attempt < 5; ++attempt)
+		{
+			if (!communication.publishCollisionAlert(delayed))
+			{
+				return false;
+			}
+		}
+
+		std::this_thread::sleep_for(
+			std::chrono::milliseconds(200));
+
+		return communication.takeReceivedCollisionAlerts().empty();
 	}
 
 	bool concurrentPublishAndStopIsSafe()
@@ -427,20 +623,20 @@ int main()
 	// The same communication object must not be started twice.
 	if (uav1.start(1001))
 	{
-		uav2.stop();
 		uav1.stop();
+		uav2.stop();
 		return fail("starting an already-running node should fail");
 	}
 
 	// 使用不存在的目标编号验证：即使当前没有匹配的 Reader，
-    // DDS DataWriter 仍应能够成功写入合法样本。
+	// DDS DataWriter 仍应能够成功写入合法样本。
 	const AvoidanceCommand writer_smoke_command =
 		makeAvoidanceCommand(9999);
 
 	if (!uav1.publishAvoidanceCommand(writer_smoke_command))
 	{
-		uav2.stop();
 		uav1.stop();
+		uav2.stop();
 		return fail("failed to publish AVOIDANCE_COMMAND");
 	}
 
@@ -450,8 +646,8 @@ int main()
 
 	if (uav1.publishAvoidanceCommand(invalid_command))
 	{
-		uav2.stop();
 		uav1.stop();
+		uav2.stop();
 		return fail("AVOIDANCE_COMMAND with target 0 was accepted");
 	}
 
@@ -461,14 +657,111 @@ int main()
 	// A node may only publish the state belonging to itself.
 	if (uav1.publishState(state2))
 	{
-		uav2.stop();
 		uav1.stop();
+		uav2.stop();
 		return fail("UAV 1001 published UAV 1002 state");
 	}
 
 	// Allow DDS discovery to begin before the first transfer.
 	std::this_thread::sleep_for(
 		std::chrono::milliseconds(500));
+
+	// UAV 1001 发布并接收以本机为 self_id 的真实 COLLISION_ALERT。
+	const CollisionAlert collision_alert =
+		makeCollisionAlert(1001, 1002, 10);
+
+	if (!waitForCollisionAlert(uav1, collision_alert))
+	{
+		uav1.stop();
+		uav2.stop();
+		return fail(
+			"UAV 1001 did not receive COLLISION_ALERT");
+	}
+
+	// UAV 1002 不是该告警的 self_id，不应将其加入本地缓存。
+	if (!uav2.takeReceivedCollisionAlerts().empty())
+	{
+		uav1.stop();
+		uav2.stop();
+		return fail(
+			"UAV 1002 received COLLISION_ALERT for UAV 1001");
+	}
+
+	// waitForCollisionAlert 已经取走告警，同一条告警不能重复返回。
+	if (!uav1.takeReceivedCollisionAlerts().empty())
+	{
+		uav1.stop();
+		uav2.stop();
+		return fail(
+			"COLLISION_ALERT was returned more than once");
+	}
+
+	// 发布节点必须与告警 self_id 一致。
+	if (uav2.publishCollisionAlert(collision_alert))
+	{
+		uav1.stop();
+		uav2.stop();
+		return fail(
+			"COLLISION_ALERT with mismatched self_id was accepted");
+	}
+
+	CollisionAlert invalid_collision_alert = collision_alert;
+	invalid_collision_alert.sequence_number += 1;
+	invalid_collision_alert.active = false;
+
+	// 非活动告警不能携带 WARNING 风险等级。
+	if (uav1.publishCollisionAlert(invalid_collision_alert))
+	{
+		uav1.stop();
+		uav2.stop();
+		return fail(
+			"inactive WARNING COLLISION_ALERT was accepted");
+	}
+
+	invalid_collision_alert.active = true;
+	invalid_collision_alert.risk_level =
+		CollisionRiskLevel::NONE;
+
+	// 活动告警不能使用 NONE 风险等级。
+	if (uav1.publishCollisionAlert(invalid_collision_alert))
+	{
+		uav1.stop();
+		uav2.stop();
+		return fail(
+			"active NONE COLLISION_ALERT was accepted");
+	}
+
+	invalid_collision_alert.risk_level =
+		static_cast<CollisionRiskLevel>(99);
+
+	if (uav1.publishCollisionAlert(invalid_collision_alert))
+	{
+		uav1.stop();
+		uav2.stop();
+		return fail(
+			"COLLISION_ALERT with invalid risk level was accepted");
+	}
+
+	invalid_collision_alert = collision_alert;
+	invalid_collision_alert.sequence_number += 2;
+	invalid_collision_alert.peer_id = 0;
+
+	if (uav1.publishCollisionAlert(invalid_collision_alert))
+	{
+		uav1.stop();
+		uav2.stop();
+		return fail(
+			"COLLISION_ALERT with peer_id 0 was accepted");
+	}
+
+	// 验证真实 DDS 环境下的最新告警缓存和乱序过滤。
+	if (!latestCollisionAlertCacheKeepsNewest(uav1))
+	{
+		uav1.stop();
+		uav2.stop();
+		return fail(
+			"latest COLLISION_ALERT cache test failed");
+	}
 
 	// UAV 1001 向 UAV 1002 发布真实 AVOIDANCE_COMMAND。
 	const AvoidanceCommand command_to_uav2 =
@@ -479,8 +772,8 @@ int main()
 		uav2,
 		command_to_uav2))
 	{
-		uav2.stop();
 		uav1.stop();
+		uav2.stop();
 		return fail(
 			"UAV 1002 did not receive AVOIDANCE_COMMAND");
 	}
@@ -491,8 +784,8 @@ int main()
 	if (uav1.takeLatestAvoidanceCommand(
 		unexpected_command))
 	{
-		uav2.stop();
 		uav1.stop();
+		uav2.stop();
 		return fail(
 			"UAV 1001 received command for UAV 1002");
 	}
@@ -501,8 +794,8 @@ int main()
 	if (uav2.takeLatestAvoidanceCommand(
 		unexpected_command))
 	{
-		uav2.stop();
 		uav1.stop();
+		uav2.stop();
 		return fail(
 			"AVOIDANCE_COMMAND was returned more than once");
 	}
@@ -512,8 +805,8 @@ int main()
 		uav1,
 		uav2))
 	{
-		uav2.stop();
 		uav1.stop();
+		uav2.stop();
 		return fail(
 			"latest AVOIDANCE_COMMAND cache test failed");
 	}
@@ -521,8 +814,8 @@ int main()
 	// UAV 1001 -> UAV 1002.
 	if (!waitForState(uav1, uav2, state1))
 	{
-		uav2.stop();
 		uav1.stop();
+		uav2.stop();
 		return fail("UAV 1002 did not receive UAV 1001 state");
 	}
 
@@ -532,15 +825,15 @@ int main()
 
 	if (containsUavId(uav1_after_send, 1001))
 	{
-		uav2.stop();
 		uav1.stop();
+		uav2.stop();
 		return fail("UAV 1001 received its own state");
 	}
 
 	if (!latestStateCacheKeepsNewest(uav1, uav2))
 	{
-		uav2.stop();
 		uav1.stop();
+		uav2.stop();
 		return fail("latest UAV state cache test failed");
 	}
 
@@ -550,8 +843,8 @@ int main()
 	// UAV 1002 -> UAV 1001.
 	if (!waitForState(uav2, uav1, state2))
 	{
-		uav2.stop();
 		uav1.stop();
+		uav2.stop();
 		return fail("UAV 1001 did not receive UAV 1002 state");
 	}
 
@@ -561,13 +854,13 @@ int main()
 
 	if (containsUavId(uav2_after_send, 1002))
 	{
-		uav2.stop();
 		uav1.stop();
+		uav2.stop();
 		return fail("UAV 1002 received its own state");
 	}
 
-	uav2.stop();
 	uav1.stop();
+	uav2.stop();
 
 	// Publishing after stop must fail.
 	if (uav1.publishState(state1))
@@ -586,13 +879,19 @@ int main()
 		return fail("AVOIDANCE_COMMAND was published after stop");
 	}
 
+	if (uav1.publishCollisionAlert(collision_alert))
+	{
+		return fail("COLLISION_ALERT was published after stop");
+	}
+
 	if (!concurrentPublishAndStopIsSafe())
 	{
 		return fail("concurrent publishState and stop test failed");
 	}
 
 	std::cout
-		<< "[PASS] ZRDDS UAV_STATE and AVOIDANCE_COMMAND integration test"
+		<< "[PASS] ZRDDS UAV_STATE, COLLISION_ALERT and "
+		<< "AVOIDANCE_COMMAND integration test"
 		<< std::endl;
 
 	return EXIT_SUCCESS;

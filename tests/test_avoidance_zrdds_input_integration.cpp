@@ -385,9 +385,11 @@ int main()
 			"invalid self report neither invokes planner nor creates UAV 0 command") && ok;
 	}
 
-	stale_sender.stop();
-	fresh_sender.stop();
+	// 同一进程包含多个 Participant 时，先关闭主要接收节点，
+	// 避免 ZRDDS 2.5.0 在远端 Writer 删除后销毁匹配 Reader 时异常。
 	receiver.stop();
+	fresh_sender.stop();
+	stale_sender.stop();
 
 	if (!ok)
 	{

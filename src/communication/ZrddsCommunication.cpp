@@ -3,6 +3,7 @@
 #include <mutex>
 #include <utility>
 #include <map>
+#include <cstdint>
 
 #include "DomainParticipantFactory.h"
 #include "DomainParticipant.h"
@@ -25,6 +26,11 @@
 #include "AvoidanceCommandDataWriter.h"
 #include "AvoidanceCommandDataReader.h"
 
+#include "CollisionAlert.h"
+#include "CollisionAlertTypeSupport.h"
+#include "CollisionAlertDataWriter.h"
+#include "CollisionAlertDataReader.h"
+
 namespace
 {
 	// 当前阶段暂时使用独立的 DDS Domain。
@@ -35,6 +41,9 @@ namespace
 	const char* const kUavStateTopic = "UAV_STATE";
 	// Project-wide DDS Topic for avoidance velocity commands.
 	const char* const kAvoidanceCommandTopic = "AVOIDANCE_COMMAND";
+
+	// 项目统一使用的碰撞告警 Topic。
+	const char* const kCollisionAlertTopic = "COLLISION_ALERT";
 
 	// UAV_STATE normal update period is 100 ms (10 Hz).
 	const int kUavStateUpdatePeriodMs = 100;
@@ -52,6 +61,21 @@ namespace
 	// without confirmed liveliness.
 	const int kUavStateLivelinessLeaseMs =
 		15 * kUavStateUpdatePeriodMs;
+
+	// COLLISION_ALERT 按 10 Hz 检测周期持续更新。
+	const int kCollisionAlertUpdatePeriodMs = 100;
+
+	// 连续三个更新周期未收到告警时触发 Deadline 超时。
+	const int kCollisionAlertDeadlineMs =
+		3 * kCollisionAlertUpdatePeriodMs;
+
+	// 超过五个更新周期的旧告警不再参与业务处理。
+	const int kCollisionAlertLifespanMs =
+		5 * kCollisionAlertUpdatePeriodMs;
+
+	// 用于检测碰撞告警发布节点失联。
+	const int kCollisionAlertLivelinessLeaseMs =
+		15 * kCollisionAlertUpdatePeriodMs;
 
 	/**
 	 * @brief Convert milliseconds to DDS Duration_t.
@@ -105,6 +129,14 @@ namespace multi_uav
 					DDS::DataReader* reader) override
 				{
 					if (owner == nullptr)
+					{
+						return;
+					}
+
+					std::lock_guard<std::mutex> callback_lock(
+						owner->state_callback_mutex);
+
+					if (owner->state_callbacks_stopping)
 					{
 						return;
 					}
@@ -205,6 +237,171 @@ namespace multi_uav
 					// ZRDDS take() 使用 loan 机制时，
 					// 必须归还 loan。
 					state_reader->return_loan(
+						data_values,
+						sample_infos);
+				}
+			};
+
+			/**
+             * @brief 接收并缓存本节点最新的碰撞告警。
+             */
+			struct CollisionAlertListener :
+				public DDS::DataReaderListener
+			{
+				Impl* owner;
+
+				explicit CollisionAlertListener(Impl* owner_ptr)
+					: owner(owner_ptr)
+				{
+				}
+
+				void on_data_available(
+					DDS::DataReader* reader) override
+				{
+					if (owner == nullptr)
+					{
+						return;
+					}
+
+					std::lock_guard<std::mutex> callback_lock(
+						owner->collision_alert_callback_mutex);
+
+					if (owner->collision_alert_callbacks_stopping)
+					{
+						return;
+					}
+
+					::CollisionAlertDataReader* alert_reader =
+						dynamic_cast<::CollisionAlertDataReader*>(
+							reader);
+
+					if (alert_reader == nullptr)
+					{
+						return;
+					}
+
+					::CollisionAlertSeq data_values;
+					DDS::SampleInfoSeq sample_infos;
+
+					const DDS::ReturnCode_t rtn =
+						alert_reader->take(
+							data_values,
+							sample_infos,
+							LENGTH_UNLIMITED,
+							DDS::ANY_SAMPLE_STATE,
+							DDS::ANY_VIEW_STATE,
+							DDS::ANY_INSTANCE_STATE);
+
+					if (rtn != DDS::RETCODE_OK)
+					{
+						return;
+					}
+
+					{
+						std::lock_guard<std::mutex> lock(
+							owner->collision_alert_mutex);
+
+						for (unsigned int i = 0;
+							i < sample_infos.length();
+							++i)
+						{
+							if (!sample_infos[i].valid_data)
+							{
+								continue;
+							}
+
+							const ::CollisionAlert& dds_alert =
+								data_values[i];
+
+							// 每个节点只接收以本机为 self_id 的告警。
+							if (dds_alert.self_id !=
+								owner->local_uav_id ||
+								dds_alert.peer_id == 0 ||
+								dds_alert.self_id ==
+								dds_alert.peer_id)
+							{
+								continue;
+							}
+
+							core::CollisionRiskLevel risk_level;
+
+							switch (dds_alert.risk_level)
+							{
+							case COLLISION_RISK_NONE:
+								risk_level =
+									core::CollisionRiskLevel::NONE;
+								break;
+
+							case COLLISION_RISK_WARNING:
+								risk_level =
+									core::CollisionRiskLevel::WARNING;
+								break;
+
+							case COLLISION_RISK_CRITICAL:
+								risk_level =
+									core::CollisionRiskLevel::CRITICAL;
+								break;
+
+							default:
+								continue;
+							}
+
+							// active 与风险等级必须保持一致。
+							if ((!dds_alert.active &&
+								risk_level !=
+								core::CollisionRiskLevel::NONE) ||
+								(dds_alert.active &&
+									risk_level ==
+									core::CollisionRiskLevel::NONE))
+							{
+								continue;
+							}
+
+							auto last_sequence =
+								owner->last_collision_alert_sequences.find(
+									dds_alert.peer_id);
+
+							if (last_sequence !=
+								owner->last_collision_alert_sequences.end() &&
+								dds_alert.sequence_number <=
+								last_sequence->second)
+							{
+								continue;
+							}
+
+							core::CollisionAlert alert;
+
+							alert.self_id = dds_alert.self_id;
+							alert.peer_id = dds_alert.peer_id;
+							alert.sequence_number =
+								dds_alert.sequence_number;
+							alert.alert_timestamp_ms =
+								dds_alert.alert_timestamp_ms;
+							alert.self_state_timestamp_ms =
+								dds_alert.self_state_timestamp_ms;
+							alert.peer_state_timestamp_ms =
+								dds_alert.peer_state_timestamp_ms;
+							alert.active =
+								dds_alert.active != 0;
+							alert.risk_level = risk_level;
+							alert.tcpa_s = dds_alert.tcpa_s;
+							alert.dcpa_3d_m =
+								dds_alert.dcpa_3d_m;
+							alert.horizontal_separation_m =
+								dds_alert.horizontal_separation_m;
+							alert.vertical_separation_m =
+								dds_alert.vertical_separation_m;
+
+							owner->last_collision_alert_sequences[
+								alert.peer_id] =
+								alert.sequence_number;
+
+								owner->latest_collision_alerts[
+									alert.peer_id] = alert;
+						}
+					}
+
+					alert_reader->return_loan(
 						data_values,
 						sample_infos);
 				}
@@ -343,6 +540,9 @@ namespace multi_uav
 			// AVOIDANCE_COMMAND Topic.
 			DDS::Topic* avoidance_command_topic = nullptr;
 
+			// COLLISION_ALERT Topic。
+			DDS::Topic* collision_alert_topic = nullptr;
+
 			// DDS Publisher / Subscriber。
 			DDS::Publisher* publisher = nullptr;
 			DDS::Subscriber* subscriber = nullptr;
@@ -354,8 +554,14 @@ namespace multi_uav
 			// Generic DataWriter owned by the Publisher.
 			DDS::DataWriter* avoidance_command_datawriter = nullptr;
 
+			// COLLISION_ALERT 通用 DataWriter。
+			DDS::DataWriter* collision_alert_datawriter = nullptr;
+
 			// AVOIDANCE_COMMAND 通用 DataReader。
 			DDS::DataReader* avoidance_command_datareader = nullptr;
+
+			// COLLISION_ALERT 通用 DataReader。
+			DDS::DataReader* collision_alert_datareader = nullptr;
 
 			// UavState 专用 Writer / Reader。
 			::UavStateDataWriter* state_writer = nullptr;
@@ -364,8 +570,14 @@ namespace multi_uav
 			// Typed writer generated from AvoidanceCommand.idl.
 			::AvoidanceCommandDataWriter* avoidance_command_writer = nullptr;
 
+			// 由 CollisionAlert.idl 生成的强类型 DataWriter。
+			::CollisionAlertDataWriter* collision_alert_writer = nullptr;
+
 			// 由 AvoidanceCommand.idl 生成的强类型 DataReader。
 			::AvoidanceCommandDataReader* avoidance_command_reader = nullptr;
+
+			// 由 CollisionAlert.idl 生成的强类型 DataReader。
+			::CollisionAlertDataReader* collision_alert_reader = nullptr;
 
 			// 当前节点的无人机编号。
 			core::UavId local_uav_id = 0;
@@ -373,12 +585,35 @@ namespace multi_uav
 			// 当前通信服务是否已经启动。
 			bool running = false;
 
+			// 保证 UAV_STATE 回调完成后才能销毁对应 DataReader。
+			std::mutex state_callback_mutex;
+
+			// stop() 开始后拒绝新的 UAV_STATE 回调继续读取数据。
+			bool state_callbacks_stopping = false;
+
 			// 接收队列锁。
 			std::mutex queue_mutex;
 
 			// ZRDDS Listener 收到的状态队列。
 			std::map<core::UavId, core::UavState> latest_received_states;
 			std::map<core::UavId, core::TimestampMs> last_received_timestamps;
+
+			// 保证 COLLISION_ALERT 回调完成后才能销毁 DataReader。
+			std::mutex collision_alert_callback_mutex;
+
+			// stop() 开始后拒绝新的碰撞告警回调访问 Reader。
+			bool collision_alert_callbacks_stopping = false;
+
+			// COLLISION_ALERT 接收缓存。
+			std::mutex collision_alert_mutex;
+
+			// 每个 peer_id 当前尚未被上层取走的最新告警。
+			std::map<core::UavId, core::CollisionAlert>
+				latest_collision_alerts;
+
+			// 每个 peer_id 已接收的最大序列号，用于拒绝重复和乱序告警。
+			std::map<core::UavId, std::uint64_t>
+				last_collision_alert_sequences;
 
 			// 保护避障指令接收缓存。
 			std::mutex avoidance_command_mutex;
@@ -398,11 +633,15 @@ namespace multi_uav
 			// Listener 必须在 DataReader 生命周期内保持有效。
 			Listener listener;
 
+			// COLLISION_ALERT DataReader 使用的监听器。
+			CollisionAlertListener collision_alert_listener;
+
 			// AVOIDANCE_COMMAND DataReader 使用的监听器。
 			AvoidanceCommandListener avoidance_command_listener;
 
 			Impl()
 				: listener(this),
+				collision_alert_listener(this),
 				avoidance_command_listener(this)
 			{
 			}
@@ -418,8 +657,89 @@ namespace multi_uav
 			 */
 			void cleanup()
 			{
+				// 等待正在执行的 UAV_STATE 回调结束，并阻止新的回调读取 Reader。
+				{
+					std::lock_guard<std::mutex> callback_lock(
+						state_callback_mutex);
+
+					state_callbacks_stopping = true;
+				}
+
+				// 设置停止标记，并等待已经进入的回调完成。
+				{
+					std::lock_guard<std::mutex> callback_lock(
+						collision_alert_callback_mutex);
+
+					collision_alert_callbacks_stopping = true;
+				}
+
 				if (participant != nullptr)
 				{
+					// 删除 DDS 实体前先解除所有 Reader Listener，
+					// 防止异步回调与资源销毁同时发生。
+					if (datareader != nullptr)
+					{
+						datareader->set_listener(
+							nullptr,
+							DDS::STATUS_MASK_NONE);
+					}
+
+					if (avoidance_command_datareader != nullptr)
+					{
+						avoidance_command_datareader->set_listener(
+							nullptr,
+							DDS::STATUS_MASK_NONE);
+					}
+
+					if (collision_alert_datareader != nullptr)
+					{
+						collision_alert_datareader->set_listener(
+							nullptr,
+							DDS::STATUS_MASK_NONE);
+					}
+
+					DDS::ReturnCode_t delete_result;
+
+					// 按照创建顺序的反序，逐个删除 DataReader。
+					if (subscriber != nullptr &&
+						collision_alert_datareader != nullptr)
+					{
+						delete_result = subscriber->delete_datareader(
+							collision_alert_datareader);
+
+						if (delete_result == DDS::RETCODE_OK)
+						{
+							collision_alert_datareader = nullptr;
+							collision_alert_reader = nullptr;
+						}
+					}
+
+					if (subscriber != nullptr &&
+						avoidance_command_datareader != nullptr)
+					{
+						delete_result = subscriber->delete_datareader(
+							avoidance_command_datareader);
+
+						if (delete_result == DDS::RETCODE_OK)
+						{
+							avoidance_command_datareader = nullptr;
+							avoidance_command_reader = nullptr;
+						}
+					}
+
+					if (subscriber != nullptr &&
+						datareader != nullptr)
+					{
+						delete_result = subscriber->delete_datareader(
+							datareader);
+
+						if (delete_result == DDS::RETCODE_OK)
+						{
+							datareader = nullptr;
+							state_reader = nullptr;
+						}
+					}
+
 					participant->delete_contained_entities();
 
 					if (factory != nullptr)
@@ -443,6 +763,11 @@ namespace multi_uav
 				avoidance_command_writer = nullptr;
 				avoidance_command_datareader = nullptr;
 				avoidance_command_reader = nullptr;
+				collision_alert_topic = nullptr;
+				collision_alert_datawriter = nullptr;
+				collision_alert_writer = nullptr;
+				collision_alert_datareader = nullptr;
+				collision_alert_reader = nullptr;
 
 				running = false;
 				local_uav_id = 0;
@@ -453,6 +778,15 @@ namespace multi_uav
 
 					latest_received_states.clear();
 					last_received_timestamps.clear();
+				}
+
+				// 清空 COLLISION_ALERT 接收缓存和序列号基线。
+				{
+					std::lock_guard<std::mutex> alert_lock(
+						collision_alert_mutex);
+
+					latest_collision_alerts.clear();
+					last_collision_alert_sequences.clear();
 				}
 
 				// 清空 AVOIDANCE_COMMAND 接收缓存。
@@ -511,6 +845,20 @@ namespace multi_uav
 			if (impl_->running)
 			{
 				return false;
+			}
+
+			{
+				std::lock_guard<std::mutex> callback_lock(
+					impl_->collision_alert_callback_mutex);
+
+				impl_->collision_alert_callbacks_stopping = false;
+			}
+
+			{
+				std::lock_guard<std::mutex> callback_lock(
+					impl_->state_callback_mutex);
+
+				impl_->state_callbacks_stopping = false;
 			}
 
 			impl_->local_uav_id = local_uav_id;
@@ -585,6 +933,29 @@ namespace multi_uav
 				return false;
 			}
 
+			// 注册 CollisionAlert DDS 类型。
+			const DDS::Char* collision_alert_type_name =
+				::CollisionAlertTypeSupport::get_instance()
+				->get_type_name();
+
+			if (collision_alert_type_name == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			rtn =
+				::CollisionAlertTypeSupport::get_instance()
+				->register_type(
+					impl_->participant,
+					collision_alert_type_name);
+
+			if (rtn != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
 			// 3. 创建 UAV_STATE Topic。
 			impl_->topic =
 				impl_->participant->create_topic(
@@ -610,6 +981,21 @@ namespace multi_uav
 					DDS::STATUS_MASK_NONE);
 
 			if (impl_->avoidance_command_topic == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 创建 COLLISION_ALERT Topic。
+			impl_->collision_alert_topic =
+				impl_->participant->create_topic(
+					kCollisionAlertTopic,
+					collision_alert_type_name,
+					DDS::TOPIC_QOS_DEFAULT,
+					nullptr,
+					DDS::STATUS_MASK_NONE);
+
+			if (impl_->collision_alert_topic == nullptr)
 			{
 				impl_->cleanup();
 				return false;
@@ -727,6 +1113,62 @@ namespace multi_uav
 				return false;
 			}
 
+			// 配置 COLLISION_ALERT DataWriter QoS。
+			DDS::DataWriterQos collision_alert_writer_qos;
+
+			if (impl_->publisher->get_default_datawriter_qos(
+				collision_alert_writer_qos) != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 告警和解除消息都必须可靠送达。
+			collision_alert_writer_qos.reliability.kind =
+				DDS::RELIABLE_RELIABILITY_QOS;
+
+			// 每个 self_id、peer_id 实例只保留最新告警。
+			collision_alert_writer_qos.history.kind =
+				DDS::KEEP_LAST_HISTORY_QOS;
+			collision_alert_writer_qos.history.depth = 1;
+
+			// 持续告警超过三个更新周期未更新时触发 Deadline。
+			collision_alert_writer_qos.deadline.period =
+				durationFromMs(kCollisionAlertDeadlineMs);
+
+			// 旧告警超过有效期后由 DDS 淘汰。
+			collision_alert_writer_qos.lifespan.duration =
+				durationFromMs(kCollisionAlertLifespanMs);
+
+			// 使用自动活性检测发布节点是否失联。
+			collision_alert_writer_qos.liveliness.kind =
+				DDS::AUTOMATIC_LIVELINESS_QOS;
+			collision_alert_writer_qos.liveliness.lease_duration =
+				durationFromMs(kCollisionAlertLivelinessLeaseMs);
+
+			impl_->collision_alert_datawriter =
+				impl_->publisher->create_datawriter(
+					impl_->collision_alert_topic,
+					collision_alert_writer_qos,
+					nullptr,
+					DDS::STATUS_MASK_NONE);
+
+			if (impl_->collision_alert_datawriter == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			impl_->collision_alert_writer =
+				dynamic_cast<::CollisionAlertDataWriter*>(
+					impl_->collision_alert_datawriter);
+
+			if (impl_->collision_alert_writer == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
 			// 6. 创建 Subscriber。
 			impl_->subscriber =
 				impl_->participant->create_subscriber(
@@ -751,11 +1193,11 @@ namespace multi_uav
 			}
 
 			/*
- * Reader 与 UAV_STATE Writer 使用兼容的 QoS。
- * Reliability、History、Deadline 和 Liveliness 与 Writer 保持一致。
- */
+             * Reader 与 UAV_STATE Writer 使用兼容的 QoS。
+             * Reliability、History、Deadline 和 Liveliness 与 Writer 保持一致。
+             */
 
- // BEST_EFFORT：与 Writer 的可靠性策略一致。
+            // BEST_EFFORT：与 Writer 的可靠性策略一致。
 			reader_qos.reliability.kind =
 				DDS::BEST_EFFORT_RELIABILITY_QOS;
 
@@ -828,6 +1270,58 @@ namespace multi_uav
 					impl_->avoidance_command_datareader);
 
 			if (impl_->avoidance_command_reader == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 配置 COLLISION_ALERT DataReader QoS。
+			DDS::DataReaderQos collision_alert_reader_qos;
+
+			if (impl_->subscriber->get_default_datareader_qos(
+				collision_alert_reader_qos) != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 与 Writer 保持可靠性兼容。
+			collision_alert_reader_qos.reliability.kind =
+				DDS::RELIABLE_RELIABILITY_QOS;
+
+			// 每个告警实例只保留最新样本。
+			collision_alert_reader_qos.history.kind =
+				DDS::KEEP_LAST_HISTORY_QOS;
+			collision_alert_reader_qos.history.depth = 1;
+
+			// 与 Writer 使用相同的 Deadline。
+			collision_alert_reader_qos.deadline.period =
+				durationFromMs(kCollisionAlertDeadlineMs);
+
+			// 与 Writer 使用相同的活性策略和租约。
+			collision_alert_reader_qos.liveliness.kind =
+				DDS::AUTOMATIC_LIVELINESS_QOS;
+			collision_alert_reader_qos.liveliness.lease_duration =
+				durationFromMs(kCollisionAlertLivelinessLeaseMs);
+
+			impl_->collision_alert_datareader =
+				impl_->subscriber->create_datareader(
+					impl_->collision_alert_topic,
+					collision_alert_reader_qos,
+					&impl_->collision_alert_listener,
+					DDS::DATA_AVAILABLE_STATUS);
+
+			if (impl_->collision_alert_datareader == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			impl_->collision_alert_reader =
+				dynamic_cast<::CollisionAlertDataReader*>(
+					impl_->collision_alert_datareader);
+
+			if (impl_->collision_alert_reader == nullptr)
 			{
 				impl_->cleanup();
 				return false;
@@ -944,13 +1438,127 @@ namespace multi_uav
 		}
 
 		/**
+         * @brief 通过 ZRDDS 发布碰撞告警。
+         */
+		bool ZrddsCommunication::publishCollisionAlert(
+			const core::CollisionAlert& alert)
+		{
+			std::lock_guard<std::mutex> lifecycle_lock(
+				impl_->lifecycle_mutex);
+
+			if (!impl_->running ||
+				impl_->collision_alert_writer == nullptr)
+			{
+				return false;
+			}
+
+			// 只能发布以当前节点为 self_id 的合法告警。
+			if (alert.self_id == 0 ||
+				alert.peer_id == 0 ||
+				alert.self_id != impl_->local_uav_id ||
+				alert.self_id == alert.peer_id)
+			{
+				return false;
+			}
+
+			::CollisionRiskLevel dds_risk_level;
+
+			switch (alert.risk_level)
+			{
+			case core::CollisionRiskLevel::NONE:
+				dds_risk_level = COLLISION_RISK_NONE;
+				break;
+
+			case core::CollisionRiskLevel::WARNING:
+				dds_risk_level = COLLISION_RISK_WARNING;
+				break;
+
+			case core::CollisionRiskLevel::CRITICAL:
+				dds_risk_level = COLLISION_RISK_CRITICAL;
+				break;
+
+			default:
+				return false;
+			}
+
+			// active 与风险等级必须保持一致。
+			if ((!alert.active &&
+				alert.risk_level !=
+				core::CollisionRiskLevel::NONE) ||
+				(alert.active &&
+					alert.risk_level ==
+					core::CollisionRiskLevel::NONE))
+			{
+				return false;
+			}
+
+			::CollisionAlert sample;
+
+			sample.self_id = alert.self_id;
+			sample.peer_id = alert.peer_id;
+			sample.sequence_number = alert.sequence_number;
+			sample.alert_timestamp_ms =
+				alert.alert_timestamp_ms;
+			sample.self_state_timestamp_ms =
+				alert.self_state_timestamp_ms;
+			sample.peer_state_timestamp_ms =
+				alert.peer_state_timestamp_ms;
+			sample.active = alert.active;
+			sample.risk_level = dds_risk_level;
+			sample.tcpa_s = alert.tcpa_s;
+			sample.dcpa_3d_m = alert.dcpa_3d_m;
+			sample.horizontal_separation_m =
+				alert.horizontal_separation_m;
+			sample.vertical_separation_m =
+				alert.vertical_separation_m;
+
+			const DDS::ReturnCode_t rtn =
+				impl_->collision_alert_writer->write(
+					sample,
+					DDS::HANDLE_NIL_NATIVE);
+
+			return rtn == DDS::RETCODE_OK;
+		}
+
+		/**
+         * @brief 取出本节点尚未处理的最新碰撞告警。
+         */
+		std::vector<core::CollisionAlert>
+			ZrddsCommunication::takeReceivedCollisionAlerts()
+		{
+			std::vector<core::CollisionAlert> result;
+
+			if (impl_ == nullptr)
+			{
+				return result;
+			}
+
+			std::lock_guard<std::mutex> lock(
+				impl_->collision_alert_mutex);
+
+			result.reserve(
+				impl_->latest_collision_alerts.size());
+
+			for (const auto& entry :
+				impl_->latest_collision_alerts)
+			{
+				result.push_back(entry.second);
+			}
+
+			// 只清空待处理告警，保留序列号高水位以拒绝旧消息。
+			impl_->latest_collision_alerts.clear();
+
+			return result;
+		}
+
+		/**
 		 * @brief 发布避障控制指令。
 		 *
 		 * 当前尚未接入 AVOIDANCE_COMMAND。
 		 */
 		 /**
-  * @brief 通过 ZRDDS 发布避障速度指令。
-  */
+          * @brief 通过 ZRDDS 发布避障速度指令。
+          */
 		bool ZrddsCommunication::publishAvoidanceCommand(
 			const core::AvoidanceCommand& command)
 		{

@@ -75,6 +75,20 @@ namespace
 			return std::vector<core::UavState>();
 		}
 
+		bool publishCollisionAlert(
+			const core::CollisionAlert&) override
+		{
+			++publish_collision_alert_calls;
+			return false;
+		}
+
+		std::vector<core::CollisionAlert>
+			takeReceivedCollisionAlerts() override
+		{
+			++take_collision_alert_calls;
+			return std::vector<core::CollisionAlert>();
+		}
+
 		bool publishAvoidanceCommand(
 			const core::AvoidanceCommand& command) override
 		{
@@ -101,6 +115,8 @@ namespace
 		int take_command_calls = 0;
 		core::AvoidanceCommand last_command;
 		const core::AvoidanceCommand* last_command_address = nullptr;
+		int publish_collision_alert_calls = 0;
+		int take_collision_alert_calls = 0;
 	};
 }
 
@@ -126,6 +142,8 @@ int main()
 			communication.stop_calls == 0 &&
 			communication.publish_state_calls == 0 &&
 			communication.take_state_calls == 0 &&
+			communication.publish_collision_alert_calls == 0 &&
+			communication.take_collision_alert_calls == 0 &&
 			communication.take_command_calls == 0,
 			"sink does not invoke unrelated communication operations") && ok;
 	}

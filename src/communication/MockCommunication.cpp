@@ -81,6 +81,12 @@ namespace multi_uav
 			std::lock_guard<std::mutex> queue_lock(queue_mutex_);
 			received_states_.clear();
 
+			std::lock_guard<std::mutex> alert_lock(
+				collision_alert_mutex_);
+
+			latest_collision_alerts_.clear();
+			last_collision_alert_sequences_.clear();
+
 			std::lock_guard<std::mutex> command_lock(command_mutex_);
 
 			latest_avoidance_command_ = core::AvoidanceCommand();
@@ -124,6 +130,71 @@ namespace multi_uav
 
 			// swap 可以取出全部消息，并同时清空内部接收队列。
 			result.swap(received_states_);
+
+			return result;
+		}
+
+		bool MockCommunication::publishCollisionAlert(
+			const core::CollisionAlert& alert)
+		{
+			std::lock_guard<std::mutex> lock(bus_mutex_);
+
+			if (!running_ ||
+				alert.self_id == 0 ||
+				alert.peer_id == 0 ||
+				alert.self_id != local_uav_id_ ||
+				alert.self_id == alert.peer_id)
+			{
+				return false;
+			}
+
+			if (alert.risk_level != core::CollisionRiskLevel::NONE &&
+				alert.risk_level != core::CollisionRiskLevel::WARNING &&
+				alert.risk_level != core::CollisionRiskLevel::CRITICAL)
+			{
+				return false;
+			}
+
+			// 活动告警必须具有风险等级，解除告警必须为 NONE。
+			if ((!alert.active &&
+				alert.risk_level != core::CollisionRiskLevel::NONE) ||
+				(alert.active &&
+					alert.risk_level == core::CollisionRiskLevel::NONE))
+			{
+				return false;
+			}
+
+			for (MockCommunication* node : nodes_)
+			{
+				if (node != nullptr &&
+					node->running_ &&
+					node->local_uav_id_ == alert.self_id)
+				{
+					node->enqueueCollisionAlert(alert);
+				}
+			}
+
+			// 与 DDS Writer 保持一致：写入成功不要求提前存在业务消费者。
+			return true;
+		}
+
+		std::vector<core::CollisionAlert>
+			MockCommunication::takeReceivedCollisionAlerts()
+		{
+			std::vector<core::CollisionAlert> result;
+
+			std::lock_guard<std::mutex> lock(
+				collision_alert_mutex_);
+
+			result.reserve(latest_collision_alerts_.size());
+
+			for (const auto& entry : latest_collision_alerts_)
+			{
+				result.push_back(entry.second);
+			}
+
+			// 清空待处理告警，但保留序号基准以拒绝延迟旧消息。
+			latest_collision_alerts_.clear();
 
 			return result;
 		}
@@ -174,6 +245,27 @@ namespace multi_uav
 		{
 			std::lock_guard<std::mutex> lock(queue_mutex_);
 			received_states_.push_back(state);
+		}
+
+		void MockCommunication::enqueueCollisionAlert(
+			const core::CollisionAlert& alert)
+		{
+			std::lock_guard<std::mutex> lock(
+				collision_alert_mutex_);
+
+			auto last_sequence =
+				last_collision_alert_sequences_.find(alert.peer_id);
+
+			if (last_sequence ==
+				last_collision_alert_sequences_.end() ||
+				alert.sequence_number > last_sequence->second)
+			{
+				last_collision_alert_sequences_[alert.peer_id] =
+					alert.sequence_number;
+
+				latest_collision_alerts_[alert.peer_id] =
+					alert;
+			}
 		}
 
 		void MockCommunication::enqueueAvoidanceCommand(

@@ -63,6 +63,20 @@ namespace multi_uav
 				takeReceivedStates() override;
 
 			/**
+             * @brief 通过 ZRDDS 发布碰撞告警。
+             */
+			bool publishCollisionAlert(
+				const core::CollisionAlert& alert) override;
+
+			/**
+			 * @brief 取出当前节点收到的最新碰撞告警。
+			 *
+			 * 每个 peer_id 最多返回一条最新告警。
+			 */
+			std::vector<core::CollisionAlert>
+				takeReceivedCollisionAlerts() override;
+
+			/**
 			 * @brief 发布避障控制指令。
 			 *
 			 * 当前阶段暂未接入 AVOIDANCE_COMMAND DDS Topic。

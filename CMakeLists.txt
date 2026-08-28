@@ -109,6 +109,8 @@ if(ENABLE_ZRDDS)
         dds/generated/UavStateTypeSupport.cpp
 		dds/generated/AvoidanceCommand.cpp
         dds/generated/AvoidanceCommandTypeSupport.cpp
+		dds/generated/CollisionAlert.cpp
+        dds/generated/CollisionAlertTypeSupport.cpp
     )
 
     # The currently installed package is Windows x64 with VS2015 libraries.
@@ -643,6 +645,24 @@ if(BUILD_TESTING)
         COMMAND mock_communication_command_tests
     )
 
+    # Mock 通信层的碰撞告警发布、去重和接收测试。
+    add_executable(
+        mock_communication_collision_alert_tests
+        tests/MockCommunicationCollisionAlertTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_include_directories(
+        mock_communication_collision_alert_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME mock_communication_collision_alert_tests
+        COMMAND mock_communication_collision_alert_tests
+    )
+
 	if(ENABLE_ZRDDS)
         add_executable(
             zrdds_communication_integration_tests
@@ -652,6 +672,8 @@ if(BUILD_TESTING)
             dds/generated/UavStateTypeSupport.cpp
 			dds/generated/AvoidanceCommand.cpp
             dds/generated/AvoidanceCommandTypeSupport.cpp
+			dds/generated/CollisionAlert.cpp
+            dds/generated/CollisionAlertTypeSupport.cpp
         )
 
         target_include_directories(
@@ -697,6 +719,8 @@ if(BUILD_TESTING)
             dds/generated/UavStateTypeSupport.cpp
             dds/generated/AvoidanceCommand.cpp
             dds/generated/AvoidanceCommandTypeSupport.cpp
+			dds/generated/CollisionAlert.cpp
+            dds/generated/CollisionAlertTypeSupport.cpp
 	    )
         target_include_directories(
             test_avoidance_zrdds_input_integration

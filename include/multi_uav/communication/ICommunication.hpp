@@ -65,6 +65,30 @@ namespace multi_uav
 			virtual std::vector<core::UavState> takeReceivedStates() = 0;
 
 			/**
+             * @brief 发布本机生成的碰撞告警。
+             *
+             * self_id 必须是当前通信节点的无人机编号，
+             * peer_id 表示与本机存在潜在冲突的无人机。
+             *
+             * @param alert 要发布的碰撞告警。
+             * @return 发布成功返回 true，否则返回 false。
+             */
+			virtual bool publishCollisionAlert(
+				const core::CollisionAlert& alert
+			) = 0;
+
+			/**
+			 * @brief 取出本节点尚未处理的最新碰撞告警。
+			 *
+			 * 每个 peer_id 最多返回一条最新告警。
+			 * 成功取出后清空待处理集合，但保留乱序判断基准。
+			 *
+			 * @return 本节点收到的最新碰撞告警集合。
+			 */
+			virtual std::vector<core::CollisionAlert>
+				takeReceivedCollisionAlerts() = 0;
+
+			/**
 			 * @brief 发布本机生成的避障控制指令。
 			 *
 			 * @param command 避障模块计算得到的期望速度指令。
