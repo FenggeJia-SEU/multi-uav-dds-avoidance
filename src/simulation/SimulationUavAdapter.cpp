@@ -18,12 +18,14 @@ namespace multi_uav
 					std::isfinite(velocity.up_mps);
 			}
 
-			core::AvoidanceCommand stoppedCommand(
+			core::AvoidanceCommand commandFromState(
 				const core::UavState& state)
 			{
 				core::AvoidanceCommand command;
 				command.uav_id = state.uav_id;
 				command.timestamp_ms = state.timestamp_ms;
+				command.active = false;
+				command.desired_velocity = state.velocity;
 				return command;
 			}
 
@@ -32,7 +34,7 @@ namespace multi_uav
 		SimulationUavAdapter::SimulationUavAdapter(
 			KinematicSimulator& simulator)
 			: simulator_(simulator),
-			latest_command_(stoppedCommand(simulator.state()))
+			latest_command_(commandFromState(simulator.state()))
 		{
 		}
 
@@ -60,7 +62,7 @@ namespace multi_uav
 			try
 			{
 				simulator_.reset(state);
-				latest_command_ = stoppedCommand(state);
+				latest_command_ = commandFromState(state);
 				return true;
 			}
 			catch (const std::exception&)

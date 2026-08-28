@@ -58,6 +58,31 @@ namespace
 			nearlyEqual(simulator.state().position.east_m, 0.0);
 	}
 
+	bool testInitialVelocityContinuesWithoutCommand()
+	{
+		core::UavState initial = makeState(14, 8000);
+		initial.position.east_m = 1.0;
+		initial.position.north_m = 2.0;
+		initial.position.up_m = 3.0;
+		initial.velocity.east_mps = 2.0;
+		initial.velocity.north_mps = -1.0;
+		initial.velocity.up_mps = 0.5;
+
+		simulation::KinematicSimulator simulator(
+			initial,
+			simulation::KinematicSimulatorConfig(100, 10.0));
+		simulation::SimulationUavAdapter adapter(simulator);
+
+		return adapter.step() &&
+			simulator.state().timestamp_ms == 8100 &&
+			nearlyEqual(simulator.state().position.east_m, 1.2) &&
+			nearlyEqual(simulator.state().position.north_m, 1.9) &&
+			nearlyEqual(simulator.state().position.up_m, 3.05) &&
+			nearlyEqual(simulator.state().velocity.east_mps, 2.0) &&
+			nearlyEqual(simulator.state().velocity.north_mps, -1.0) &&
+			nearlyEqual(simulator.state().velocity.up_mps, 0.5);
+	}
+
 	bool testInactiveCommandStillExecutesDesiredVelocity()
 	{
 		simulation::KinematicSimulator simulator(
@@ -152,13 +177,22 @@ namespace
 
 		core::UavState reset_state = makeState(13, 7000);
 		reset_state.position.east_m = 5.0;
+		reset_state.position.north_m = 1.0;
+		reset_state.position.up_m = 2.0;
+		reset_state.velocity.east_mps = -2.0;
+		reset_state.velocity.north_mps = 1.0;
+		reset_state.velocity.up_mps = 0.5;
 
 		return adapter.reset(reset_state) &&
 			adapter.step() &&
 			simulator.state().uav_id == 13 &&
 			simulator.state().timestamp_ms == 7100 &&
-			nearlyEqual(simulator.state().position.east_m, 5.0) &&
-			nearlyEqual(simulator.state().velocity.east_mps, 0.0);
+			nearlyEqual(simulator.state().position.east_m, 4.8) &&
+			nearlyEqual(simulator.state().position.north_m, 1.1) &&
+			nearlyEqual(simulator.state().position.up_m, 2.05) &&
+			nearlyEqual(simulator.state().velocity.east_mps, -2.0) &&
+			nearlyEqual(simulator.state().velocity.north_mps, 1.0) &&
+			nearlyEqual(simulator.state().velocity.up_mps, 0.5);
 	}
 
 	int fail(const char* name)
@@ -174,6 +208,10 @@ int main()
 	if (!testApplyCommandDoesNotAdvanceTime())
 	{
 		return fail("applyCommand does not advance simulation time");
+	}
+	if (!testInitialVelocityContinuesWithoutCommand())
+	{
+		return fail("initial velocity continues without a command");
 	}
 	if (!testInactiveCommandStillExecutesDesiredVelocity())
 	{
