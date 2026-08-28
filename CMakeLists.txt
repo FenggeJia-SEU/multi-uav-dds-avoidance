@@ -612,7 +612,24 @@ if(BUILD_TESTING)
         NAME kinematic_simulator_tests
         COMMAND kinematic_simulator_tests
     )
+	    # Simulation platform adapter contract tests.
+    add_executable(
+        simulation_uav_adapter_tests
+        tests/SimulationUavAdapterTests.cpp
+        src/simulation/SimulationUavAdapter.cpp
+        src/simulation/KinematicSimulator.cpp
+    )
 
+    target_include_directories(
+        simulation_uav_adapter_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME simulation_uav_adapter_tests
+        COMMAND simulation_uav_adapter_tests
+    )
     # Test-only application-to-simulator command integration.
     add_executable(
         test_avoidance_simulation_integration
