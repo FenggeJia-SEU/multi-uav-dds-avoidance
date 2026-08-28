@@ -33,9 +33,37 @@ namespace
 
 	// 项目统一 UAV_STATE Topic。
 	const char* const kUavStateTopic = "UAV_STATE";
-
 	// Project-wide DDS Topic for avoidance velocity commands.
 	const char* const kAvoidanceCommandTopic = "AVOIDANCE_COMMAND";
+
+	// UAV_STATE normal update period is 100 ms (10 Hz).
+	const int kUavStateUpdatePeriodMs = 100;
+
+	// Trigger Deadline anomaly after about 3 normal update periods
+	// without a new state.
+	const int kUavStateDeadlineMs =
+		3 * kUavStateUpdatePeriodMs;
+
+	// States older than about 5 normal update periods are considered expired.
+	const int kUavStateLifespanMs =
+		5 * kUavStateUpdatePeriodMs;
+
+	// Consider Writer liveliness lost after about 15 normal update periods
+	// without confirmed liveliness.
+	const int kUavStateLivelinessLeaseMs =
+		15 * kUavStateUpdatePeriodMs;
+
+	/**
+	 * @brief Convert milliseconds to DDS Duration_t.
+	 */
+	DDS::Duration_t durationFromMs(int milliseconds)
+	{
+		DDS::Duration_t duration;
+		duration.sec = milliseconds / 1000;
+		duration.nanosec =
+			(milliseconds % 1000) * 1000000;
+		return duration;
+	}
 }
 
 namespace multi_uav
@@ -603,11 +631,43 @@ namespace multi_uav
 			// 5. 创建 UavState DataWriter。
 			DDS::DataWriterQos writer_qos;
 
-			impl_->publisher->get_default_datawriter_qos(
-				writer_qos);
+			if (impl_->publisher->get_default_datawriter_qos(
+				writer_qos) != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
 
-			// UAV_STATE 当前先采用 KEEP_LAST(1)。
+			/*
+ * UAV_STATE 是 10 Hz（100 ms）周期更新的实时状态数据。
+ * 避碰业务更关心最新状态，而不是补发已经过时的旧状态。
+ */
+
+ // BEST_EFFORT：优先保证状态实时性，不要求可靠重传旧状态。
+			writer_qos.reliability.kind =
+				DDS::BEST_EFFORT_RELIABILITY_QOS;
+
+			// KEEP_LAST(1)：只保留最新一条 UAV_STATE，避免旧状态积压。
+			writer_qos.history.kind =
+				DDS::KEEP_LAST_HISTORY_QOS;
 			writer_qos.history.depth = 1;
+
+			// Deadline = 300 ms：正常周期为 100 ms，
+			// 连续约 3 个周期没有更新时认为状态流时序异常。
+			writer_qos.deadline.period =
+				durationFromMs(kUavStateDeadlineMs);
+
+			// Lifespan = 500 ms：超过约 5 个周期的状态已经过旧，
+			// 不再继续作为实时避碰计算输入。
+			writer_qos.lifespan.duration =
+				durationFromMs(kUavStateLifespanMs);
+
+			// AUTOMATIC Liveliness：由 DDS 自动维护 Writer 活性。
+			// Lease = 1500 ms：长时间无法确认活性时判定 Writer 失活。
+			writer_qos.liveliness.kind =
+				DDS::AUTOMATIC_LIVELINESS_QOS;
+			writer_qos.liveliness.lease_duration =
+				durationFromMs(kUavStateLivelinessLeaseMs);
 
 			impl_->datawriter =
 				impl_->publisher->create_datawriter(
@@ -683,11 +743,37 @@ namespace multi_uav
 			// 7. 创建 UavState DataReader。
 			DDS::DataReaderQos reader_qos;
 
-			impl_->subscriber->get_default_datareader_qos(
-				reader_qos);
+			if (impl_->subscriber->get_default_datareader_qos(
+				reader_qos) != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
 
-			// 与 Writer 保持一致。
+			/*
+ * Reader 与 UAV_STATE Writer 使用兼容的 QoS。
+ * Reliability、History、Deadline 和 Liveliness 与 Writer 保持一致。
+ */
+
+ // BEST_EFFORT：与 Writer 的可靠性策略一致。
+			reader_qos.reliability.kind =
+				DDS::BEST_EFFORT_RELIABILITY_QOS;
+
+			// KEEP_LAST(1)：业务层只需要最新无人机状态。
+			reader_qos.history.kind =
+				DDS::KEEP_LAST_HISTORY_QOS;
 			reader_qos.history.depth = 1;
+
+			// Deadline = 300 ms：用于检测 UAV_STATE 是否长时间未更新。
+			reader_qos.deadline.period =
+				durationFromMs(kUavStateDeadlineMs);
+
+			// AUTOMATIC Liveliness + 1500 ms Lease：
+			// 由 DDS 自动检测 Writer 的活性变化。
+			reader_qos.liveliness.kind =
+				DDS::AUTOMATIC_LIVELINESS_QOS;
+			reader_qos.liveliness.lease_duration =
+				durationFromMs(kUavStateLivelinessLeaseMs);
 
 			impl_->datareader =
 				impl_->subscriber->create_datareader(
