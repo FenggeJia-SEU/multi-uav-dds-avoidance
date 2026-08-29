@@ -1,0 +1,62 @@
+/**
+ * @brief Mission lifecycle control type.
+ *
+ * MISSION_COMMAND controls mission lifecycle only.
+ * It does not carry avoidance velocity or waypoint data.
+ */
+enum MissionCommandType
+{
+	MISSION_COMMAND_NONE,
+	MISSION_COMMAND_START,
+	MISSION_COMMAND_PAUSE,
+	MISSION_COMMAND_RESUME,
+	MISSION_COMMAND_ABORT,
+	MISSION_COMMAND_RETURN_HOME
+};
+
+/**
+ * @brief Mission lifecycle command published by the leader node.
+ *
+ * Receiver semantics:
+ * 1. target_uav_id equal to zero represents a broadcast command.
+ * 2. A non-zero target_uav_id addresses one UAV.
+ * 3. sequence_number increases globally during one publisher session.
+ * 4. Duplicate, out-of-order and expired commands are rejected.
+ * 5. command_type equal to MISSION_COMMAND_NONE is invalid.
+ */
+struct MissionCommand
+{
+	/**
+	 * @brief Target UAV identifier.
+	 *
+	 * Zero represents all UAVs. This field is the DDS instance Key.
+	 */
+	unsigned long target_uav_id; //@key
+
+	/**
+	 * @brief Mission identifier.
+	 *
+	 * Zero means that the command is not associated with a valid mission.
+	 */
+	unsigned long long mission_id;
+
+	/**
+	 * @brief Globally increasing sequence number in one publisher session.
+	 */
+	unsigned long long sequence_number;
+
+	/**
+	 * @brief Command generation time in milliseconds.
+	 */
+	unsigned long long timestamp_ms;
+
+	/**
+	 * @brief Command expiration time in milliseconds.
+	 */
+	unsigned long long valid_until_ms;
+
+	/**
+	 * @brief Mission lifecycle operation.
+	 */
+	MissionCommandType command_type;
+};

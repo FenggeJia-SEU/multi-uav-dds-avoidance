@@ -111,6 +111,8 @@ if(ENABLE_ZRDDS)
         dds/generated/AvoidanceCommandTypeSupport.cpp
 		dds/generated/CollisionAlert.cpp
         dds/generated/CollisionAlertTypeSupport.cpp
+	    dds/generated/MissionCommand.cpp
+        dds/generated/MissionCommandTypeSupport.cpp
     )
 
     # The currently installed package is Windows x64 with VS2015 libraries.
@@ -674,6 +676,8 @@ if(BUILD_TESTING)
             dds/generated/AvoidanceCommandTypeSupport.cpp
 			dds/generated/CollisionAlert.cpp
             dds/generated/CollisionAlertTypeSupport.cpp
+			dds/generated/MissionCommand.cpp
+            dds/generated/MissionCommandTypeSupport.cpp
         )
 
         target_include_directories(
@@ -721,6 +725,8 @@ if(BUILD_TESTING)
             dds/generated/AvoidanceCommandTypeSupport.cpp
 			dds/generated/CollisionAlert.cpp
             dds/generated/CollisionAlertTypeSupport.cpp
+	        dds/generated/MissionCommand.cpp
+            dds/generated/MissionCommandTypeSupport.cpp
 	    )
         target_include_directories(
             test_avoidance_zrdds_input_integration
