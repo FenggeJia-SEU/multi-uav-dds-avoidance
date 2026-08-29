@@ -49,6 +49,15 @@ namespace multi_uav
 			std::vector<core::CollisionAlert>
 				takeReceivedCollisionAlerts() override;
 
+			bool publishMissionCommand(
+				const core::MissionCommand& command
+			) override;
+
+			bool takeLatestMissionCommand(
+				core::TimestampMs now_ms,
+				core::MissionCommand& output_command
+			) override;
+
 			bool publishAvoidanceCommand(
 				const core::AvoidanceCommand& command
 			) override;
@@ -68,6 +77,9 @@ namespace multi_uav
              */
 			void enqueueCollisionAlert(
 				const core::CollisionAlert& alert);
+
+			void enqueueMissionCommand(
+				const core::MissionCommand& command);
 
 			void enqueueAvoidanceCommand(
 				const core::AvoidanceCommand& command);
@@ -94,6 +106,18 @@ namespace multi_uav
 			// 每个告警实例最后接受的序号；take 后仍然保留。
 			std::map<core::UavId, std::uint64_t>
 				last_collision_alert_sequences_;
+
+			// 任务指令接收缓存。
+			std::mutex mission_command_mutex_;
+
+			core::MissionCommand latest_mission_command_;
+
+			bool has_pending_mission_command_;
+
+			// 发布会话内已经接收的最大任务指令序号。
+			std::uint64_t last_mission_command_sequence_;
+
+			bool has_mission_command_sequence_;
 
 			std::mutex command_mutex_;
 

@@ -89,6 +89,19 @@ namespace
 			return std::vector<core::CollisionAlert>();
 		}
 
+		bool publishMissionCommand(
+			const core::MissionCommand&) override
+		{
+			return false;
+		}
+
+		bool takeLatestMissionCommand(
+			core::TimestampMs,
+			core::MissionCommand&) override
+		{
+			return false;
+		}
+
 		bool publishAvoidanceCommand(
 			const core::AvoidanceCommand& command) override
 		{

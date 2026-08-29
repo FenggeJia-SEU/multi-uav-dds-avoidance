@@ -31,6 +31,11 @@
 #include "CollisionAlertDataWriter.h"
 #include "CollisionAlertDataReader.h"
 
+#include "MissionCommand.h"
+#include "MissionCommandTypeSupport.h"
+#include "MissionCommandDataWriter.h"
+#include "MissionCommandDataReader.h"
+
 namespace
 {
 	// 当前阶段暂时使用独立的 DDS Domain。
@@ -59,6 +64,15 @@ namespace
 
 	// 项目统一使用的碰撞告警 Topic。
 	const char* const kCollisionAlertTopic = "COLLISION_ALERT";
+
+	// 项目统一使用的任务生命周期控制 Topic。
+	const char* const kMissionCommandTopic = "MISSION_COMMAND";
+
+	// 任务指令最长保留五秒，过期后由 DDS 和应用层共同过滤。
+	const int kMissionCommandLifespanMs = 5000;
+
+	// 五秒内无法确认发布者存活时判定任务指令发布节点失联。
+	const int kMissionCommandLivelinessLeaseMs = 5000;
 
 	// UAV_STATE normal update period is 100 ms (10 Hz).
 	const int kUavStateUpdatePeriodMs = 100;
@@ -423,6 +437,164 @@ namespace multi_uav
 			};
 
 			/**
+             * @brief 接收并缓存适用于本节点的最新任务指令。
+             */
+			struct MissionCommandListener :
+				public DDS::DataReaderListener
+			{
+				Impl* owner;
+
+				explicit MissionCommandListener(Impl* owner_ptr)
+					: owner(owner_ptr)
+				{
+				}
+
+				void on_data_available(
+					DDS::DataReader* reader) override
+				{
+					if (owner == nullptr)
+					{
+						return;
+					}
+
+					// 保证回调结束后才能销毁对应 DataReader。
+					std::lock_guard<std::mutex> callback_lock(
+						owner->mission_command_callback_mutex);
+
+					if (owner->mission_command_callbacks_stopping)
+					{
+						return;
+					}
+
+					::MissionCommandDataReader* command_reader =
+						dynamic_cast<::MissionCommandDataReader*>(
+							reader);
+
+					if (command_reader == nullptr)
+					{
+						return;
+					}
+
+					::MissionCommandSeq data_values;
+					DDS::SampleInfoSeq sample_infos;
+
+					const DDS::ReturnCode_t rtn =
+						command_reader->take(
+							data_values,
+							sample_infos,
+							LENGTH_UNLIMITED,
+							DDS::ANY_SAMPLE_STATE,
+							DDS::ANY_VIEW_STATE,
+							DDS::ANY_INSTANCE_STATE);
+
+					if (rtn != DDS::RETCODE_OK)
+					{
+						return;
+					}
+
+					{
+						std::lock_guard<std::mutex> lock(
+							owner->mission_command_mutex);
+
+						for (unsigned int i = 0;
+							i < sample_infos.length();
+							++i)
+						{
+							if (!sample_infos[i].valid_data)
+							{
+								continue;
+							}
+
+							const ::MissionCommand& dds_command =
+								data_values[i];
+
+							// target_uav_id 为 0 表示广播，
+							// 否则必须明确发送给本机。
+							if (dds_command.target_uav_id != 0 &&
+								dds_command.target_uav_id !=
+								owner->local_uav_id)
+							{
+								continue;
+							}
+
+							if (dds_command.mission_id == 0 ||
+								dds_command.sequence_number == 0 ||
+								dds_command.valid_until_ms <=
+								dds_command.timestamp_ms)
+							{
+								continue;
+							}
+
+							core::MissionCommandType command_type;
+
+							switch (dds_command.command_type)
+							{
+							case MISSION_COMMAND_START:
+								command_type =
+									core::MissionCommandType::START;
+								break;
+
+							case MISSION_COMMAND_PAUSE:
+								command_type =
+									core::MissionCommandType::PAUSE;
+								break;
+
+							case MISSION_COMMAND_RESUME:
+								command_type =
+									core::MissionCommandType::RESUME;
+								break;
+
+							case MISSION_COMMAND_ABORT:
+								command_type =
+									core::MissionCommandType::ABORT;
+								break;
+
+							case MISSION_COMMAND_RETURN_HOME:
+								command_type =
+									core::MissionCommandType::RETURN_HOME;
+								break;
+
+							case MISSION_COMMAND_NONE:
+							default:
+								continue;
+							}
+
+							if (owner->has_mission_command_sequence &&
+								dds_command.sequence_number <=
+								owner->last_mission_command_sequence)
+							{
+								continue;
+							}
+
+							core::MissionCommand command;
+
+							command.target_uav_id =
+								dds_command.target_uav_id;
+							command.mission_id =
+								dds_command.mission_id;
+							command.sequence_number =
+								dds_command.sequence_number;
+							command.timestamp_ms =
+								dds_command.timestamp_ms;
+							command.valid_until_ms =
+								dds_command.valid_until_ms;
+							command.command_type = command_type;
+
+							owner->latest_mission_command = command;
+							owner->last_mission_command_sequence =
+								command.sequence_number;
+							owner->has_mission_command_sequence = true;
+							owner->has_pending_mission_command = true;
+						}
+					}
+
+					command_reader->return_loan(
+						data_values,
+						sample_infos);
+				}
+			};
+
+			/**
              * @brief 接收 AVOIDANCE_COMMAND 并更新本机最新指令缓存。
              */
 			struct AvoidanceCommandListener :
@@ -558,6 +730,9 @@ namespace multi_uav
 			// COLLISION_ALERT Topic。
 			DDS::Topic* collision_alert_topic = nullptr;
 
+			// MISSION_COMMAND Topic。
+			DDS::Topic* mission_command_topic = nullptr;
+
 			// DDS Publisher / Subscriber。
 			DDS::Publisher* publisher = nullptr;
 			DDS::Subscriber* subscriber = nullptr;
@@ -572,8 +747,14 @@ namespace multi_uav
 			// COLLISION_ALERT 通用 DataWriter。
 			DDS::DataWriter* collision_alert_datawriter = nullptr;
 
+			// MISSION_COMMAND 通用 DataWriter。
+			DDS::DataWriter* mission_command_datawriter = nullptr;
+
 			// AVOIDANCE_COMMAND 通用 DataReader。
 			DDS::DataReader* avoidance_command_datareader = nullptr;
+
+			// MISSION_COMMAND 通用 DataReader。
+			DDS::DataReader* mission_command_datareader = nullptr;
 
 			// COLLISION_ALERT 通用 DataReader。
 			DDS::DataReader* collision_alert_datareader = nullptr;
@@ -588,11 +769,17 @@ namespace multi_uav
 			// 由 CollisionAlert.idl 生成的强类型 DataWriter。
 			::CollisionAlertDataWriter* collision_alert_writer = nullptr;
 
+			// 由 MissionCommand.idl 生成的强类型 DataWriter。
+			::MissionCommandDataWriter* mission_command_writer = nullptr;
+
 			// 由 AvoidanceCommand.idl 生成的强类型 DataReader。
 			::AvoidanceCommandDataReader* avoidance_command_reader = nullptr;
 
 			// 由 CollisionAlert.idl 生成的强类型 DataReader。
 			::CollisionAlertDataReader* collision_alert_reader = nullptr;
+
+			// 由 MissionCommand.idl 生成的强类型 DataReader。
+			::MissionCommandDataReader* mission_command_reader = nullptr;
 
 			// 当前节点的无人机编号。
 			core::UavId local_uav_id = 0;
@@ -630,6 +817,27 @@ namespace multi_uav
 			std::map<core::UavId, std::uint64_t>
 				last_collision_alert_sequences;
 
+			// 保证 MISSION_COMMAND 回调结束后才能销毁 DataReader。
+			std::mutex mission_command_callback_mutex;
+
+			// stop() 开始后拒绝新的任务指令回调访问 Reader。
+			bool mission_command_callbacks_stopping = false;
+
+			// 保护任务指令接收缓存。
+			std::mutex mission_command_mutex;
+
+			// 尚未被上层取走的最新任务指令。
+			core::MissionCommand latest_mission_command;
+
+			// 是否存在待消费的任务指令。
+			bool has_pending_mission_command = false;
+
+			// 当前发布会话已经接收的最大任务指令序列号。
+			std::uint64_t last_mission_command_sequence = 0;
+
+			// 区分“尚未收到任务指令”和“序列号恰好为 0”。
+			bool has_mission_command_sequence = false;
+
 			// 保护避障指令接收缓存。
 			std::mutex avoidance_command_mutex;
 
@@ -651,12 +859,16 @@ namespace multi_uav
 			// COLLISION_ALERT DataReader 使用的监听器。
 			CollisionAlertListener collision_alert_listener;
 
+			// MISSION_COMMAND DataReader 使用的监听器。
+			MissionCommandListener mission_command_listener;
+
 			// AVOIDANCE_COMMAND DataReader 使用的监听器。
 			AvoidanceCommandListener avoidance_command_listener;
 
 			Impl()
 				: listener(this),
 				collision_alert_listener(this),
+				mission_command_listener(this),
 				avoidance_command_listener(this)
 			{
 			}
@@ -688,6 +900,14 @@ namespace multi_uav
 					collision_alert_callbacks_stopping = true;
 				}
 
+				// 设置停止标记，并等待已经进入的任务指令回调完成。
+				{
+					std::lock_guard<std::mutex> callback_lock(
+						mission_command_callback_mutex);
+
+					mission_command_callbacks_stopping = true;
+				}
+
 				if (participant != nullptr)
 				{
 					// 删除 DDS 实体前先解除所有 Reader Listener，
@@ -713,9 +933,29 @@ namespace multi_uav
 							DDS::STATUS_MASK_NONE);
 					}
 
+					if (mission_command_datareader != nullptr)
+					{
+						mission_command_datareader->set_listener(
+							nullptr,
+							DDS::STATUS_MASK_NONE);
+					}
+
 					DDS::ReturnCode_t delete_result;
 
 					// 按照创建顺序的反序，逐个删除 DataReader。
+					if (subscriber != nullptr &&
+						mission_command_datareader != nullptr)
+					{
+						delete_result = subscriber->delete_datareader(
+							mission_command_datareader);
+
+						if (delete_result == DDS::RETCODE_OK)
+						{
+							mission_command_datareader = nullptr;
+							mission_command_reader = nullptr;
+						}
+					}
+
 					if (subscriber != nullptr &&
 						collision_alert_datareader != nullptr)
 					{
@@ -783,6 +1023,11 @@ namespace multi_uav
 				collision_alert_writer = nullptr;
 				collision_alert_datareader = nullptr;
 				collision_alert_reader = nullptr;
+				mission_command_topic = nullptr;
+				mission_command_datawriter = nullptr;
+				mission_command_writer = nullptr;
+				mission_command_datareader = nullptr;
+				mission_command_reader = nullptr;
 
 				running = false;
 				local_uav_id = 0;
@@ -802,6 +1047,19 @@ namespace multi_uav
 
 					latest_collision_alerts.clear();
 					last_collision_alert_sequences.clear();
+				}
+
+				// 清空 MISSION_COMMAND 接收缓存和序列号基线。
+				{
+					std::lock_guard<std::mutex> command_lock(
+						mission_command_mutex);
+
+					latest_mission_command =
+						core::MissionCommand();
+
+					has_pending_mission_command = false;
+					last_mission_command_sequence = 0;
+					has_mission_command_sequence = false;
 				}
 
 				// 清空 AVOIDANCE_COMMAND 接收缓存。
@@ -874,6 +1132,13 @@ namespace multi_uav
 					impl_->state_callback_mutex);
 
 				impl_->state_callbacks_stopping = false;
+			}
+
+			{
+				std::lock_guard<std::mutex> callback_lock(
+					impl_->mission_command_callback_mutex);
+
+				impl_->mission_command_callbacks_stopping = false;
 			}
 
 			impl_->local_uav_id = local_uav_id;
@@ -971,6 +1236,29 @@ namespace multi_uav
 				return false;
 			}
 
+			// 注册 MissionCommand DDS 类型。
+			const DDS::Char* mission_command_type_name =
+				::MissionCommandTypeSupport::get_instance()
+				->get_type_name();
+
+			if (mission_command_type_name == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			rtn =
+				::MissionCommandTypeSupport::get_instance()
+				->register_type(
+					impl_->participant,
+					mission_command_type_name);
+
+			if (rtn != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
 			// 3. 创建 UAV_STATE Topic。
 			impl_->topic =
 				impl_->participant->create_topic(
@@ -1011,6 +1299,21 @@ namespace multi_uav
 					DDS::STATUS_MASK_NONE);
 
 			if (impl_->collision_alert_topic == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 创建 MISSION_COMMAND Topic。
+			impl_->mission_command_topic =
+				impl_->participant->create_topic(
+					kMissionCommandTopic,
+					mission_command_type_name,
+					DDS::TOPIC_QOS_DEFAULT,
+					nullptr,
+					DDS::STATUS_MASK_NONE);
+
+			if (impl_->mission_command_topic == nullptr)
 			{
 				impl_->cleanup();
 				return false;
@@ -1211,6 +1514,66 @@ namespace multi_uav
 				return false;
 			}
 
+			// 配置 MISSION_COMMAND DataWriter QoS。
+			DDS::DataWriterQos mission_command_writer_qos;
+
+			if (impl_->publisher->get_default_datawriter_qos(
+				mission_command_writer_qos) != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 任务生命周期指令必须可靠送达。
+			mission_command_writer_qos.reliability.kind =
+				DDS::RELIABLE_RELIABILITY_QOS;
+
+			// 不向后加入的订阅者重放历史任务指令。
+			mission_command_writer_qos.durability.kind =
+				DDS::VOLATILE_DURABILITY_QOS;
+
+			// 每个目标实例只保留最新一条任务指令。
+			mission_command_writer_qos.history.kind =
+				DDS::KEEP_LAST_HISTORY_QOS;
+			mission_command_writer_qos.history.depth = 1;
+
+			// 超过传输有效期的任务指令由 DDS 自动淘汰。
+			mission_command_writer_qos.lifespan.duration =
+				durationFromMs(kMissionCommandLifespanMs);
+
+			// 使用自动活跃性检测任务指令发布节点是否在线。
+			mission_command_writer_qos.liveliness.kind =
+				DDS::AUTOMATIC_LIVELINESS_QOS;
+			mission_command_writer_qos.liveliness.lease_duration =
+				durationFromMs(kMissionCommandLivelinessLeaseMs);
+
+			// 创建 MISSION_COMMAND 通用 DataWriter。
+			impl_->mission_command_datawriter =
+				impl_->publisher->create_datawriter(
+					impl_->mission_command_topic,
+					mission_command_writer_qos,
+					nullptr,
+					DDS::STATUS_MASK_NONE);
+
+			if (impl_->mission_command_datawriter == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 转换为 ZRDDSGen 生成的强类型 DataWriter。
+			impl_->mission_command_writer =
+				dynamic_cast<::MissionCommandDataWriter*>(
+					impl_->mission_command_datawriter);
+
+			if (impl_->mission_command_writer == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 6. 创建 Subscriber。
+
 			// 6. 创建 Subscriber。
 			impl_->subscriber =
 				impl_->participant->create_subscriber(
@@ -1392,6 +1755,64 @@ namespace multi_uav
 				impl_->cleanup();
 				return false;
 			}
+
+			// 配置 MISSION_COMMAND DataReader QoS。
+			DDS::DataReaderQos mission_command_reader_qos;
+
+			if (impl_->subscriber->get_default_datareader_qos(
+				mission_command_reader_qos) != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 与 Writer 保持可靠性兼容。
+			mission_command_reader_qos.reliability.kind =
+				DDS::RELIABLE_RELIABILITY_QOS;
+
+			// 接收端不请求发布前产生的历史任务指令。
+			mission_command_reader_qos.durability.kind =
+				DDS::VOLATILE_DURABILITY_QOS;
+
+			// 每个目标实例只保留最新一条任务指令。
+			mission_command_reader_qos.history.kind =
+				DDS::KEEP_LAST_HISTORY_QOS;
+			mission_command_reader_qos.history.depth = 1;
+
+			// 与 Writer 使用相同的自动活跃性策略。
+			mission_command_reader_qos.liveliness.kind =
+				DDS::AUTOMATIC_LIVELINESS_QOS;
+			mission_command_reader_qos.liveliness.lease_duration =
+				durationFromMs(kMissionCommandLivelinessLeaseMs);
+
+			// 创建 MISSION_COMMAND 通用 DataReader，
+			// 数据到达时由专用 Listener 更新最新指令缓存。
+			impl_->mission_command_datareader =
+				impl_->subscriber->create_datareader(
+					impl_->mission_command_topic,
+					mission_command_reader_qos,
+					&impl_->mission_command_listener,
+					DDS::DATA_AVAILABLE_STATUS);
+
+			if (impl_->mission_command_datareader == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 转换为 ZRDDSGen 生成的强类型 DataReader。
+			impl_->mission_command_reader =
+				dynamic_cast<::MissionCommandDataReader*>(
+					impl_->mission_command_datareader);
+
+			if (impl_->mission_command_reader == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 所有通信实体都创建成功。
+			impl_->running = true;
 
 			// 所有通信实体都创建成功。
 			impl_->running = true;
@@ -1615,6 +2036,116 @@ namespace multi_uav
 			impl_->latest_collision_alerts.clear();
 
 			return result;
+		}
+
+		/**
+ * @brief 通过 ZRDDS 发布任务生命周期控制指令。
+ */
+		bool ZrddsCommunication::publishMissionCommand(
+			const core::MissionCommand& command)
+		{
+			std::lock_guard<std::mutex> lifecycle_lock(
+				impl_->lifecycle_mutex);
+
+			if (!impl_->running ||
+				impl_->mission_command_writer == nullptr)
+			{
+				return false;
+			}
+
+			// mission_id 和 sequence_number 必须有效，
+			// 且指令有效期必须晚于生成时间。
+			if (command.mission_id == 0 ||
+				command.sequence_number == 0 ||
+				command.valid_until_ms <= command.timestamp_ms)
+			{
+				return false;
+			}
+
+			::MissionCommandType dds_command_type;
+
+			switch (command.command_type)
+			{
+			case core::MissionCommandType::START:
+				dds_command_type = MISSION_COMMAND_START;
+				break;
+
+			case core::MissionCommandType::PAUSE:
+				dds_command_type = MISSION_COMMAND_PAUSE;
+				break;
+
+			case core::MissionCommandType::RESUME:
+				dds_command_type = MISSION_COMMAND_RESUME;
+				break;
+
+			case core::MissionCommandType::ABORT:
+				dds_command_type = MISSION_COMMAND_ABORT;
+				break;
+
+			case core::MissionCommandType::RETURN_HOME:
+				dds_command_type =
+					MISSION_COMMAND_RETURN_HOME;
+				break;
+
+			case core::MissionCommandType::NONE:
+			default:
+				return false;
+			}
+
+			::MissionCommand sample;
+
+			sample.target_uav_id = command.target_uav_id;
+			sample.mission_id = command.mission_id;
+			sample.sequence_number = command.sequence_number;
+			sample.timestamp_ms = command.timestamp_ms;
+			sample.valid_until_ms = command.valid_until_ms;
+			sample.command_type = dds_command_type;
+
+			// DDS 写入成功不要求当前一定存在匹配的 Reader。
+			const DDS::ReturnCode_t rtn =
+				impl_->mission_command_writer->write(
+					sample,
+					DDS::HANDLE_NIL_NATIVE);
+
+			return rtn == DDS::RETCODE_OK;
+		}
+
+		/**
+		 * @brief 取出适用于本节点的最新有效任务指令。
+		 */
+		bool ZrddsCommunication::takeLatestMissionCommand(
+			core::TimestampMs now_ms,
+			core::MissionCommand& output_command)
+		{
+			if (impl_ == nullptr)
+			{
+				return false;
+			}
+
+			std::lock_guard<std::mutex> lock(
+				impl_->mission_command_mutex);
+
+			if (!impl_->has_pending_mission_command)
+			{
+				return false;
+			}
+
+			// take 采用一次性消费语义。
+			const core::MissionCommand command =
+				impl_->latest_mission_command;
+
+			impl_->has_pending_mission_command = false;
+
+			// 拒绝来自未来的指令以及已经超过有效期的指令。
+			// now_ms == valid_until_ms 时仍视为有效。
+			if (command.timestamp_ms > now_ms ||
+				now_ms > command.valid_until_ms)
+			{
+				return false;
+			}
+
+			output_command = command;
+			return true;
 		}
 
 		/**

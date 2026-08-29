@@ -15,6 +15,9 @@ namespace multi_uav
 		MockCommunication::MockCommunication()
 			: local_uav_id_(0),
 			running_(false),
+			has_pending_mission_command_(false),
+			last_mission_command_sequence_(0),
+			has_mission_command_sequence_(false),
 			has_pending_avoidance_command_(false),
 			last_avoidance_command_timestamp_(0),
 			has_avoidance_command_timestamp_(false)
@@ -86,6 +89,14 @@ namespace multi_uav
 
 			latest_collision_alerts_.clear();
 			last_collision_alert_sequences_.clear();
+
+			std::lock_guard<std::mutex> mission_lock(
+				mission_command_mutex_);
+
+			latest_mission_command_ = core::MissionCommand();
+			has_pending_mission_command_ = false;
+			last_mission_command_sequence_ = 0;
+			has_mission_command_sequence_ = false;
 
 			std::lock_guard<std::mutex> command_lock(command_mutex_);
 
@@ -199,6 +210,74 @@ namespace multi_uav
 			return result;
 		}
 
+		bool MockCommunication::publishMissionCommand(
+			const core::MissionCommand& command)
+		{
+			std::lock_guard<std::mutex> lock(bus_mutex_);
+
+			if (!running_ ||
+				command.mission_id == 0 ||
+				command.sequence_number == 0 ||
+				command.valid_until_ms <= command.timestamp_ms)
+			{
+				return false;
+			}
+
+			// NONE 以及越界枚举值都不能作为可执行任务指令。
+			switch (command.command_type)
+			{
+			case core::MissionCommandType::START:
+			case core::MissionCommandType::PAUSE:
+			case core::MissionCommandType::RESUME:
+			case core::MissionCommandType::ABORT:
+			case core::MissionCommandType::RETURN_HOME:
+				break;
+
+			default:
+				return false;
+			}
+
+			for (MockCommunication* node : nodes_)
+			{
+				if (node != nullptr &&
+					node->running_ &&
+					(command.target_uav_id == 0 ||
+						node->local_uav_id_ ==
+						command.target_uav_id))
+				{
+					node->enqueueMissionCommand(command);
+				}
+			}
+
+			// 与 DDS Writer 保持一致：没有匹配节点时写入仍可成功。
+			return true;
+		}
+
+		bool MockCommunication::takeLatestMissionCommand(
+			core::TimestampMs now_ms,
+			core::MissionCommand& output_command)
+		{
+			std::lock_guard<std::mutex> lock(
+				mission_command_mutex_);
+
+			if (!has_pending_mission_command_)
+			{
+				return false;
+			}
+
+			// 无论有效与否，本次取出都会消费待处理缓存。
+			has_pending_mission_command_ = false;
+
+			if (latest_mission_command_.timestamp_ms > now_ms ||
+				now_ms > latest_mission_command_.valid_until_ms)
+			{
+				return false;
+			}
+
+			output_command = latest_mission_command_;
+			return true;
+		}
+
 		bool MockCommunication::publishAvoidanceCommand(
 			const core::AvoidanceCommand& command)
 		{
@@ -265,6 +344,24 @@ namespace multi_uav
 
 				latest_collision_alerts_[alert.peer_id] =
 					alert;
+			}
+		}
+
+		void MockCommunication::enqueueMissionCommand(
+			const core::MissionCommand& command)
+		{
+			std::lock_guard<std::mutex> lock(
+				mission_command_mutex_);
+
+			if (!has_mission_command_sequence_ ||
+				command.sequence_number >
+				last_mission_command_sequence_)
+			{
+				latest_mission_command_ = command;
+				last_mission_command_sequence_ =
+					command.sequence_number;
+				has_mission_command_sequence_ = true;
+				has_pending_mission_command_ = true;
 			}
 		}
 

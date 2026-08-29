@@ -665,6 +665,24 @@ if(BUILD_TESTING)
         COMMAND mock_communication_collision_alert_tests
     )
 
+    # Mock 通信层的任务指令发布、路由、去重和有效期测试。
+    add_executable(
+        mock_communication_mission_command_tests
+        tests/MockCommunicationMissionCommandTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_include_directories(
+        mock_communication_mission_command_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME mock_communication_mission_command_tests
+        COMMAND mock_communication_mission_command_tests
+    )
+
 	if(ENABLE_ZRDDS)
         add_executable(
             zrdds_communication_integration_tests
