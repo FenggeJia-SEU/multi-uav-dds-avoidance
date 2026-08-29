@@ -76,6 +76,13 @@ namespace multi_uav
 			std::vector<core::CollisionAlert>
 				takeReceivedCollisionAlerts() override;
 
+			bool publishMissionCommand(
+				const core::MissionCommand& command) override;
+
+			bool takeLatestMissionCommand(
+				core::TimestampMs now_ms,
+				core::MissionCommand& output_command) override;
+
 			/**
 			 * @brief 发布避障控制指令。
 			 *

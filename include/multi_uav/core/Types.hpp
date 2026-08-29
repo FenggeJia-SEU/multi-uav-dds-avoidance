@@ -176,5 +176,50 @@ namespace multi_uav
 			Velocity3D desired_velocity;
 		};
 
+		/**
+         * @brief 任务生命周期控制类型。
+         *
+         * MISSION_COMMAND 只负责任务级控制，不承载速度或航点，
+         * 避免与 AVOIDANCE_COMMAND 的实时速度控制职责重叠。
+         */
+		enum class MissionCommandType : std::uint8_t
+		{
+			NONE = 0,
+			START = 1,
+			PAUSE = 2,
+			RESUME = 3,
+			ABORT = 4,
+			RETURN_HOME = 5
+		};
+
+		/**
+		 * @brief 队长节点发布的任务生命周期控制指令。
+		 *
+		 * target_uav_id 为 0 时表示广播，非 0 时表示指定无人机。
+		 * sequence_number 在同一队长发布会话中全局单调递增，
+		 * 接收端据此拒绝重复或乱序指令。
+		 */
+		struct MissionCommand
+		{
+			// 目标无人机编号；0 表示广播给全部无人机。
+			UavId target_uav_id = 0;
+
+			// 当前指令所属的任务编号；0 表示无有效任务。
+			std::uint64_t mission_id = 0;
+
+			// 队长发布会话中的全局递增序号。
+			std::uint64_t sequence_number = 0;
+
+			// 指令生成时间，单位为毫秒。
+			TimestampMs timestamp_ms = 0;
+
+			// 指令失效时间，单位为毫秒。
+			TimestampMs valid_until_ms = 0;
+
+			// 任务生命周期控制类型。
+			MissionCommandType command_type =
+				MissionCommandType::NONE;
+		};
+
 	} // namespace core
 } // namespace multi_uav

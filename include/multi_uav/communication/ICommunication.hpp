@@ -89,6 +89,27 @@ namespace multi_uav
 				takeReceivedCollisionAlerts() = 0;
 
 			/**
+             * @brief 发布任务生命周期控制指令。
+             *
+             * target_uav_id 为 0 时广播给全部节点，
+             * 非 0 时只发送给指定无人机。
+             */
+			virtual bool publishMissionCommand(
+				const core::MissionCommand& command
+			) = 0;
+
+			/**
+			 * @brief 取出适用于本节点的最新任务指令。
+			 *
+			 * 接收端使用 now_ms 拒绝未来指令和已经超过
+			 * valid_until_ms 的过期指令。
+			 */
+			virtual bool takeLatestMissionCommand(
+				core::TimestampMs now_ms,
+				core::MissionCommand& output_command
+			) = 0;
+
+			/**
 			 * @brief 发布本机生成的避障控制指令。
 			 *
 			 * @param command 避障模块计算得到的期望速度指令。

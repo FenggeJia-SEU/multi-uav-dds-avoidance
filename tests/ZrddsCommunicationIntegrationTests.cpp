@@ -17,6 +17,8 @@ namespace
 	using multi_uav::core::AvoidanceCommand;
 	using multi_uav::core::CollisionAlert;
 	using multi_uav::core::CollisionRiskLevel;
+	using multi_uav::core::MissionCommand;
+	using multi_uav::core::MissionCommandType;
 
 	bool sameState(
 		const UavState& lhs,
@@ -393,6 +395,247 @@ namespace
 		return communication.takeReceivedCollisionAlerts().empty();
 	}
 
+	/**
+     * @brief 构造用于真实 ZRDDS 收发测试的任务指令。
+     */
+	MissionCommand makeMissionCommand(
+		multi_uav::core::UavId target_uav_id,
+		std::uint64_t sequence_number)
+	{
+		MissionCommand command;
+
+		command.target_uav_id = target_uav_id;
+		command.mission_id = 7001;
+		command.sequence_number = sequence_number;
+		command.timestamp_ms = 1000000;
+		command.valid_until_ms = 1005000;
+		command.command_type = MissionCommandType::START;
+
+		return command;
+	}
+
+	/**
+	 * @brief 比较两条任务指令的全部业务字段。
+	 */
+	bool sameMissionCommand(
+		const MissionCommand& lhs,
+		const MissionCommand& rhs)
+	{
+		return
+			lhs.target_uav_id == rhs.target_uav_id &&
+			lhs.mission_id == rhs.mission_id &&
+			lhs.sequence_number == rhs.sequence_number &&
+			lhs.timestamp_ms == rhs.timestamp_ms &&
+			lhs.valid_until_ms == rhs.valid_until_ms &&
+			lhs.command_type == rhs.command_type;
+	}
+
+	/**
+	 * @brief 重试发布，直到目标节点收到完整且有效的任务指令。
+	 */
+	bool waitForMissionCommand(
+		ZrddsCommunication& sender,
+		ZrddsCommunication& receiver,
+		const MissionCommand& expected,
+		multi_uav::core::TimestampMs now_ms)
+	{
+		const int max_attempts = 50;
+
+		for (int attempt = 0;
+			attempt < max_attempts;
+			++attempt)
+		{
+			if (!sender.publishMissionCommand(expected))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+
+			MissionCommand received;
+
+			if (receiver.takeLatestMissionCommand(
+				now_ms,
+				received) &&
+				sameMissionCommand(received, expected))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+     * @brief 重试广播，直到两个节点都收到同一条任务指令。
+     */
+	bool waitForBroadcastMissionCommand(
+		ZrddsCommunication& sender,
+		ZrddsCommunication& receiver1,
+		ZrddsCommunication& receiver2,
+		const MissionCommand& expected,
+		multi_uav::core::TimestampMs now_ms)
+	{
+		const int max_attempts = 50;
+		bool receiver1_received = false;
+		bool receiver2_received = false;
+
+		for (int attempt = 0;
+			attempt < max_attempts;
+			++attempt)
+		{
+			if (!sender.publishMissionCommand(expected))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+
+			if (!receiver1_received)
+			{
+				MissionCommand received;
+
+				if (receiver1.takeLatestMissionCommand(
+					now_ms,
+					received))
+				{
+					if (!sameMissionCommand(
+						received,
+						expected))
+					{
+						return false;
+					}
+
+					receiver1_received = true;
+				}
+			}
+
+			if (!receiver2_received)
+			{
+				MissionCommand received;
+
+				if (receiver2.takeLatestMissionCommand(
+					now_ms,
+					received))
+				{
+					if (!sameMissionCommand(
+						received,
+						expected))
+					{
+						return false;
+					}
+
+					receiver2_received = true;
+				}
+			}
+
+			if (receiver1_received &&
+				receiver2_received)
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+     * @brief 验证任务指令只保留全局序列号最新的样本。
+     */
+	bool latestMissionCommandCacheKeepsNewest(
+		ZrddsCommunication& sender,
+		ZrddsCommunication& receiver)
+	{
+		// 清除前面测试可能留下的待处理指令。
+		MissionCommand received;
+		receiver.takeLatestMissionCommand(
+			1001000,
+			received);
+
+		MissionCommand oldest =
+			makeMissionCommand(1002, 1000);
+		oldest.command_type =
+			MissionCommandType::PAUSE;
+
+		MissionCommand delayed =
+			makeMissionCommand(1002, 2000);
+		delayed.command_type =
+			MissionCommandType::RESUME;
+
+		MissionCommand newest =
+			makeMissionCommand(1002, 3000);
+		newest.command_type =
+			MissionCommandType::ABORT;
+
+		bool newest_received = false;
+
+		for (int attempt = 0;
+			attempt < 20;
+			++attempt)
+		{
+			// 按“旧、新、延迟旧”的顺序发布，并等待 Listener
+			// 分别处理，避免 KEEP_LAST(1) 在传输层合并连续写入。
+			if (!sender.publishMissionCommand(oldest))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+
+			if (!sender.publishMissionCommand(newest))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+
+			if (!sender.publishMissionCommand(delayed))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+
+			if (receiver.takeLatestMissionCommand(
+				1001000,
+				received) &&
+				sameMissionCommand(received, newest))
+			{
+				newest_received = true;
+				break;
+			}
+		}
+
+		if (!newest_received)
+		{
+			return false;
+		}
+
+		// 即使最新指令已经被 take，
+		// 延迟到达的旧序列号也不能重新生效。
+		for (int attempt = 0;
+			attempt < 5;
+			++attempt)
+		{
+			if (!sender.publishMissionCommand(delayed))
+			{
+				return false;
+			}
+		}
+
+		std::this_thread::sleep_for(
+			std::chrono::milliseconds(200));
+
+		return !receiver.takeLatestMissionCommand(
+			1001000,
+			received);
+	}
+
 	bool concurrentPublishAndStopIsSafe()
 	{
 		ZrddsCommunication communication;
@@ -666,6 +909,269 @@ int main()
 	std::this_thread::sleep_for(
 		std::chrono::milliseconds(500));
 
+	// UAV 1001 向 UAV 1002 发布定向任务指令。
+	const MissionCommand mission_to_uav2 =
+		makeMissionCommand(1002, 100);
+
+	if (!waitForMissionCommand(
+		uav1,
+		uav2,
+		mission_to_uav2,
+		1001000))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"UAV 1002 did not receive MISSION_COMMAND");
+	}
+
+	// UAV 1001 不是目标节点，不应缓存发给 UAV 1002 的指令。
+	MissionCommand unexpected_mission;
+
+	if (uav1.takeLatestMissionCommand(
+		1001000,
+		unexpected_mission))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"UAV 1001 received MISSION_COMMAND for UAV 1002");
+	}
+
+	// waitForMissionCommand 已经消费指令，同一指令不能重复返回。
+	if (uav2.takeLatestMissionCommand(
+		1001000,
+		unexpected_mission))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"MISSION_COMMAND was returned more than once");
+	}
+
+	// mission_id 为 0 的任务指令无效。
+	MissionCommand invalid_mission = mission_to_uav2;
+	invalid_mission.mission_id = 0;
+
+	if (uav1.publishMissionCommand(invalid_mission))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"MISSION_COMMAND with mission_id 0 was accepted");
+	}
+
+	// sequence_number 为 0 的任务指令无效。
+	invalid_mission = mission_to_uav2;
+	invalid_mission.sequence_number = 0;
+
+	if (uav1.publishMissionCommand(invalid_mission))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"MISSION_COMMAND with sequence 0 was accepted");
+	}
+
+	// 指令有效期必须晚于生成时间。
+	invalid_mission = mission_to_uav2;
+	invalid_mission.valid_until_ms =
+		invalid_mission.timestamp_ms;
+
+	if (uav1.publishMissionCommand(invalid_mission))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"MISSION_COMMAND with invalid validity window was accepted");
+	}
+
+	// target_uav_id 为 0 时，任务指令应广播给所有节点。
+	MissionCommand broadcast_mission =
+		makeMissionCommand(0, 200);
+
+	broadcast_mission.command_type =
+		MissionCommandType::PAUSE;
+
+	if (!waitForBroadcastMissionCommand(
+		uav1,
+		uav1,
+		uav2,
+		broadcast_mission,
+		1001000))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"broadcast MISSION_COMMAND was not received by both UAVs");
+	}
+
+	// 广播指令也必须遵循一次性消费语义。
+	MissionCommand consumed_mission;
+
+	if (uav1.takeLatestMissionCommand(
+		1001000,
+		consumed_mission))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"UAV 1001 received broadcast MISSION_COMMAND twice");
+	}
+
+	if (uav2.takeLatestMissionCommand(
+		1001000,
+		consumed_mission))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"UAV 1002 received broadcast MISSION_COMMAND twice");
+	}
+
+	// 验证真实 DDS 环境下的最新任务指令缓存和乱序过滤。
+	if (!latestMissionCommandCacheKeepsNewest(
+		uav1,
+		uav2))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"latest MISSION_COMMAND cache test failed");
+	}
+
+	// 已超过 valid_until_ms 的任务指令必须被消费并拒绝。
+	MissionCommand expired_mission =
+		makeMissionCommand(1002, 4000);
+
+	expired_mission.valid_until_ms = 1000500;
+
+	if (!uav1.publishMissionCommand(expired_mission))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"failed to publish expired MISSION_COMMAND");
+	}
+
+	std::this_thread::sleep_for(
+		std::chrono::milliseconds(200));
+
+	MissionCommand rejected_output =
+		makeMissionCommand(9999, 9999);
+
+	const MissionCommand expired_output_before =
+		rejected_output;
+
+	if (uav2.takeLatestMissionCommand(
+		1000501,
+		rejected_output))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"expired MISSION_COMMAND was accepted");
+	}
+
+	if (!sameMissionCommand(
+		rejected_output,
+		expired_output_before))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"expired MISSION_COMMAND modified output");
+	}
+
+	// now_ms 与 valid_until_ms 相等时，指令仍然有效。
+	MissionCommand boundary_mission =
+		makeMissionCommand(1002, 5000);
+
+	boundary_mission.command_type =
+		MissionCommandType::RETURN_HOME;
+
+	if (!waitForMissionCommand(
+		uav1,
+		uav2,
+		boundary_mission,
+		boundary_mission.valid_until_ms))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"MISSION_COMMAND validity boundary was rejected");
+	}
+
+	// timestamp_ms 晚于当前时间时，指令来自未来，必须拒绝。
+	MissionCommand future_mission =
+		makeMissionCommand(1002, 6000);
+
+	future_mission.command_type =
+		MissionCommandType::RESUME;
+
+	if (!uav1.publishMissionCommand(future_mission))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"failed to publish future MISSION_COMMAND");
+	}
+
+	std::this_thread::sleep_for(
+		std::chrono::milliseconds(200));
+
+	rejected_output =
+		makeMissionCommand(9999, 9999);
+
+	const MissionCommand future_output_before =
+		rejected_output;
+
+	if (uav2.takeLatestMissionCommand(
+		future_mission.timestamp_ms - 1,
+		rejected_output))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"future MISSION_COMMAND was accepted");
+	}
+
+	if (!sameMissionCommand(
+		rejected_output,
+		future_output_before))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"future MISSION_COMMAND modified output");
+	}
+
+	// NONE 不是可执行的任务生命周期指令。
+	invalid_mission = mission_to_uav2;
+	invalid_mission.command_type =
+		MissionCommandType::NONE;
+
+	if (uav1.publishMissionCommand(invalid_mission))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"MISSION_COMMAND with NONE type was accepted");
+	}
+
+	// 非法枚举值必须由发布端拒绝。
+	invalid_mission = mission_to_uav2;
+	invalid_mission.command_type =
+		static_cast<MissionCommandType>(99);
+
+	if (uav1.publishMissionCommand(invalid_mission))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"MISSION_COMMAND with invalid type was accepted");
+	}
+
 	// UAV 1001 发布并接收以本机为 self_id 的真实 COLLISION_ALERT。
 	const CollisionAlert collision_alert =
 		makeCollisionAlert(1001, 1002, 10);
@@ -884,14 +1390,20 @@ int main()
 		return fail("COLLISION_ALERT was published after stop");
 	}
 
+	if (uav1.publishMissionCommand(mission_to_uav2))
+	{
+		return fail("MISSION_COMMAND was published after stop");
+	}
+
 	if (!concurrentPublishAndStopIsSafe())
 	{
 		return fail("concurrent publishState and stop test failed");
 	}
 
 	std::cout
-		<< "[PASS] ZRDDS UAV_STATE, COLLISION_ALERT and "
-		<< "AVOIDANCE_COMMAND integration test"
+		<< "[PASS] ZRDDS UAV_STATE, COLLISION_ALERT, "
+		<< "MISSION_COMMAND and AVOIDANCE_COMMAND "
+		<< "integration test"
 		<< std::endl;
 
 	return EXIT_SUCCESS;
