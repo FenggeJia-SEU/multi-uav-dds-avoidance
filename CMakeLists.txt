@@ -64,7 +64,10 @@ add_library(
     STATIC
     src/application/AvoidanceApplication.cpp
     src/application/CommunicationCommandSink.cpp
+    src/application/CommunicationMissionCommandSink.cpp
+    src/application/CommunicationMissionCommandSource.cpp
     src/application/DetectionReportSource.cpp
+    src/application/MissionCommandApplication.cpp
     src/application/PreferredVelocitySource.cpp
 )
 
@@ -467,6 +470,64 @@ if(BUILD_TESTING)
     add_test(
         NAME test_communication_command_sink
         COMMAND test_communication_command_sink
+    )
+
+    # Mission command application adapter forwarding tests.
+    add_executable(
+        test_communication_mission_command_adapters
+        tests/test_communication_mission_command_adapters.cpp
+    )
+
+    target_link_libraries(
+        test_communication_mission_command_adapters
+        PRIVATE
+        multi_uav_application
+    )
+
+    add_test(
+        NAME test_communication_mission_command_adapters
+        COMMAND test_communication_mission_command_adapters
+    )
+
+	# Mission lifecycle application state-machine tests.
+    add_executable(
+        test_mission_command_application
+        tests/test_mission_command_application.cpp
+    )
+
+    target_link_libraries(
+        test_mission_command_application
+        PRIVATE
+        multi_uav_application
+    )
+
+    add_test(
+        NAME test_mission_command_application
+        COMMAND test_mission_command_application
+    )
+
+	# Mock end-to-end mission application integration test.
+    add_executable(
+        test_mission_command_mock_integration
+        tests/test_mission_command_mock_integration.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_include_directories(
+        test_mission_command_mock_integration
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        test_mission_command_mock_integration
+        PRIVATE
+        multi_uav_application
+    )
+
+    add_test(
+        NAME test_mission_command_mock_integration
+        COMMAND test_mission_command_mock_integration
     )
 
     add_executable(
