@@ -1,0 +1,15 @@
+#ifndef SystemStatusDataReader_h__
+#define SystemStatusDataReader_h__
+/*************************************************************/
+/*           此文件由编译器生成，请勿随意修改                */
+/*************************************************************/
+
+#include "SystemStatus.h"
+#include "ZRDDSDataReader.h"
+
+typedef struct SystemStatusSeq SystemStatusSeq;
+
+typedef DDS::ZRDDSDataReader<SystemStatus, SystemStatusSeq> SystemStatusDataReader;
+
+#endif
+

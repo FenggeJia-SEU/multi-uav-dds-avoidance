@@ -1,0 +1,52 @@
+/**
+ * @brief 系统整体健康等级。
+ */
+enum SystemHealthLevel
+{
+	SYSTEM_HEALTH_UNKNOWN,
+	SYSTEM_HEALTH_HEALTHY,
+	SYSTEM_HEALTH_DEGRADED,
+	SYSTEM_HEALTH_CRITICAL
+};
+
+/**
+ * @brief 监控节点周期发布的通信与实验运行状态。
+ *
+ * reporter_id 用于区分不同状态发布实例，同时作为 DDS Key。
+ * sequence_number 在同一个 reporter_id 下单调递增。
+ */
+struct SystemStatus
+{
+	// 状态发布节点标识；0 表示无效发布者。
+	unsigned long reporter_id; //@key
+
+	// 当前发布节点的单调递增序列号。
+	unsigned long long sequence_number;
+
+	// 状态生成时间，单位为毫秒。
+	unsigned long long timestamp_ms;
+
+	// 系统整体健康等级。
+	SystemHealthLevel health_level;
+
+	// 实验或仿真主循环是否运行。
+	boolean experiment_running;
+
+	// DDS 通信链路是否健康。
+	boolean communication_healthy;
+
+	// 当前活跃无人机数量。
+	unsigned long active_uav_count;
+
+	// 当前状态已经过期的无人机数量。
+	unsigned long stale_uav_count;
+
+	// 累计丢弃、重复或乱序状态数量。
+	unsigned long long dropped_state_count;
+
+	// 当前最大状态年龄，单位为毫秒。
+	unsigned long long max_state_age_ms;
+
+	// 当前最大单帧计算耗时，单位为毫秒。
+	double max_compute_time_ms;
+};
