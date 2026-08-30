@@ -99,7 +99,7 @@ target_link_libraries(
     multi_uav_detection
 )
 
-# Transport-neutral system health monitoring application.
+# 与具体通信中间件无关的系统健康监控应用层。
 add_library(
     multi_uav_monitoring
     STATIC
@@ -249,7 +249,7 @@ include(CTest)
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
 
-    # Pure system health aggregation, policy and 1 Hz cadence tests.
+    # 系统健康指标汇总、等级策略和 1 Hz 发布周期的纯逻辑测试。
     add_executable(
         system_status_monitoring_application_tests
         tests/SystemStatusMonitoringApplicationTests.cpp
@@ -266,7 +266,7 @@ if(BUILD_TESTING)
         COMMAND system_status_monitoring_application_tests
     )
 
-    # Monitoring application through the real MockCommunication status channel.
+    # 监控应用通过真实 MockCommunication 状态通道发布的端到端测试。
     add_executable(
         test_system_status_monitoring_mock_integration
         tests/test_system_status_monitoring_mock_integration.cpp

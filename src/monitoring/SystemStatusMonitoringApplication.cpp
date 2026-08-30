@@ -1,4 +1,4 @@
-#include "multi_uav/monitoring/SystemStatusMonitoringApplication.hpp"
+﻿#include "multi_uav/monitoring/SystemStatusMonitoringApplication.hpp"
 
 #include <cmath>
 #include <limits>
@@ -41,6 +41,7 @@ namespace multi_uav
 			  last_publish_attempt_ms_(0),
 			  next_sequence_number_(1)
 		{
+			// 构造阶段拒绝无法生成合法 SYSTEM_STATUS 或无法正确调度的配置。
 			if (config_.reporter_id == 0)
 			{
 				throw std::invalid_argument(
@@ -77,6 +78,7 @@ namespace multi_uav
 			SystemStatusMonitoringApplication::step(
 				core::TimestampMs now_ms)
 		{
+			// 未到发布周期时不读取 Source，避免无意义地消费监控快照。
 			if (!isPublishDue(
 				has_publish_attempt_,
 				last_publish_attempt_ms_,
@@ -135,7 +137,7 @@ namespace multi_uav
 				? input.max_compute_time_ms
 				: 0.0;
 
-			// Defensively keep only the newest state for each non-zero UAV ID.
+			// 防御性去重：每个非零 UAV ID 只保留时间戳最新的一条状态。
 			std::map<core::UavId, core::TimestampMs> latest_timestamps;
 
 			for (const core::UavState& state : input.latest_uav_states)
@@ -162,7 +164,7 @@ namespace multi_uav
 
 				if (timestamp_ms > now_ms)
 				{
-					// Future timestamps are unusable by the detection chain.
+					// 检测链路不能使用未来时间戳，因此将其作为过期状态处理。
 					++status.stale_uav_count;
 					input_valid = false;
 					continue;
@@ -189,6 +191,7 @@ namespace multi_uav
 			const std::uint32_t observed_uav_count =
 				status.active_uav_count + status.stale_uav_count;
 
+			// 健康等级按照 UNKNOWN、CRITICAL、DEGRADED、HEALTHY 的优先级判定。
 			if (!input.experiment_running)
 			{
 				status.health_level =

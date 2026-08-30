@@ -1,4 +1,4 @@
-#include "multi_uav/communication/MockCommunication.hpp"
+﻿#include "multi_uav/communication/MockCommunication.hpp"
 #include "multi_uav/monitoring/CommunicationSystemStatusSink.hpp"
 #include "multi_uav/monitoring/SystemStatusMonitoringApplication.hpp"
 
@@ -48,6 +48,7 @@ namespace
 
 int main()
 {
+	// 监控节点编号必须与 SYSTEM_STATUS 中的 reporter_id 保持一致。
 	const core::UavId reporter_id = 9000;
 
 	communication::MockCommunication monitor_node;
@@ -155,8 +156,8 @@ int main()
 			observer_node);
 	}
 
-	// A stopped communication adapter rejects the write. The application still
-	// consumes sequence 3 so that the next visible status remains monotonic.
+	// 通信节点停止后会拒绝写入，但监控应用仍消耗序列号 3，确保通信恢复后
+	// 接收端看到的下一条有效消息继续保持严格单调递增。
 	monitor_node.stop();
 
 	if (application.step(3000) !=

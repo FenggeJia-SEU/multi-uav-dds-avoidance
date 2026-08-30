@@ -1,4 +1,4 @@
-#include "multi_uav/monitoring/SystemStatusMonitoringApplication.hpp"
+﻿#include "multi_uav/monitoring/SystemStatusMonitoringApplication.hpp"
 
 #include <cmath>
 #include <iostream>
@@ -71,6 +71,7 @@ namespace
 		std::vector<core::SystemStatus> statuses;
 	};
 
+	// 验证健康快照的字段汇总、首次立即发布和 1 Hz 周期控制。
 	bool testHealthyAggregationAndCadence()
 	{
 		StubSource source;
@@ -137,6 +138,7 @@ namespace
 				"sequence number increases on the next period");
 	}
 
+	// 验证少量状态过期时降级、大量过期或通信异常时严重告警。
 	bool testDegradedAndCriticalPolicies()
 	{
 		StubSource source;
@@ -197,6 +199,7 @@ namespace
 				"communication failure produces CRITICAL");
 	}
 
+	// 验证未运行、计算超时以及运行中没有状态数据时的健康等级。
 	bool testStoppedComputeTimeoutAndMissingStates()
 	{
 		StubSource source;
@@ -248,6 +251,7 @@ namespace
 				"running experiment without UAV states is CRITICAL");
 	}
 
+	// 验证非法输入清洗、发布失败和系统时钟倒退保护。
 	bool testInvalidInputFailedPublishAndClockRollback()
 	{
 		StubSource source;
@@ -293,6 +297,7 @@ namespace
 				"sequence remains monotonic after failure and rollback");
 	}
 
+	// 验证无法生成合法 DDS 消息的配置会在构造阶段被拒绝。
 	bool testInvalidConfigurationIsRejected()
 	{
 		StubSource source;
