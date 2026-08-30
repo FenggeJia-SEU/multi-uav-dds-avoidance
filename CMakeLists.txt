@@ -32,6 +32,7 @@ add_executable(multi_uav_dds
     src/communication/MockCommunication.cpp
     src/detection/CpaConflictDetector.cpp
     src/monitoring/csv_logger.cpp
+    src/monitoring/system_monitor_node.cpp
 )
 
 target_include_directories(
@@ -220,6 +221,20 @@ if(ENABLE_ZRDDS)
             "Copying ZRDDS runtime DLLs"
     )
 
+	# License 拷贝逻辑
+    if(EXISTS "${ZRDDS_HOME_DIR}/zrddslicence.lic")
+        add_custom_command(
+            TARGET multi_uav_dds
+            POST_BUILD
+            COMMAND
+                ${CMAKE_COMMAND} -E copy_if_different
+                "${ZRDDS_HOME_DIR}/zrddslicence.lic"
+                "$<TARGET_FILE_DIR:multi_uav_dds>"
+            COMMENT
+                "Copying ZRDDS licence file"
+        )
+    endif()
+
     message(STATUS "ZRDDS support enabled")
     message(STATUS "ZRDDS_HOME: ${ZRDDS_HOME_DIR}")
 
@@ -249,6 +264,30 @@ if(BUILD_TESTING)
     add_test(
         NAME test_mock_logger 
         COMMAND test_mock_logger
+    )
+
+	# 监控模块 System Monitor Node 测试
+    add_executable(test_system_monitor_node
+        tests/test_system_monitor_node.cpp
+        src/monitoring/system_monitor_node.cpp
+        src/monitoring/csv_logger.cpp
+    )
+
+    target_include_directories(
+        test_system_monitor_node
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        test_system_monitor_node
+        PRIVATE
+        Threads::Threads
+    )
+
+    add_test(
+        NAME test_system_monitor_node
+        COMMAND test_system_monitor_node
     )
 
     # CPA conflict detector tests.
@@ -847,6 +886,27 @@ if(BUILD_TESTING)
             PROPERTIES
             RUN_SERIAL TRUE
         )
+
+		if(EXISTS "${ZRDDS_HOME_DIR}/zrddslicence.lic")
+            add_custom_command(
+                TARGET zrdds_communication_integration_tests
+                POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${ZRDDS_HOME_DIR}/zrddslicence.lic"
+                    "$<TARGET_FILE_DIR:zrdds_communication_integration_tests>"
+                COMMENT "Copying ZRDDS licence for zrdds_communication_integration_tests"
+            )
+
+            add_custom_command(
+                TARGET test_avoidance_zrdds_input_integration
+                POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${ZRDDS_HOME_DIR}/zrddslicence.lic"
+                    "$<TARGET_FILE_DIR:test_avoidance_zrdds_input_integration>"
+                COMMENT "Copying ZRDDS licence for test_avoidance_zrdds_input_integration"
+            )
+        endif()
+
     endif()
 
 endif()
