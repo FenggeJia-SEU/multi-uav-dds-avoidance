@@ -221,5 +221,62 @@ namespace multi_uav
 				MissionCommandType::NONE;
 		};
 
+		/**
+         * @brief 系统整体健康等级。
+         */
+		enum class SystemHealthLevel : std::uint8_t
+		{
+			UNKNOWN = 0,
+			HEALTHY = 1,
+			DEGRADED = 2,
+			CRITICAL = 3
+		};
+
+		/**
+		 * @brief 监控节点周期发布的系统运行状态。
+		 *
+		 * 本结构只描述通信和实验运行健康状态，不重复承载无人机轨迹、
+		 * 碰撞告警详情或任务控制状态。
+		 *
+		 * 每个 reporter_id 表示一个独立状态发布实例。
+		 * sequence_number 在同一个 reporter_id 下必须单调递增。
+		 */
+		struct SystemStatus
+		{
+			// 状态发布节点标识，同时作为 DDS Key；0 表示无效发布者。
+			std::uint32_t reporter_id = 0;
+
+			// 当前发布节点单调递增的状态序列号。
+			std::uint64_t sequence_number = 0;
+
+			// 当前系统状态生成时间，单位为毫秒。
+			TimestampMs timestamp_ms = 0;
+
+			// 系统整体健康等级。
+			SystemHealthLevel health_level =
+				SystemHealthLevel::UNKNOWN;
+
+			// 实验或仿真主循环当前是否正在运行。
+			bool experiment_running = false;
+
+			// DDS 通信链路当前是否健康。
+			bool communication_healthy = false;
+
+			// 当前能够正常提供状态的无人机数量。
+			std::uint32_t active_uav_count = 0;
+
+			// 当前状态数据已经过期的无人机数量。
+			std::uint32_t stale_uav_count = 0;
+
+			// 累计丢弃、重复或乱序的 UAV_STATE 样本数量。
+			std::uint64_t dropped_state_count = 0;
+
+			// 当前所有无人机状态中的最大数据年龄，单位为毫秒。
+			TimestampMs max_state_age_ms = 0;
+
+			// 当前统计窗口内最大的单帧计算耗时，单位为毫秒。
+			double max_compute_time_ms = 0.0;
+		};
+
 	} // namespace core
 } // namespace multi_uav
