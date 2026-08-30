@@ -58,6 +58,13 @@ namespace multi_uav
 				core::MissionCommand& output_command
 			) override;
 
+			bool publishSystemStatus(
+				const core::SystemStatus& status
+			) override;
+
+			std::vector<core::SystemStatus>
+				takeReceivedSystemStatuses() override;
+
 			bool publishAvoidanceCommand(
 				const core::AvoidanceCommand& command
 			) override;
@@ -80,6 +87,9 @@ namespace multi_uav
 
 			void enqueueMissionCommand(
 				const core::MissionCommand& command);
+
+			void enqueueSystemStatus(
+				const core::SystemStatus& status);
 
 			void enqueueAvoidanceCommand(
 				const core::AvoidanceCommand& command);
@@ -118,6 +128,17 @@ namespace multi_uav
 			std::uint64_t last_mission_command_sequence_;
 
 			bool has_mission_command_sequence_;
+
+			// SYSTEM_STATUS 接收缓存及序列号去重基线。
+			std::mutex system_status_mutex_;
+
+			// 每个发布节点尚未被上层取走的一条最新系统状态。
+			std::map<std::uint32_t, core::SystemStatus>
+				latest_system_statuses_;
+
+			// 每个发布节点已经接收的最大状态序列号。
+			std::map<std::uint32_t, std::uint64_t>
+				last_system_status_sequences_;
 
 			std::mutex command_mutex_;
 

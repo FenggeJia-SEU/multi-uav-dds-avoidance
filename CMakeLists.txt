@@ -746,6 +746,24 @@ if(BUILD_TESTING)
         COMMAND mock_communication_mission_command_tests
     )
 
+	# Mock 通信层的系统状态广播、缓存、去重和重启测试。
+    add_executable(
+        mock_communication_system_status_tests
+        tests/MockCommunicationSystemStatusTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_include_directories(
+        mock_communication_system_status_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME mock_communication_system_status_tests
+        COMMAND mock_communication_system_status_tests
+    )
+
 	if(ENABLE_ZRDDS)
         add_executable(
             zrdds_communication_integration_tests
