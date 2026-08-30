@@ -99,6 +99,20 @@ target_link_libraries(
     multi_uav_detection
 )
 
+# Transport-neutral system health monitoring application.
+add_library(
+    multi_uav_monitoring
+    STATIC
+    src/monitoring/SystemStatusMonitoringApplication.cpp
+    src/monitoring/CommunicationSystemStatusSink.cpp
+)
+
+target_include_directories(
+    multi_uav_monitoring
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
 # ------------------------------------------------------------
 # ZRDDS 2.5.0 configuration
 # ------------------------------------------------------------
@@ -234,6 +248,41 @@ include(CTest)
 
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
+
+    # Pure system health aggregation, policy and 1 Hz cadence tests.
+    add_executable(
+        system_status_monitoring_application_tests
+        tests/SystemStatusMonitoringApplicationTests.cpp
+    )
+
+    target_link_libraries(
+        system_status_monitoring_application_tests
+        PRIVATE
+        multi_uav_monitoring
+    )
+
+    add_test(
+        NAME system_status_monitoring_application_tests
+        COMMAND system_status_monitoring_application_tests
+    )
+
+    # Monitoring application through the real MockCommunication status channel.
+    add_executable(
+        test_system_status_monitoring_mock_integration
+        tests/test_system_status_monitoring_mock_integration.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        test_system_status_monitoring_mock_integration
+        PRIVATE
+        multi_uav_monitoring
+    )
+
+    add_test(
+        NAME test_system_status_monitoring_mock_integration
+        COMMAND test_system_status_monitoring_mock_integration
+    )
 
     # 监控模块 Mock Logger 测试
     add_executable(test_mock_logger
