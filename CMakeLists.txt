@@ -103,6 +103,7 @@ target_link_libraries(
 add_library(
     multi_uav_monitoring
     STATIC
+    src/monitoring/SystemStatusDataCollector.cpp
     src/monitoring/SystemStatusMonitoringApplication.cpp
     src/monitoring/CommunicationSystemStatusSink.cpp
 )
@@ -264,6 +265,24 @@ if(BUILD_TESTING)
     add_test(
         NAME system_status_monitoring_application_tests
         COMMAND system_status_monitoring_application_tests
+    )
+
+    # 真实监控数据采集、窗口统计和并发安全测试。
+    add_executable(
+        system_status_data_collector_tests
+        tests/SystemStatusDataCollectorTests.cpp
+    )
+
+    target_link_libraries(
+        system_status_data_collector_tests
+        PRIVATE
+        multi_uav_monitoring
+        Threads::Threads
+    )
+
+    add_test(
+        NAME system_status_data_collector_tests
+        COMMAND system_status_data_collector_tests
     )
 
     # 监控应用通过真实 MockCommunication 状态通道发布的端到端测试。
