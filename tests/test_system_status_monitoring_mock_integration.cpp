@@ -1,5 +1,6 @@
 ﻿#include "multi_uav/communication/MockCommunication.hpp"
 #include "multi_uav/monitoring/CommunicationSystemStatusSink.hpp"
+#include "multi_uav/monitoring/SystemStatusDataCollector.hpp"
 #include "multi_uav/monitoring/SystemStatusMonitoringApplication.hpp"
 
 #include <iostream>
@@ -10,18 +11,6 @@ namespace
 	namespace communication = multi_uav::communication;
 	namespace core = multi_uav::core;
 	namespace monitoring = multi_uav::monitoring;
-
-	class MutableMonitoringSource final :
-		public monitoring::ISystemStatusDataSource
-	{
-	public:
-		monitoring::SystemStatusMonitoringInput readLatest() override
-		{
-			return input;
-		}
-
-		monitoring::SystemStatusMonitoringInput input;
-	};
 
 	core::UavState makeState(
 		core::UavId uav_id,
@@ -63,15 +52,13 @@ int main()
 			observer_node);
 	}
 
-	MutableMonitoringSource source;
-	source.input.experiment_running = true;
-	source.input.communication_healthy = true;
-	source.input.latest_uav_states.push_back(
-		makeState(1, 900));
-	source.input.latest_uav_states.push_back(
-		makeState(2, 950));
-	source.input.dropped_state_count = 4;
-	source.input.max_compute_time_ms = 8.0;
+	monitoring::SystemStatusDataCollector source;
+	source.setExperimentRunning(true);
+	source.setCommunicationHealthy(true);
+	source.recordState(makeState(1, 900));
+	source.recordState(makeState(2, 950));
+	source.recordDroppedStates(4);
+	source.recordComputeTime(8.0);
 
 	monitoring::CommunicationSystemStatusSink sink(monitor_node);
 
@@ -115,6 +102,9 @@ int main()
 			observer_node);
 	}
 
+	// 未到发布周期时监控应用不会读取采集器，计算耗时窗口应继续保留。
+	source.recordComputeTime(21.0);
+
 	if (application.step(1999) !=
 		monitoring::SystemStatusMonitoringStepResult::NotDue ||
 		!observer_node.takeReceivedSystemStatuses().empty())
@@ -125,11 +115,8 @@ int main()
 			observer_node);
 	}
 
-	source.input.latest_uav_states.clear();
-	source.input.latest_uav_states.push_back(
-		makeState(1, 2000));
-	source.input.latest_uav_states.push_back(
-		makeState(2, 1500));
+	source.recordState(makeState(1, 2000));
+	source.recordState(makeState(2, 1500));
 
 	if (application.step(2000) !=
 		monitoring::SystemStatusMonitoringStepResult::Published)
@@ -148,7 +135,8 @@ int main()
 			core::SystemHealthLevel::DEGRADED ||
 		received.front().active_uav_count != 1 ||
 		received.front().stale_uav_count != 1 ||
-		received.front().max_state_age_ms != 500)
+		received.front().max_state_age_ms != 500 ||
+		received.front().max_compute_time_ms != 21.0)
 	{
 		return fail(
 			"observer received an incorrect degraded snapshot",
@@ -178,11 +166,8 @@ int main()
 			observer_node);
 	}
 
-	source.input.latest_uav_states.clear();
-	source.input.latest_uav_states.push_back(
-		makeState(1, 4000));
-	source.input.latest_uav_states.push_back(
-		makeState(2, 4000));
+	source.recordState(makeState(1, 4000));
+	source.recordState(makeState(2, 4000));
 
 	if (application.step(4000) !=
 		monitoring::SystemStatusMonitoringStepResult::Published)
