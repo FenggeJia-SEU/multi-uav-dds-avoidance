@@ -14,6 +14,7 @@ namespace
 {
 
 	using multi_uav::communication::ZrddsCommunication;
+	using multi_uav::communication::StateReceiveStatistics;
 	using multi_uav::core::UavState;
 	using multi_uav::core::AvoidanceCommand;
 	using multi_uav::core::CollisionAlert;
@@ -936,6 +937,110 @@ namespace
 		return receiver.takeReceivedStates().empty();
 	}
 
+	bool stateReceiveStatisticsClassifyRejectedSamples(
+		ZrddsCommunication& sender,
+		ZrddsCommunication& receiver)
+	{
+		receiver.takeReceivedStates();
+		receiver.takeStateReceiveStatistics();
+
+		UavState accepted = makeState1();
+		accepted.timestamp_ms += 1000000;
+		accepted.position.east_m = 21.0;
+
+		if (!waitForState(sender, receiver, accepted))
+		{
+			return false;
+		}
+
+		receiver.takeStateReceiveStatistics();
+
+		UavState duplicate = accepted;
+		UavState older = accepted;
+		older.timestamp_ms -= 1;
+		UavState invalid = accepted;
+		invalid.timestamp_ms += 1;
+		invalid.position.east_m =
+			std::numeric_limits<double>::quiet_NaN();
+
+		StateReceiveStatistics total;
+		auto collectStatistics = [&receiver, &total]()
+		{
+			const StateReceiveStatistics part =
+				receiver.takeStateReceiveStatistics();
+			total.accepted_state_count += part.accepted_state_count;
+			total.duplicate_state_count += part.duplicate_state_count;
+			total.out_of_order_state_count +=
+				part.out_of_order_state_count;
+			total.invalid_state_count += part.invalid_state_count;
+		};
+
+		for (int attempt = 0; attempt < 30; ++attempt)
+		{
+			if (!sender.publishState(duplicate))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+			collectStatistics();
+
+			if (total.duplicate_state_count >= 1)
+			{
+				break;
+			}
+		}
+
+		if (total.duplicate_state_count == 0)
+		{
+			return false;
+		}
+
+		for (int attempt = 0; attempt < 30; ++attempt)
+		{
+			if (!sender.publishState(older))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+			collectStatistics();
+
+			if (total.out_of_order_state_count >= 1)
+			{
+				break;
+			}
+		}
+
+		if (total.out_of_order_state_count == 0)
+		{
+			return false;
+		}
+
+		for (int attempt = 0; attempt < 30; ++attempt)
+		{
+			if (!sender.publishState(invalid))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+			collectStatistics();
+
+			if (total.invalid_state_count >= 1)
+			{
+				break;
+			}
+		}
+
+		return total.accepted_state_count == 0 &&
+			total.invalid_state_count >= 1 &&
+			receiver.takeReceivedStates().empty();
+	}
+
 	/**
      * @brief 验证乱序到达时只保留时间戳最新的指令。
      */
@@ -1638,6 +1743,13 @@ int main()
 		uav1.stop();
 		uav2.stop();
 		return fail("latest UAV state cache test failed");
+	}
+
+	if (!stateReceiveStatisticsClassifyRejectedSamples(uav1, uav2))
+	{
+		uav1.stop();
+		uav2.stop();
+		return fail("UAV state receive statistics test failed");
 	}
 
 	// Drain old UAV 1001 samples before the reverse direction.
