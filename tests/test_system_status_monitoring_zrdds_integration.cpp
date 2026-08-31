@@ -60,6 +60,30 @@ namespace
 		state_publisher.stop();
 	}
 
+	class ZrddsNodeStopGuard
+	{
+	public:
+		ZrddsNodeStopGuard(
+			communication::ZrddsCommunication& state_publisher,
+			communication::ZrddsCommunication& monitor)
+			: state_publisher_(state_publisher),
+			  monitor_(monitor)
+		{
+		}
+
+		~ZrddsNodeStopGuard()
+		{
+			stopNodes(state_publisher_, monitor_);
+		}
+
+		ZrddsNodeStopGuard(const ZrddsNodeStopGuard&) = delete;
+		ZrddsNodeStopGuard& operator=(const ZrddsNodeStopGuard&) = delete;
+
+	private:
+		communication::ZrddsCommunication& state_publisher_;
+		communication::ZrddsCommunication& monitor_;
+	};
+
 	bool waitForSystemStatus(
 		communication::ZrddsCommunication& observer,
 		core::UavId reporter_id,
@@ -98,7 +122,6 @@ namespace
 		total.invalid_state_count += part.invalid_state_count;
 	}
 
-	// 统一日志打印，不再在内部提前停止节点，确保 RAII 作用域统一控制生命周期
 	int fail(const char* message)
 	{
 		std::cerr << "[FAIL] " << message << std::endl;
@@ -117,15 +140,10 @@ int main()
 	if (!state_publisher.start(state_publisher_id) ||
 		!monitor.start(reporter_id))
 	{
+		stopNodes(state_publisher, monitor);
 		return fail("failed to start ZRDDS monitoring nodes");
 	}
 
-	bool test_passed = false;
-
-	// 使用独立的 RAII 作用域包覆业务逻辑：
-	// 确保无论测试成功结束还是中途提前 return 出错，
-	// 业务组件（ingestion/pipeline 等）都会在退出该作用域时优先被正确析构，
-	// 避免在通信节点关闭/析构时发生异步回调访问已销毁业务对象的野指针 SegFault。
 	{
 		detection::UavStateCache state_cache;
 		monitoring::SystemStatusDataCollector collector;
@@ -141,6 +159,10 @@ int main()
 			makeConfig(reporter_id), collector, sink);
 		application::SystemStatusMonitoringPipeline pipeline(
 			ingestion, statistics, monitoring_application);
+
+		// The guard is intentionally declared after every callback consumer.
+		// On every exit path it stops DDS before those consumers are destroyed.
+		ZrddsNodeStopGuard stop_guard(state_publisher, monitor);
 
 		// 等待参与者发现，避免首次状态发布恰好发生在 Reader 匹配之前。
 		std::this_thread::sleep_for(std::chrono::milliseconds(500));
@@ -294,19 +316,10 @@ int main()
 			return fail("transport rejections did not reach ZRDDS SYSTEM_STATUS");
 		}
 
-		test_passed = true;
 	}
 
-	// 离开 RAII 作用域后，业务组件已安全解绑与析构；此时显式停止并清理 DDS 通信节点
-	stopNodes(state_publisher, monitor);
-
-	if (test_passed)
-	{
-		std::cout
-			<< "System status monitoring ZRDDS integration test passed."
-			<< std::endl;
-		return EXIT_SUCCESS;
-	}
-
-	return EXIT_FAILURE;
+	std::cout
+		<< "System status monitoring ZRDDS integration test passed."
+		<< std::endl;
+	return EXIT_SUCCESS;
 }
