@@ -98,12 +98,9 @@ namespace
 		total.invalid_state_count += part.invalid_state_count;
 	}
 
-	int fail(
-		const char* message,
-		communication::ZrddsCommunication& state_publisher,
-		communication::ZrddsCommunication& monitor)
+	// 统一日志打印，不再在内部提前停止节点，确保 RAII 作用域统一控制生命周期
+	int fail(const char* message)
 	{
-		stopNodes(state_publisher, monitor);
 		std::cerr << "[FAIL] " << message << std::endl;
 		return EXIT_FAILURE;
 	}
@@ -120,212 +117,196 @@ int main()
 	if (!state_publisher.start(state_publisher_id) ||
 		!monitor.start(reporter_id))
 	{
-		return fail(
-			"failed to start ZRDDS monitoring nodes",
-			state_publisher,
-			monitor);
+		return fail("failed to start ZRDDS monitoring nodes");
 	}
 
-	detection::UavStateCache state_cache;
-	monitoring::SystemStatusDataCollector collector;
-	collector.setExperimentRunning(true);
-	collector.setCommunicationHealthy(true);
+	bool test_passed = false;
 
-	application::UavStateIngestionService ingestion(
-		monitor, state_cache, collector);
-	application::StateReceiveStatisticsForwarder statistics(
-		monitor, collector);
-	monitoring::CommunicationSystemStatusSink sink(monitor);
-	monitoring::SystemStatusMonitoringApplication monitoring_application(
-		makeConfig(reporter_id), collector, sink);
-	application::SystemStatusMonitoringPipeline pipeline(
-		ingestion, statistics, monitoring_application);
-
-	// 等待参与者发现，避免首次状态发布恰好发生在 Reader 匹配之前。
-	std::this_thread::sleep_for(std::chrono::milliseconds(500));
-
-	core::UavState accepted_state;
-	core::SystemStatus healthy_status;
-	std::uint64_t last_sequence = 0;
-	core::TimestampMs last_now_ms = 0;
-	bool received_healthy = false;
-
-	for (int attempt = 0; attempt < 15; ++attempt)
+	// 使用独立的 RAII 作用域包覆业务逻辑：
+	// 确保无论测试成功结束还是中途提前 return 出错，
+	// 业务组件（ingestion/pipeline 等）都会在退出该作用域时优先被正确析构，
+	// 避免在通信节点关闭/析构时发生异步回调访问已销毁业务对象的野指针 SegFault。
 	{
-		const core::TimestampMs now_ms =
-			100000 + static_cast<core::TimestampMs>(attempt) * 1000;
-		const core::UavState candidate =
-			makeState(state_publisher_id, now_ms - 100);
+		detection::UavStateCache state_cache;
+		monitoring::SystemStatusDataCollector collector;
+		collector.setExperimentRunning(true);
+		collector.setCommunicationHealthy(true);
 
-		if (!state_publisher.publishState(candidate))
+		application::UavStateIngestionService ingestion(
+			monitor, state_cache, collector);
+		application::StateReceiveStatisticsForwarder statistics(
+			monitor, collector);
+		monitoring::CommunicationSystemStatusSink sink(monitor);
+		monitoring::SystemStatusMonitoringApplication monitoring_application(
+			makeConfig(reporter_id), collector, sink);
+		application::SystemStatusMonitoringPipeline pipeline(
+			ingestion, statistics, monitoring_application);
+
+		// 等待参与者发现，避免首次状态发布恰好发生在 Reader 匹配之前。
+		std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+		core::UavState accepted_state;
+		core::SystemStatus healthy_status;
+		std::uint64_t last_sequence = 0;
+		core::TimestampMs last_now_ms = 0;
+		bool received_healthy = false;
+
+		for (int attempt = 0; attempt < 15; ++attempt)
 		{
-			return fail(
-				"failed to publish ZRDDS UAV_STATE",
+			const core::TimestampMs now_ms =
+				100000 + static_cast<core::TimestampMs>(attempt) * 1000;
+			const core::UavState candidate =
+				makeState(state_publisher_id, now_ms - 100);
+
+			if (!state_publisher.publishState(candidate))
+			{
+				return fail("failed to publish ZRDDS UAV_STATE");
+			}
+
+			std::this_thread::sleep_for(std::chrono::milliseconds(150));
+			const application::SystemStatusMonitoringPipelineReport report =
+				pipeline.step(now_ms);
+
+			if (report.monitoring_result !=
+				monitoring::SystemStatusMonitoringStepResult::Published)
+			{
+				return fail("ZRDDS pipeline did not publish a due snapshot");
+			}
+
+			core::SystemStatus received;
+			if (!waitForSystemStatus(
 				state_publisher,
-				monitor);
+				reporter_id,
+				last_sequence + 1,
+				received))
+			{
+				return fail("observer did not receive ZRDDS SYSTEM_STATUS");
+			}
+
+			last_sequence = received.sequence_number;
+
+			if (report.ingestion.received_count == 1 &&
+				received.health_level == core::SystemHealthLevel::HEALTHY &&
+				received.active_uav_count == 1 &&
+				received.stale_uav_count == 0 &&
+				received.max_state_age_ms == 100)
+			{
+				accepted_state = candidate;
+				healthy_status = received;
+				last_now_ms = now_ms;
+				received_healthy = true;
+				break;
+			}
 		}
 
-		std::this_thread::sleep_for(std::chrono::milliseconds(150));
-		const application::SystemStatusMonitoringPipelineReport report =
-			pipeline.step(now_ms);
-
-		if (report.monitoring_result !=
-			monitoring::SystemStatusMonitoringStepResult::Published)
+		if (!received_healthy ||
+			healthy_status.reporter_id != reporter_id ||
+			healthy_status.dropped_state_count != 0)
 		{
-			return fail(
-				"ZRDDS pipeline did not publish a due snapshot",
+			return fail("ZRDDS pipeline did not produce a healthy real-data snapshot");
+		}
+
+		core::UavState duplicate = accepted_state;
+		core::UavState older = accepted_state;
+		older.timestamp_ms -= 1;
+		core::UavState invalid = accepted_state;
+		invalid.timestamp_ms += 1;
+		invalid.position.east_m =
+			std::numeric_limits<double>::quiet_NaN();
+
+		// 分开发送并留出回调时间，避免 KEEP_LAST(1) 在 Reader 处理前合并样本。
+		for (int attempt = 0; attempt < 3; ++attempt)
+		{
+			if (!state_publisher.publishState(duplicate))
+			{
+				return fail("failed to publish duplicate ZRDDS state");
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(120));
+		}
+
+		for (int attempt = 0; attempt < 3; ++attempt)
+		{
+			if (!state_publisher.publishState(older))
+			{
+				return fail("failed to publish older ZRDDS state");
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(120));
+		}
+
+		for (int attempt = 0; attempt < 3; ++attempt)
+		{
+			if (!state_publisher.publishState(invalid))
+			{
+				return fail("failed to publish invalid ZRDDS state");
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(120));
+		}
+
+		communication::StateReceiveStatistics rejected_total;
+		bool received_rejection_snapshot = false;
+
+		for (int attempt = 0; attempt < 10; ++attempt)
+		{
+			const core::TimestampMs now_ms =
+				last_now_ms +
+				static_cast<core::TimestampMs>(attempt + 1) * 1000;
+			const core::UavState fresh =
+				makeState(state_publisher_id, now_ms - 100);
+
+			if (!state_publisher.publishState(fresh))
+			{
+				return fail("failed to publish fresh ZRDDS state");
+			}
+
+			std::this_thread::sleep_for(std::chrono::milliseconds(150));
+			const application::SystemStatusMonitoringPipelineReport report =
+				pipeline.step(now_ms);
+			accumulateStatistics(
+				rejected_total, report.receive_statistics);
+
+			core::SystemStatus received;
+			if (!waitForSystemStatus(
 				state_publisher,
-				monitor);
+				reporter_id,
+				last_sequence + 1,
+				received))
+			{
+				return fail("observer missed the rejection statistics snapshot");
+			}
+
+			last_sequence = received.sequence_number;
+
+			if (received.health_level == core::SystemHealthLevel::HEALTHY &&
+				received.active_uav_count == 1 &&
+				received.max_state_age_ms == 100 &&
+				received.dropped_state_count >= 3 &&
+				rejected_total.duplicate_state_count >= 1 &&
+				rejected_total.out_of_order_state_count >= 1 &&
+				rejected_total.invalid_state_count >= 1)
+			{
+				received_rejection_snapshot = true;
+				break;
+			}
 		}
 
-		core::SystemStatus received;
-		if (!waitForSystemStatus(
-			state_publisher,
-			reporter_id,
-			last_sequence + 1,
-			received))
+		if (!received_rejection_snapshot)
 		{
-			return fail(
-				"observer did not receive ZRDDS SYSTEM_STATUS",
-				state_publisher,
-				monitor);
+			return fail("transport rejections did not reach ZRDDS SYSTEM_STATUS");
 		}
 
-		last_sequence = received.sequence_number;
-
-		if (report.ingestion.received_count == 1 &&
-			received.health_level == core::SystemHealthLevel::HEALTHY &&
-			received.active_uav_count == 1 &&
-			received.stale_uav_count == 0 &&
-			received.max_state_age_ms == 100)
-		{
-			accepted_state = candidate;
-			healthy_status = received;
-			last_now_ms = now_ms;
-			received_healthy = true;
-			break;
-		}
+		test_passed = true;
 	}
 
-	if (!received_healthy ||
-		healthy_status.reporter_id != reporter_id ||
-		healthy_status.dropped_state_count != 0)
-	{
-		return fail(
-			"ZRDDS pipeline did not produce a healthy real-data snapshot",
-			state_publisher,
-			monitor);
-	}
-
-	core::UavState duplicate = accepted_state;
-	core::UavState older = accepted_state;
-	older.timestamp_ms -= 1;
-	core::UavState invalid = accepted_state;
-	invalid.timestamp_ms += 1;
-	invalid.position.east_m =
-		std::numeric_limits<double>::quiet_NaN();
-
-	// 分开发送并留出回调时间，避免 KEEP_LAST(1) 在 Reader 处理前合并样本。
-	for (int attempt = 0; attempt < 3; ++attempt)
-	{
-		if (!state_publisher.publishState(duplicate))
-		{
-			return fail(
-				"failed to publish duplicate ZRDDS state",
-				state_publisher,
-				monitor);
-		}
-		std::this_thread::sleep_for(std::chrono::milliseconds(120));
-	}
-
-	for (int attempt = 0; attempt < 3; ++attempt)
-	{
-		if (!state_publisher.publishState(older))
-		{
-			return fail(
-				"failed to publish older ZRDDS state",
-				state_publisher,
-				monitor);
-		}
-		std::this_thread::sleep_for(std::chrono::milliseconds(120));
-	}
-
-	for (int attempt = 0; attempt < 3; ++attempt)
-	{
-		if (!state_publisher.publishState(invalid))
-		{
-			return fail(
-				"failed to publish invalid ZRDDS state",
-				state_publisher,
-				monitor);
-		}
-		std::this_thread::sleep_for(std::chrono::milliseconds(120));
-	}
-
-	communication::StateReceiveStatistics rejected_total;
-	bool received_rejection_snapshot = false;
-
-	for (int attempt = 0; attempt < 10; ++attempt)
-	{
-		const core::TimestampMs now_ms =
-			last_now_ms +
-			static_cast<core::TimestampMs>(attempt + 1) * 1000;
-		const core::UavState fresh =
-			makeState(state_publisher_id, now_ms - 100);
-
-		if (!state_publisher.publishState(fresh))
-		{
-			return fail(
-				"failed to publish fresh ZRDDS state",
-				state_publisher,
-				monitor);
-		}
-
-		std::this_thread::sleep_for(std::chrono::milliseconds(150));
-		const application::SystemStatusMonitoringPipelineReport report =
-			pipeline.step(now_ms);
-		accumulateStatistics(
-			rejected_total, report.receive_statistics);
-
-		core::SystemStatus received;
-		if (!waitForSystemStatus(
-			state_publisher,
-			reporter_id,
-			last_sequence + 1,
-			received))
-		{
-			return fail(
-				"observer missed the rejection statistics snapshot",
-				state_publisher,
-				monitor);
-		}
-
-		last_sequence = received.sequence_number;
-
-		if (received.health_level == core::SystemHealthLevel::HEALTHY &&
-			received.active_uav_count == 1 &&
-			received.max_state_age_ms == 100 &&
-			received.dropped_state_count >= 3 &&
-			rejected_total.duplicate_state_count >= 1 &&
-			rejected_total.out_of_order_state_count >= 1 &&
-			rejected_total.invalid_state_count >= 1)
-		{
-			received_rejection_snapshot = true;
-			break;
-		}
-	}
-
-	if (!received_rejection_snapshot)
-	{
-		return fail(
-			"transport rejections did not reach ZRDDS SYSTEM_STATUS",
-			state_publisher,
-			monitor);
-	}
-
+	// 离开 RAII 作用域后，业务组件已安全解绑与析构；此时显式停止并清理 DDS 通信节点
 	stopNodes(state_publisher, monitor);
-	std::cout
-		<< "System status monitoring ZRDDS integration test passed."
-		<< std::endl;
-	return EXIT_SUCCESS;
+
+	if (test_passed)
+	{
+		std::cout
+			<< "System status monitoring ZRDDS integration test passed."
+			<< std::endl;
+		return EXIT_SUCCESS;
+	}
+
+	return EXIT_FAILURE;
 }

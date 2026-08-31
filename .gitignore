@@ -26,3 +26,6 @@ __pycache__/
 .venv/
 
 /out/
+
+# ZRDDS Licence File
+zrddslicence.lic
