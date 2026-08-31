@@ -63,6 +63,8 @@ add_library(
     multi_uav_application
     STATIC
     src/application/AvoidanceApplication.cpp
+    src/application/CollisionAlertApplication.cpp
+    src/application/CommunicationCollisionAlertSink.cpp
     src/application/CommunicationCommandSink.cpp
     src/application/CommunicationMissionCommandSink.cpp
     src/application/CommunicationMissionCommandSource.cpp
@@ -462,6 +464,42 @@ if(BUILD_TESTING)
     add_test(
         NAME detection_freshness_integration_tests
         COMMAND detection_freshness_integration_tests
+    )
+
+    # Detection report to COLLISION_ALERT lifecycle and risk mapping tests.
+    add_executable(
+        test_collision_alert_application
+        tests/test_collision_alert_application.cpp
+    )
+
+    target_link_libraries(
+        test_collision_alert_application
+        PRIVATE
+        multi_uav_application
+    )
+
+    add_test(
+        NAME test_collision_alert_application
+        COMMAND test_collision_alert_application
+    )
+
+    # Real MockCommunication detection-to-COLLISION_ALERT integration.
+    add_executable(
+        test_detection_collision_alert_mock_integration
+        tests/test_detection_collision_alert_mock_integration.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        test_detection_collision_alert_mock_integration
+        PRIVATE
+        multi_uav_application
+        Threads::Threads
+    )
+
+    add_test(
+        NAME test_detection_collision_alert_mock_integration
+        COMMAND test_detection_collision_alert_mock_integration
     )
 
     # State time-alignment tests.
