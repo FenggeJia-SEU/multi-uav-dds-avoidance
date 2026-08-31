@@ -70,6 +70,7 @@ add_library(
     src/application/DetectionReportSource.cpp
     src/application/MissionCommandApplication.cpp
     src/application/PreferredVelocitySource.cpp
+    src/application/UavStateIngestionService.cpp
 )
 
 add_library(
@@ -100,6 +101,28 @@ target_link_libraries(
     multi_uav_detection
 )
 
+# 与具体通信中间件无关的系统健康监控应用层。
+add_library(
+    multi_uav_monitoring
+    STATIC
+    src/monitoring/SystemStatusDataCollector.cpp
+    src/monitoring/SystemStatusMonitoringApplication.cpp
+    src/monitoring/CommunicationSystemStatusSink.cpp
+)
+
+target_include_directories(
+    multi_uav_monitoring
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+# 状态摄取服务需要把同一批 UAV_STATE 同时写入检测缓存和监控采集器。
+target_link_libraries(
+    multi_uav_application
+    PUBLIC
+    multi_uav_monitoring
+)
+
 # ------------------------------------------------------------
 # ZRDDS 2.5.0 configuration
 # ------------------------------------------------------------
@@ -117,6 +140,8 @@ if(ENABLE_ZRDDS)
         dds/generated/CollisionAlertTypeSupport.cpp
 	    dds/generated/MissionCommand.cpp
         dds/generated/MissionCommandTypeSupport.cpp
+		dds/generated/SystemStatus.cpp
+        dds/generated/SystemStatusTypeSupport.cpp
     )
 
     # The currently installed package is Windows x64 with VS2015 libraries.
@@ -247,6 +272,78 @@ include(CTest)
 
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
+
+    # 系统健康指标汇总、等级策略和 1 Hz 发布周期的纯逻辑测试。
+    add_executable(
+        system_status_monitoring_application_tests
+        tests/SystemStatusMonitoringApplicationTests.cpp
+    )
+
+    target_link_libraries(
+        system_status_monitoring_application_tests
+        PRIVATE
+        multi_uav_monitoring
+    )
+
+    add_test(
+        NAME system_status_monitoring_application_tests
+        COMMAND system_status_monitoring_application_tests
+    )
+
+    # 真实监控数据采集、窗口统计和并发安全测试。
+    add_executable(
+        system_status_data_collector_tests
+        tests/SystemStatusDataCollectorTests.cpp
+    )
+
+    target_link_libraries(
+        system_status_data_collector_tests
+        PRIVATE
+        multi_uav_monitoring
+        Threads::Threads
+    )
+
+    add_test(
+        NAME system_status_data_collector_tests
+        COMMAND system_status_data_collector_tests
+    )
+
+    # 通信状态单次取数、检测缓存写入和监控统计的应用层测试。
+    add_executable(
+        uav_state_ingestion_service_tests
+        tests/UavStateIngestionServiceTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        uav_state_ingestion_service_tests
+        PRIVATE
+        multi_uav_application
+        Threads::Threads
+    )
+
+    add_test(
+        NAME uav_state_ingestion_service_tests
+        COMMAND uav_state_ingestion_service_tests
+    )
+
+    # 监控应用通过真实 MockCommunication 状态通道发布的端到端测试。
+    add_executable(
+        test_system_status_monitoring_mock_integration
+        tests/test_system_status_monitoring_mock_integration.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        test_system_status_monitoring_mock_integration
+        PRIVATE
+        multi_uav_monitoring
+    )
+
+    add_test(
+        NAME test_system_status_monitoring_mock_integration
+        COMMAND test_system_status_monitoring_mock_integration
+    )
 
     # 监控模块 Mock Logger 测试
     add_executable(test_mock_logger
@@ -783,6 +880,24 @@ if(BUILD_TESTING)
         COMMAND mock_communication_mission_command_tests
     )
 
+	# Mock 通信层的系统状态广播、缓存、去重和重启测试。
+    add_executable(
+        mock_communication_system_status_tests
+        tests/MockCommunicationSystemStatusTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_include_directories(
+        mock_communication_system_status_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME mock_communication_system_status_tests
+        COMMAND mock_communication_system_status_tests
+    )
+
 	if(ENABLE_ZRDDS)
         add_executable(
             zrdds_communication_integration_tests
@@ -796,6 +911,8 @@ if(BUILD_TESTING)
             dds/generated/CollisionAlertTypeSupport.cpp
 			dds/generated/MissionCommand.cpp
             dds/generated/MissionCommandTypeSupport.cpp
+			dds/generated/SystemStatus.cpp
+            dds/generated/SystemStatusTypeSupport.cpp
         )
 
         target_include_directories(
@@ -845,6 +962,8 @@ if(BUILD_TESTING)
             dds/generated/CollisionAlertTypeSupport.cpp
 	        dds/generated/MissionCommand.cpp
             dds/generated/MissionCommandTypeSupport.cpp
+			dds/generated/SystemStatus.cpp
+            dds/generated/SystemStatusTypeSupport.cpp
 	    )
         target_include_directories(
             test_avoidance_zrdds_input_integration

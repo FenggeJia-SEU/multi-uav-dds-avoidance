@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <utility>
+#include <cmath>
 
 namespace multi_uav
 {
@@ -97,6 +98,15 @@ namespace multi_uav
 			has_pending_mission_command_ = false;
 			last_mission_command_sequence_ = 0;
 			has_mission_command_sequence_ = false;
+
+			// 清空 SYSTEM_STATUS 接收缓存和序列号基线。
+			{
+				std::lock_guard<std::mutex> status_lock(
+					system_status_mutex_);
+
+				latest_system_statuses_.clear();
+				last_system_status_sequences_.clear();
+			}
 
 			std::lock_guard<std::mutex> command_lock(command_mutex_);
 
@@ -278,6 +288,72 @@ namespace multi_uav
 			return true;
 		}
 
+		bool MockCommunication::publishSystemStatus(
+			const core::SystemStatus& status)
+		{
+			std::lock_guard<std::mutex> lock(bus_mutex_);
+
+			if (!running_ ||
+				status.reporter_id == 0 ||
+				status.reporter_id != local_uav_id_)
+			{
+				return false;
+			}
+
+			switch (status.health_level)
+			{
+			case core::SystemHealthLevel::UNKNOWN:
+			case core::SystemHealthLevel::HEALTHY:
+			case core::SystemHealthLevel::DEGRADED:
+			case core::SystemHealthLevel::CRITICAL:
+				break;
+
+			default:
+				return false;
+			}
+
+			if (!std::isfinite(status.max_compute_time_ms) ||
+				status.max_compute_time_ms < 0.0)
+			{
+				return false;
+			}
+
+			// SYSTEM_STATUS 是广播消息，所有运行中的节点都可以接收，
+			// 包括发布节点自身。
+			for (MockCommunication* node : nodes_)
+			{
+				if (node != nullptr && node->running_)
+				{
+					node->enqueueSystemStatus(status);
+				}
+			}
+
+			// 与 DDS Writer 语义一致：没有远端订阅者时写入仍可成功。
+			return true;
+		}
+
+		std::vector<core::SystemStatus>
+			MockCommunication::takeReceivedSystemStatuses()
+		{
+			std::vector<core::SystemStatus> result;
+
+			std::lock_guard<std::mutex> lock(
+				system_status_mutex_);
+
+			result.reserve(latest_system_statuses_.size());
+
+			for (const auto& entry : latest_system_statuses_)
+			{
+				result.push_back(entry.second);
+			}
+
+			// 清空待处理状态，但保留序列号基线，
+			// 防止已经取走的旧消息被重新接收。
+			latest_system_statuses_.clear();
+
+			return result;
+		}
+
 		bool MockCommunication::publishAvoidanceCommand(
 			const core::AvoidanceCommand& command)
 		{
@@ -362,6 +438,29 @@ namespace multi_uav
 					command.sequence_number;
 				has_mission_command_sequence_ = true;
 				has_pending_mission_command_ = true;
+			}
+		}
+
+		void MockCommunication::enqueueSystemStatus(
+			const core::SystemStatus& status)
+		{
+			std::lock_guard<std::mutex> lock(
+				system_status_mutex_);
+
+			auto last_sequence =
+				last_system_status_sequences_.find(
+					status.reporter_id);
+
+			if (last_sequence ==
+				last_system_status_sequences_.end() ||
+				status.sequence_number > last_sequence->second)
+			{
+				last_system_status_sequences_[
+					status.reporter_id] =
+					status.sequence_number;
+
+					latest_system_statuses_[
+						status.reporter_id] = status;
 			}
 		}
 

@@ -110,6 +110,29 @@ namespace multi_uav
 			) = 0;
 
 			/**
+             * @brief 发布当前监控节点生成的系统运行状态。
+             *
+             * SYSTEM_STATUS 为广播 Topic，不指定目标接收节点。
+             *
+             * @param status 要发布的系统状态。
+             * @return DDS 写入成功时返回 true，否则返回 false。
+             */
+			virtual bool publishSystemStatus(
+				const core::SystemStatus& status
+			) = 0;
+
+			/**
+			 * @brief 获取尚未被上层处理的最新系统状态。
+			 *
+			 * 每个 reporter_id 最多返回一条最新状态。
+			 * 成功取出后清空待处理缓存，但保留序列号去重基线。
+			 *
+			 * @return 按 reporter_id 缓存的最新系统状态集合。
+			 */
+			virtual std::vector<core::SystemStatus>
+				takeReceivedSystemStatuses() = 0;
+
+			/**
 			 * @brief 发布本机生成的避障控制指令。
 			 *
 			 * @param command 避障模块计算得到的期望速度指令。

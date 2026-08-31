@@ -4,6 +4,7 @@
 #include <utility>
 #include <map>
 #include <cstdint>
+#include <cmath>
 
 #include "DomainParticipantFactory.h"
 #include "DomainParticipant.h"
@@ -35,6 +36,11 @@
 #include "MissionCommandTypeSupport.h"
 #include "MissionCommandDataWriter.h"
 #include "MissionCommandDataReader.h"
+
+#include "SystemStatus.h"
+#include "SystemStatusTypeSupport.h"
+#include "SystemStatusDataWriter.h"
+#include "SystemStatusDataReader.h"
 
 namespace
 {
@@ -68,6 +74,9 @@ namespace
 	// 项目统一使用的任务生命周期控制 Topic。
 	const char* const kMissionCommandTopic = "MISSION_COMMAND";
 
+	// 项目统一使用的系统运行状态 Topic。
+	const char* const kSystemStatusTopic = "SYSTEM_STATUS";
+
 	// 任务指令最长保留五秒，过期后由 DDS 和应用层共同过滤。
 	const int kMissionCommandLifespanMs = 5000;
 
@@ -76,6 +85,21 @@ namespace
 
 	// UAV_STATE normal update period is 100 ms (10 Hz).
 	const int kUavStateUpdatePeriodMs = 100;
+
+	// SYSTEM_STATUS 按 1 Hz 周期发布系统健康快照。
+	const int kSystemStatusUpdatePeriodMs = 1000;
+
+	// 连续三个发布周期未更新时触发 Deadline 超时。
+	const int kSystemStatusDeadlineMs =
+		3 * kSystemStatusUpdatePeriodMs;
+
+	// 超过五个发布周期的旧状态不再交付给接收端。
+	const int kSystemStatusLifespanMs =
+		5 * kSystemStatusUpdatePeriodMs;
+
+	// 五秒内没有发布者活跃迹象时认为监控发布节点离线。
+	const int kSystemStatusLivelinessLeaseMs =
+		5 * kSystemStatusUpdatePeriodMs;
 
 	// Trigger Deadline anomaly after about 3 normal update periods
 	// without a new state.
@@ -595,6 +619,170 @@ namespace multi_uav
 			};
 
 			/**
+             * @brief 接收并缓存每个发布节点的最新系统运行状态。
+             */
+			struct SystemStatusListener :
+				public DDS::DataReaderListener
+			{
+				Impl* owner;
+
+				explicit SystemStatusListener(Impl* owner_ptr)
+					: owner(owner_ptr)
+				{
+				}
+
+				void on_data_available(
+					DDS::DataReader* reader) override
+				{
+					if (owner == nullptr)
+					{
+						return;
+					}
+
+					// 保证回调结束后才能销毁对应 DataReader。
+					std::lock_guard<std::mutex> callback_lock(
+						owner->system_status_callback_mutex);
+
+					if (owner->system_status_callbacks_stopping)
+					{
+						return;
+					}
+
+					::SystemStatusDataReader* status_reader =
+						dynamic_cast<::SystemStatusDataReader*>(
+							reader);
+
+					if (status_reader == nullptr)
+					{
+						return;
+					}
+
+					::SystemStatusSeq data_values;
+					DDS::SampleInfoSeq sample_infos;
+
+					const DDS::ReturnCode_t rtn =
+						status_reader->take(
+							data_values,
+							sample_infos,
+							LENGTH_UNLIMITED,
+							DDS::ANY_SAMPLE_STATE,
+							DDS::ANY_VIEW_STATE,
+							DDS::ANY_INSTANCE_STATE);
+
+					if (rtn != DDS::RETCODE_OK)
+					{
+						return;
+					}
+
+					{
+						std::lock_guard<std::mutex> lock(
+							owner->system_status_mutex);
+
+						for (unsigned int i = 0;
+							i < sample_infos.length();
+							++i)
+						{
+							if (!sample_infos[i].valid_data)
+							{
+								continue;
+							}
+
+							const ::SystemStatus& dds_status =
+								data_values[i];
+
+							if (dds_status.reporter_id == 0)
+							{
+								continue;
+							}
+
+							core::SystemHealthLevel health_level;
+
+							switch (dds_status.health_level)
+							{
+							case SYSTEM_HEALTH_UNKNOWN:
+								health_level =
+									core::SystemHealthLevel::UNKNOWN;
+								break;
+
+							case SYSTEM_HEALTH_HEALTHY:
+								health_level =
+									core::SystemHealthLevel::HEALTHY;
+								break;
+
+							case SYSTEM_HEALTH_DEGRADED:
+								health_level =
+									core::SystemHealthLevel::DEGRADED;
+								break;
+
+							case SYSTEM_HEALTH_CRITICAL:
+								health_level =
+									core::SystemHealthLevel::CRITICAL;
+								break;
+
+							default:
+								continue;
+							}
+
+							if (!std::isfinite(
+								dds_status.max_compute_time_ms) ||
+								dds_status.max_compute_time_ms < 0.0)
+							{
+								continue;
+							}
+
+							auto last_sequence =
+								owner->last_system_status_sequences.find(
+									dds_status.reporter_id);
+
+							if (last_sequence !=
+								owner->last_system_status_sequences.end() &&
+								dds_status.sequence_number <=
+								last_sequence->second)
+							{
+								continue;
+							}
+
+							core::SystemStatus status;
+
+							status.reporter_id =
+								dds_status.reporter_id;
+							status.sequence_number =
+								dds_status.sequence_number;
+							status.timestamp_ms =
+								dds_status.timestamp_ms;
+							status.health_level =
+								health_level;
+							status.experiment_running =
+								dds_status.experiment_running != 0;
+							status.communication_healthy =
+								dds_status.communication_healthy != 0;
+							status.active_uav_count =
+								dds_status.active_uav_count;
+							status.stale_uav_count =
+								dds_status.stale_uav_count;
+							status.dropped_state_count =
+								dds_status.dropped_state_count;
+							status.max_state_age_ms =
+								dds_status.max_state_age_ms;
+							status.max_compute_time_ms =
+								dds_status.max_compute_time_ms;
+
+							owner->last_system_status_sequences[
+								status.reporter_id] =
+								status.sequence_number;
+
+								owner->latest_system_statuses[
+									status.reporter_id] = status;
+						}
+					}
+
+					status_reader->return_loan(
+						data_values,
+						sample_infos);
+				}
+			};
+
+			/**
              * @brief 接收 AVOIDANCE_COMMAND 并更新本机最新指令缓存。
              */
 			struct AvoidanceCommandListener :
@@ -733,6 +921,9 @@ namespace multi_uav
 			// MISSION_COMMAND Topic。
 			DDS::Topic* mission_command_topic = nullptr;
 
+			// SYSTEM_STATUS Topic。
+			DDS::Topic* system_status_topic = nullptr;
+
 			// DDS Publisher / Subscriber。
 			DDS::Publisher* publisher = nullptr;
 			DDS::Subscriber* subscriber = nullptr;
@@ -750,11 +941,17 @@ namespace multi_uav
 			// MISSION_COMMAND 通用 DataWriter。
 			DDS::DataWriter* mission_command_datawriter = nullptr;
 
+			// SYSTEM_STATUS 通用 DataWriter。
+			DDS::DataWriter* system_status_datawriter = nullptr;
+
 			// AVOIDANCE_COMMAND 通用 DataReader。
 			DDS::DataReader* avoidance_command_datareader = nullptr;
 
 			// MISSION_COMMAND 通用 DataReader。
 			DDS::DataReader* mission_command_datareader = nullptr;
+
+			// SYSTEM_STATUS 通用 DataReader。
+			DDS::DataReader* system_status_datareader = nullptr;
 
 			// COLLISION_ALERT 通用 DataReader。
 			DDS::DataReader* collision_alert_datareader = nullptr;
@@ -772,6 +969,9 @@ namespace multi_uav
 			// 由 MissionCommand.idl 生成的强类型 DataWriter。
 			::MissionCommandDataWriter* mission_command_writer = nullptr;
 
+			// 由 SystemStatus.idl 生成的强类型 DataWriter。
+			::SystemStatusDataWriter* system_status_writer = nullptr;
+
 			// 由 AvoidanceCommand.idl 生成的强类型 DataReader。
 			::AvoidanceCommandDataReader* avoidance_command_reader = nullptr;
 
@@ -780,6 +980,9 @@ namespace multi_uav
 
 			// 由 MissionCommand.idl 生成的强类型 DataReader。
 			::MissionCommandDataReader* mission_command_reader = nullptr;
+
+			// 由 SystemStatus.idl 生成的强类型 DataReader。
+			::SystemStatusDataReader* system_status_reader = nullptr;
 
 			// 当前节点的无人机编号。
 			core::UavId local_uav_id = 0;
@@ -838,6 +1041,23 @@ namespace multi_uav
 			// 区分“尚未收到任务指令”和“序列号恰好为 0”。
 			bool has_mission_command_sequence = false;
 
+			// 保证 SYSTEM_STATUS 回调结束后才能销毁 DataReader。
+			std::mutex system_status_callback_mutex;
+
+			// stop() 开始后拒绝新的系统状态回调访问 Reader。
+			bool system_status_callbacks_stopping = false;
+
+			// 保护系统状态接收缓存。
+			std::mutex system_status_mutex;
+
+			// 每个发布节点尚未被上层取走的一条最新系统状态。
+			std::map<std::uint32_t, core::SystemStatus>
+				latest_system_statuses;
+
+			// 每个发布节点已经接收的最大系统状态序列号。
+			std::map<std::uint32_t, std::uint64_t>
+				last_system_status_sequences;
+
 			// 保护避障指令接收缓存。
 			std::mutex avoidance_command_mutex;
 
@@ -862,6 +1082,9 @@ namespace multi_uav
 			// MISSION_COMMAND DataReader 使用的监听器。
 			MissionCommandListener mission_command_listener;
 
+			// SYSTEM_STATUS DataReader 使用的监听器。
+			SystemStatusListener system_status_listener;
+
 			// AVOIDANCE_COMMAND DataReader 使用的监听器。
 			AvoidanceCommandListener avoidance_command_listener;
 
@@ -869,6 +1092,7 @@ namespace multi_uav
 				: listener(this),
 				collision_alert_listener(this),
 				mission_command_listener(this),
+				system_status_listener(this),
 				avoidance_command_listener(this)
 			{
 			}
@@ -908,6 +1132,13 @@ namespace multi_uav
 					mission_command_callbacks_stopping = true;
 				}
 
+				{
+					std::lock_guard<std::mutex> callback_lock(
+						system_status_callback_mutex);
+
+					system_status_callbacks_stopping = true;
+				}
+
 				if (participant != nullptr)
 				{
 					// 删除 DDS 实体前先解除所有 Reader Listener，
@@ -940,7 +1171,29 @@ namespace multi_uav
 							DDS::STATUS_MASK_NONE);
 					}
 
+					if (system_status_datareader != nullptr)
+					{
+						system_status_datareader->set_listener(
+							nullptr,
+							DDS::STATUS_MASK_NONE);
+					}
+
 					DDS::ReturnCode_t delete_result;
+
+					// 按创建顺序的反方向优先删除系统状态 Reader。
+					if (subscriber != nullptr &&
+						system_status_datareader != nullptr)
+					{
+						delete_result =
+							subscriber->delete_datareader(
+								system_status_datareader);
+
+						if (delete_result == DDS::RETCODE_OK)
+						{
+							system_status_datareader = nullptr;
+							system_status_reader = nullptr;
+						}
+					}
 
 					// 按照创建顺序的反序，逐个删除 DataReader。
 					if (subscriber != nullptr &&
@@ -1028,6 +1281,11 @@ namespace multi_uav
 				mission_command_writer = nullptr;
 				mission_command_datareader = nullptr;
 				mission_command_reader = nullptr;
+				system_status_topic = nullptr;
+				system_status_datawriter = nullptr;
+				system_status_writer = nullptr;
+				system_status_datareader = nullptr;
+				system_status_reader = nullptr;
 
 				running = false;
 				local_uav_id = 0;
@@ -1060,6 +1318,15 @@ namespace multi_uav
 					has_pending_mission_command = false;
 					last_mission_command_sequence = 0;
 					has_mission_command_sequence = false;
+				}
+
+				// 清空 SYSTEM_STATUS 接收缓存和序列号基线。
+				{
+					std::lock_guard<std::mutex> status_lock(
+						system_status_mutex);
+
+					latest_system_statuses.clear();
+					last_system_status_sequences.clear();
 				}
 
 				// 清空 AVOIDANCE_COMMAND 接收缓存。
@@ -1139,6 +1406,13 @@ namespace multi_uav
 					impl_->mission_command_callback_mutex);
 
 				impl_->mission_command_callbacks_stopping = false;
+			}
+
+			{
+				std::lock_guard<std::mutex> callback_lock(
+					impl_->system_status_callback_mutex);
+
+				impl_->system_status_callbacks_stopping = false;
 			}
 
 			impl_->local_uav_id = local_uav_id;
@@ -1259,6 +1533,29 @@ namespace multi_uav
 				return false;
 			}
 
+			// 注册 SystemStatus DDS 类型。
+			const DDS::Char* system_status_type_name =
+				::SystemStatusTypeSupport::get_instance()
+				->get_type_name();
+
+			if (system_status_type_name == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			rtn =
+				::SystemStatusTypeSupport::get_instance()
+				->register_type(
+					impl_->participant,
+					system_status_type_name);
+
+			if (rtn != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
 			// 3. 创建 UAV_STATE Topic。
 			impl_->topic =
 				impl_->participant->create_topic(
@@ -1319,6 +1616,21 @@ namespace multi_uav
 				return false;
 			}
 
+			// 创建 SYSTEM_STATUS Topic。
+			impl_->system_status_topic =
+				impl_->participant->create_topic(
+					kSystemStatusTopic,
+					system_status_type_name,
+					DDS::TOPIC_QOS_DEFAULT,
+					nullptr,
+					DDS::STATUS_MASK_NONE);
+
+			if (impl_->system_status_topic == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
 			// 4. 创建 Publisher。
 			impl_->publisher =
 				impl_->participant->create_publisher(
@@ -1343,11 +1655,11 @@ namespace multi_uav
 			}
 
 			/*
- * UAV_STATE 是 10 Hz（100 ms）周期更新的实时状态数据。
- * 避碰业务更关心最新状态，而不是补发已经过时的旧状态。
- */
+             * UAV_STATE 是 10 Hz（100 ms）周期更新的实时状态数据。
+             * 避碰业务更关心最新状态，而不是补发已经过时的旧状态。
+             */
 
- // BEST_EFFORT：优先保证状态实时性，不要求可靠重传旧状态。
+            // BEST_EFFORT：优先保证状态实时性，不要求可靠重传旧状态。
 			writer_qos.reliability.kind =
 				DDS::BEST_EFFORT_RELIABILITY_QOS;
 
@@ -1572,7 +1884,65 @@ namespace multi_uav
 				return false;
 			}
 
-			// 6. 创建 Subscriber。
+			// 配置 SYSTEM_STATUS DataWriter QoS。
+			DDS::DataWriterQos system_status_writer_qos;
+
+			if (impl_->publisher->get_default_datawriter_qos(
+				system_status_writer_qos) != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 系统健康状态需要可靠送达。
+			system_status_writer_qos.reliability.kind =
+				DDS::RELIABLE_RELIABILITY_QOS;
+
+			// 后加入的节点不接收发布前的历史系统状态。
+			system_status_writer_qos.durability.kind =
+				DDS::VOLATILE_DURABILITY_QOS;
+
+			// 每个 reporter_id 实例只保留一条最新状态。
+			system_status_writer_qos.history.kind =
+				DDS::KEEP_LAST_HISTORY_QOS;
+			system_status_writer_qos.history.depth = 1;
+
+			// 连续三个发布周期未更新时触发 Deadline 超时。
+			system_status_writer_qos.deadline.period =
+				durationFromMs(kSystemStatusDeadlineMs);
+
+			// 旧系统状态超过有效期后由 DDS 自动淘汰。
+			system_status_writer_qos.lifespan.duration =
+				durationFromMs(kSystemStatusLifespanMs);
+
+			// 自动检测系统状态发布节点是否仍然在线。
+			system_status_writer_qos.liveliness.kind =
+				DDS::AUTOMATIC_LIVELINESS_QOS;
+			system_status_writer_qos.liveliness.lease_duration =
+				durationFromMs(kSystemStatusLivelinessLeaseMs);
+
+			impl_->system_status_datawriter =
+				impl_->publisher->create_datawriter(
+					impl_->system_status_topic,
+					system_status_writer_qos,
+					nullptr,
+					DDS::STATUS_MASK_NONE);
+
+			if (impl_->system_status_datawriter == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			impl_->system_status_writer =
+				dynamic_cast<::SystemStatusDataWriter*>(
+					impl_->system_status_datawriter);
+
+			if (impl_->system_status_writer == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
 
 			// 6. 创建 Subscriber。
 			impl_->subscriber =
@@ -1806,6 +2176,57 @@ namespace multi_uav
 					impl_->mission_command_datareader);
 
 			if (impl_->mission_command_reader == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			// 配置 SYSTEM_STATUS DataReader QoS。
+			DDS::DataReaderQos system_status_reader_qos;
+
+			if (impl_->subscriber->get_default_datareader_qos(
+				system_status_reader_qos) != DDS::RETCODE_OK)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			system_status_reader_qos.reliability.kind =
+				DDS::RELIABLE_RELIABILITY_QOS;
+
+			system_status_reader_qos.durability.kind =
+				DDS::VOLATILE_DURABILITY_QOS;
+
+			system_status_reader_qos.history.kind =
+				DDS::KEEP_LAST_HISTORY_QOS;
+			system_status_reader_qos.history.depth = 1;
+
+			system_status_reader_qos.deadline.period =
+				durationFromMs(kSystemStatusDeadlineMs);
+
+			system_status_reader_qos.liveliness.kind =
+				DDS::AUTOMATIC_LIVELINESS_QOS;
+			system_status_reader_qos.liveliness.lease_duration =
+				durationFromMs(kSystemStatusLivelinessLeaseMs);
+
+			impl_->system_status_datareader =
+				impl_->subscriber->create_datareader(
+					impl_->system_status_topic,
+					system_status_reader_qos,
+					&impl_->system_status_listener,
+					DDS::DATA_AVAILABLE_STATUS);
+
+			if (impl_->system_status_datareader == nullptr)
+			{
+				impl_->cleanup();
+				return false;
+			}
+
+			impl_->system_status_reader =
+				dynamic_cast<::SystemStatusDataReader*>(
+					impl_->system_status_datareader);
+
+			if (impl_->system_status_reader == nullptr)
 			{
 				impl_->cleanup();
 				return false;
@@ -2146,6 +2567,121 @@ namespace multi_uav
 
 			output_command = command;
 			return true;
+		}
+
+		bool ZrddsCommunication::publishSystemStatus(
+			const core::SystemStatus& status)
+		{
+			if (impl_ == nullptr)
+			{
+				return false;
+			}
+
+			std::lock_guard<std::mutex> lifecycle_lock(
+				impl_->lifecycle_mutex);
+
+			if (!impl_->running ||
+				impl_->system_status_writer == nullptr)
+			{
+				return false;
+			}
+
+			if (status.reporter_id == 0 ||
+				status.reporter_id != impl_->local_uav_id)
+			{
+				return false;
+			}
+
+			::SystemHealthLevel dds_health_level;
+
+			switch (status.health_level)
+			{
+			case core::SystemHealthLevel::UNKNOWN:
+				dds_health_level = SYSTEM_HEALTH_UNKNOWN;
+				break;
+
+			case core::SystemHealthLevel::HEALTHY:
+				dds_health_level = SYSTEM_HEALTH_HEALTHY;
+				break;
+
+			case core::SystemHealthLevel::DEGRADED:
+				dds_health_level = SYSTEM_HEALTH_DEGRADED;
+				break;
+
+			case core::SystemHealthLevel::CRITICAL:
+				dds_health_level = SYSTEM_HEALTH_CRITICAL;
+				break;
+
+			default:
+				return false;
+			}
+
+			if (!std::isfinite(status.max_compute_time_ms) ||
+				status.max_compute_time_ms < 0.0)
+			{
+				return false;
+			}
+
+			::SystemStatus sample;
+
+			sample.reporter_id =
+				status.reporter_id;
+			sample.sequence_number =
+				status.sequence_number;
+			sample.timestamp_ms =
+				status.timestamp_ms;
+			sample.health_level =
+				dds_health_level;
+			sample.experiment_running =
+				status.experiment_running;
+			sample.communication_healthy =
+				status.communication_healthy;
+			sample.active_uav_count =
+				status.active_uav_count;
+			sample.stale_uav_count =
+				status.stale_uav_count;
+			sample.dropped_state_count =
+				status.dropped_state_count;
+			sample.max_state_age_ms =
+				status.max_state_age_ms;
+			sample.max_compute_time_ms =
+				status.max_compute_time_ms;
+
+			const DDS::ReturnCode_t rtn =
+				impl_->system_status_writer->write(
+					sample,
+					DDS::HANDLE_NIL_NATIVE);
+
+			return rtn == DDS::RETCODE_OK;
+		}
+
+		std::vector<core::SystemStatus>
+			ZrddsCommunication::takeReceivedSystemStatuses()
+		{
+			std::vector<core::SystemStatus> result;
+
+			if (impl_ == nullptr)
+			{
+				return result;
+			}
+
+			std::lock_guard<std::mutex> lock(
+				impl_->system_status_mutex);
+
+			result.reserve(
+				impl_->latest_system_statuses.size());
+
+			for (const auto& entry :
+				impl_->latest_system_statuses)
+			{
+				result.push_back(entry.second);
+			}
+
+			// 清空待处理缓存，但保留序列号基线，
+			// 防止旧状态在 take 后重新进入缓存。
+			impl_->latest_system_statuses.clear();
+
+			return result;
 		}
 
 		/**

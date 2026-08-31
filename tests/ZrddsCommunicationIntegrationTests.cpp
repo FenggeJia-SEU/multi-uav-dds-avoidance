@@ -5,6 +5,7 @@
 #include <thread>
 #include <vector>
 #include <atomic>
+#include <limits>
 
 #include "multi_uav/communication/ZrddsCommunication.hpp"
 #include "multi_uav/core/Types.hpp"
@@ -19,6 +20,8 @@ namespace
 	using multi_uav::core::CollisionRiskLevel;
 	using multi_uav::core::MissionCommand;
 	using multi_uav::core::MissionCommandType;
+	using multi_uav::core::SystemStatus;
+	using multi_uav::core::SystemHealthLevel;
 
 	bool sameState(
 		const UavState& lhs,
@@ -636,6 +639,180 @@ namespace
 			received);
 	}
 
+	/**
+     * @brief 构造真实 ZRDDS 测试使用的系统状态。
+     */
+	SystemStatus makeSystemStatus(
+		std::uint32_t reporter_id,
+		std::uint64_t sequence_number,
+		SystemHealthLevel health_level)
+	{
+		SystemStatus status;
+
+		status.reporter_id = reporter_id;
+		status.sequence_number = sequence_number;
+		status.timestamp_ms = 2000000 + sequence_number;
+		status.health_level = health_level;
+		status.experiment_running = true;
+		status.communication_healthy = true;
+		status.active_uav_count = 4;
+		status.stale_uav_count = 1;
+		status.dropped_state_count = 6;
+		status.max_state_age_ms = 250;
+		status.max_compute_time_ms = 2.75;
+
+		return status;
+	}
+
+	bool sameSystemStatus(
+		const SystemStatus& lhs,
+		const SystemStatus& rhs)
+	{
+		return
+			lhs.reporter_id == rhs.reporter_id &&
+			lhs.sequence_number == rhs.sequence_number &&
+			lhs.timestamp_ms == rhs.timestamp_ms &&
+			lhs.health_level == rhs.health_level &&
+			lhs.experiment_running == rhs.experiment_running &&
+			lhs.communication_healthy == rhs.communication_healthy &&
+			lhs.active_uav_count == rhs.active_uav_count &&
+			lhs.stale_uav_count == rhs.stale_uav_count &&
+			lhs.dropped_state_count == rhs.dropped_state_count &&
+			lhs.max_state_age_ms == rhs.max_state_age_ms &&
+			lhs.max_compute_time_ms == rhs.max_compute_time_ms;
+	}
+
+	bool containsSystemStatus(
+		const std::vector<SystemStatus>& statuses,
+		const SystemStatus& expected)
+	{
+		for (const SystemStatus& status : statuses)
+		{
+			if (sameSystemStatus(status, expected))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	bool waitForSystemStatus(
+		ZrddsCommunication& sender,
+		ZrddsCommunication& receiver,
+		const SystemStatus& expected)
+	{
+		const int max_attempts = 50;
+
+		for (int attempt = 0;
+			attempt < max_attempts;
+			++attempt)
+		{
+			if (!sender.publishSystemStatus(expected))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(50));
+
+			const std::vector<SystemStatus> received =
+				receiver.takeReceivedSystemStatuses();
+
+			if (containsSystemStatus(received, expected))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * @brief 验证每个 reporter_id 只缓存最大序列号对应的状态。
+	 */
+	bool latestSystemStatusCacheKeepsNewest(
+		ZrddsCommunication& sender,
+		ZrddsCommunication& receiver,
+		std::uint32_t reporter_id)
+	{
+		receiver.takeReceivedSystemStatuses();
+
+		const SystemStatus oldest =
+			makeSystemStatus(
+				reporter_id,
+				1000,
+				SystemHealthLevel::HEALTHY);
+
+		const SystemStatus delayed =
+			makeSystemStatus(
+				reporter_id,
+				2000,
+				SystemHealthLevel::DEGRADED);
+
+		const SystemStatus newest =
+			makeSystemStatus(
+				reporter_id,
+				3000,
+				SystemHealthLevel::CRITICAL);
+
+		bool newest_received = false;
+
+		for (int attempt = 0;
+			attempt < 20;
+			++attempt)
+		{
+			if (!sender.publishSystemStatus(oldest))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(20));
+
+			if (!sender.publishSystemStatus(newest))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(20));
+
+			if (!sender.publishSystemStatus(delayed))
+			{
+				return false;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+
+			const std::vector<SystemStatus> received =
+				receiver.takeReceivedSystemStatuses();
+
+			if (containsSystemStatus(received, newest))
+			{
+				newest_received = true;
+				break;
+			}
+		}
+
+		if (!newest_received)
+		{
+			return false;
+		}
+
+		// take 后仍保留最大序列号基线。
+		if (!sender.publishSystemStatus(delayed))
+		{
+			return false;
+		}
+
+		std::this_thread::sleep_for(
+			std::chrono::milliseconds(200));
+
+		return receiver.takeReceivedSystemStatuses().empty();
+	}
+
 	bool concurrentPublishAndStopIsSafe()
 	{
 		ZrddsCommunication communication;
@@ -1172,6 +1349,126 @@ int main()
 			"MISSION_COMMAND with invalid type was accepted");
 	}
 
+	// UAV 1001 广播真实 SYSTEM_STATUS。
+	const SystemStatus system_status =
+		makeSystemStatus(
+			1001,
+			100,
+			SystemHealthLevel::DEGRADED);
+
+	if (!waitForSystemStatus(
+		uav1,
+		uav2,
+		system_status))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"UAV 1002 did not receive SYSTEM_STATUS");
+	}
+
+	// SYSTEM_STATUS 是广播 Topic，发布节点自身也允许接收。
+	if (!waitForSystemStatus(
+		uav1,
+		uav1,
+		system_status))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"UAV 1001 did not receive its own SYSTEM_STATUS");
+	}
+
+	// take 只能返回一次，但序列号去重基线继续保留。
+	if (!uav1.takeReceivedSystemStatuses().empty() ||
+		!uav2.takeReceivedSystemStatuses().empty())
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"SYSTEM_STATUS was returned more than once");
+	}
+
+	// reporter_id 必须与发布节点编号一致。
+	SystemStatus invalid_system_status = system_status;
+	invalid_system_status.reporter_id = 1002;
+
+	if (uav1.publishSystemStatus(invalid_system_status))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"SYSTEM_STATUS with mismatched reporter_id was accepted");
+	}
+
+	// 非法健康等级必须由发布端拒绝。
+	invalid_system_status = system_status;
+	invalid_system_status.health_level =
+		static_cast<SystemHealthLevel>(99);
+
+	if (uav1.publishSystemStatus(invalid_system_status))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"SYSTEM_STATUS with invalid health level was accepted");
+	}
+
+	// 非有限计算耗时必须被拒绝。
+	invalid_system_status = system_status;
+	invalid_system_status.max_compute_time_ms =
+		std::numeric_limits<double>::quiet_NaN();
+
+	if (uav1.publishSystemStatus(invalid_system_status))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"SYSTEM_STATUS with NaN compute time was accepted");
+	}
+
+	// 负数计算耗时必须被拒绝。
+	invalid_system_status = system_status;
+	invalid_system_status.max_compute_time_ms = -1.0;
+
+	if (uav1.publishSystemStatus(invalid_system_status))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"SYSTEM_STATUS with negative compute time was accepted");
+	}
+
+	// 验证 KEEP_LAST(1)、最新缓存和乱序序列拒绝。
+	if (!latestSystemStatusCacheKeepsNewest(
+		uav1,
+		uav2,
+		1001))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"latest SYSTEM_STATUS cache test failed");
+	}
+
+	// 验证相反方向的发布节点也能独立广播自己的状态。
+	const SystemStatus reverse_system_status =
+		makeSystemStatus(
+			1002,
+			50,
+			SystemHealthLevel::HEALTHY);
+
+	if (!waitForSystemStatus(
+		uav2,
+		uav1,
+		reverse_system_status))
+	{
+		uav2.stop();
+		uav1.stop();
+		return fail(
+			"UAV 1001 did not receive SYSTEM_STATUS from UAV 1002");
+	}
+
 	// UAV 1001 发布并接收以本机为 self_id 的真实 COLLISION_ALERT。
 	const CollisionAlert collision_alert =
 		makeCollisionAlert(1001, 1002, 10);
@@ -1395,6 +1692,12 @@ int main()
 		return fail("MISSION_COMMAND was published after stop");
 	}
 
+	if (uav1.publishSystemStatus(system_status))
+	{
+		return fail(
+			"SYSTEM_STATUS was published after stop");
+	}
+
 	if (!concurrentPublishAndStopIsSafe())
 	{
 		return fail("concurrent publishState and stop test failed");
@@ -1402,8 +1705,8 @@ int main()
 
 	std::cout
 		<< "[PASS] ZRDDS UAV_STATE, COLLISION_ALERT, "
-		<< "MISSION_COMMAND and AVOIDANCE_COMMAND "
-		<< "integration test"
+		<< "MISSION_COMMAND, SYSTEM_STATUS and "
+		<< "AVOIDANCE_COMMAND integration test"
 		<< std::endl;
 
 	return EXIT_SUCCESS;

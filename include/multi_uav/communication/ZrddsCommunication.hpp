@@ -84,6 +84,18 @@ namespace multi_uav
 				core::MissionCommand& output_command) override;
 
 			/**
+             * @brief 通过 ZRDDS 发布系统运行状态。
+             */
+			bool publishSystemStatus(
+				const core::SystemStatus& status) override;
+
+			/**
+			 * @brief 获取每个发布节点尚未处理的一条最新系统状态。
+			 */
+			std::vector<core::SystemStatus>
+				takeReceivedSystemStatuses() override;
+
+			/**
 			 * @brief 发布避障控制指令。
 			 *
 			 * 当前阶段暂未接入 AVOIDANCE_COMMAND DDS Topic。

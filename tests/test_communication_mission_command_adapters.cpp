@@ -135,6 +135,18 @@ namespace
 			return true;
 		}
 
+		bool publishSystemStatus(
+			const core::SystemStatus&) override
+		{
+			return false;
+		}
+
+		std::vector<core::SystemStatus>
+			takeReceivedSystemStatuses() override
+		{
+			return std::vector<core::SystemStatus>();
+		}
+
 		bool publishAvoidanceCommand(
 			const core::AvoidanceCommand&) override
 		{
