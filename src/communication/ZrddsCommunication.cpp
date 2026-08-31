@@ -5,6 +5,7 @@
 #include <map>
 #include <cstdint>
 #include <cmath>
+#include <limits>
 
 #include "DomainParticipantFactory.h"
 #include "DomainParticipant.h"
@@ -141,6 +142,25 @@ namespace
 			(milliseconds % 1000) * 1000000;
 		return duration;
 	}
+
+	void incrementSaturated(std::uint64_t& value)
+	{
+		if (value < std::numeric_limits<std::uint64_t>::max())
+		{
+			++value;
+		}
+	}
+
+	bool isValidReceivedState(const multi_uav::core::UavState& state)
+	{
+		return state.uav_id != 0 &&
+			std::isfinite(state.position.east_m) &&
+			std::isfinite(state.position.north_m) &&
+			std::isfinite(state.position.up_m) &&
+			std::isfinite(state.velocity.east_mps) &&
+			std::isfinite(state.velocity.north_mps) &&
+			std::isfinite(state.velocity.up_mps);
+	}
 }
 
 namespace multi_uav
@@ -273,6 +293,13 @@ namespace multi_uav
 							state.velocity.up_mps =
 								dds_state.velocity.up_mps;
 
+							if (!isValidReceivedState(state))
+							{
+								incrementSaturated(owner->
+									pending_state_receive_statistics.invalid_state_count);
+								continue;
+							}
+
 							auto last_timestamp =
 								owner->last_received_timestamps.find(state.uav_id);
 
@@ -283,6 +310,18 @@ namespace multi_uav
 									state.timestamp_ms;
 
 								owner->latest_received_states[state.uav_id] = state;
+								incrementSaturated(owner->
+									pending_state_receive_statistics.accepted_state_count);
+							}
+							else if (state.timestamp_ms == last_timestamp->second)
+							{
+								incrementSaturated(owner->
+									pending_state_receive_statistics.duplicate_state_count);
+							}
+							else
+							{
+								incrementSaturated(owner->
+									pending_state_receive_statistics.out_of_order_state_count);
 							}
 						}
 					}
@@ -1002,6 +1041,7 @@ namespace multi_uav
 			// ZRDDS Listener 收到的状态队列。
 			std::map<core::UavId, core::UavState> latest_received_states;
 			std::map<core::UavId, core::TimestampMs> last_received_timestamps;
+			StateReceiveStatistics pending_state_receive_statistics;
 
 			// 保证 COLLISION_ALERT 回调完成后才能销毁 DataReader。
 			std::mutex collision_alert_callback_mutex;
@@ -1296,6 +1336,7 @@ namespace multi_uav
 
 					latest_received_states.clear();
 					last_received_timestamps.clear();
+					pending_state_receive_statistics = StateReceiveStatistics();
 				}
 
 				// 清空 COLLISION_ALERT 接收缓存和序列号基线。
@@ -2341,6 +2382,23 @@ namespace multi_uav
 			}
 
 			impl_->latest_received_states.clear();
+
+			return result;
+		}
+
+		StateReceiveStatistics
+			ZrddsCommunication::takeStateReceiveStatistics()
+		{
+			if (impl_ == nullptr)
+			{
+				return StateReceiveStatistics();
+			}
+
+			std::lock_guard<std::mutex> lock(impl_->queue_mutex);
+			const StateReceiveStatistics result =
+				impl_->pending_state_receive_statistics;
+			impl_->pending_state_receive_statistics =
+				StateReceiveStatistics();
 
 			return result;
 		}

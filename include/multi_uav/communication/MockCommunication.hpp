@@ -6,6 +6,7 @@
 #include <map>
 
 #include "multi_uav/communication/ICommunication.hpp"
+#include "multi_uav/communication/IStateReceiveStatisticsSource.hpp"
 
 namespace multi_uav
 {
@@ -21,7 +22,9 @@ namespace multi_uav
 		 * 某个节点发布状态后，状态会通过内存模拟总线发送给
 		 * 其他已经启动的节点，用于前期算法开发和联调。
 		 */
-		class MockCommunication final : public ICommunication
+		class MockCommunication final :
+			public ICommunication,
+			public IStateReceiveStatisticsSource
 		{
 		public:
 			MockCommunication();
@@ -41,6 +44,9 @@ namespace multi_uav
 			) override;
 
 			std::vector<core::UavState> takeReceivedStates() override;
+
+			StateReceiveStatistics
+				takeStateReceiveStatistics() override;
 
 			bool publishCollisionAlert(
 				const core::CollisionAlert& alert
@@ -105,6 +111,9 @@ namespace multi_uav
 
 			// 等待上层处理的其他无人机状态。
 			std::vector<core::UavState> received_states_;
+
+			// 等待监控采集的增量接收统计。
+			StateReceiveStatistics pending_state_receive_statistics_;
 
 			// 保护碰撞告警缓存和乱序判断基准。
 			std::mutex collision_alert_mutex_;

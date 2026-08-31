@@ -69,6 +69,7 @@ add_library(
     src/application/DetectionReportSource.cpp
     src/application/MissionCommandApplication.cpp
     src/application/PreferredVelocitySource.cpp
+    src/application/StateReceiveStatisticsForwarder.cpp
     src/application/UavStateIngestionService.cpp
 )
 
@@ -310,6 +311,25 @@ if(BUILD_TESTING)
     add_test(
         NAME uav_state_ingestion_service_tests
         COMMAND uav_state_ingestion_service_tests
+    )
+
+    # 通信层 UAV_STATE 增量统计、监控转发和 Mock 重启语义测试。
+    add_executable(
+        state_receive_statistics_tests
+        tests/StateReceiveStatisticsTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        state_receive_statistics_tests
+        PRIVATE
+        multi_uav_application
+        Threads::Threads
+    )
+
+    add_test(
+        NAME state_receive_statistics_tests
+        COMMAND state_receive_statistics_tests
     )
 
     # 监控应用通过真实 MockCommunication 状态通道发布的端到端测试。
