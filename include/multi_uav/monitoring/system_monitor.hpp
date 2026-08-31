@@ -15,7 +15,6 @@ namespace multi_uav {
 			// 基础飞行状态（复用 core::UavState，包含 uav_id, timestamp_ms, position, velocity）
 			core::UavState state;
 
-			// 目标点 (ENU 坐标系，复用 core::Position3D)
 			core::Position3D target_position;
 
 			// 算法与运行状态字段（默认值修正：表示未初始化/未知状态）
@@ -23,13 +22,13 @@ namespace multi_uav {
 			uint8_t mode = 255;              // 模式 (255: UNKNOWN, 0: AUTO, 1: MANUAL, 2: RTL)
 			uint8_t conflict = 255;          // 冲突状态 (255: UNKNOWN, 0: 无冲突, 1: 预警, 2: 紧急规避)
 
-			// 安全与算法评估指标
+			// 安全与算法评估指标（未评估或未知字段采用明确无效语义 -1 / -1.0）
 			double tcpa_s = -1.0;            // 预计碰撞时间 (s)
 			double dcpa_m = -1.0;            // 预计最小距离 (m)
-			double min_separation_m = -1.0;  // 当前与最近邻机距离 (m, 未初始化为 -1.0)
+			double min_separation_m = -1.0;  // 当前与最近邻机距离 (m)
 			int64_t state_age_ms = 0;        // 数据新鲜度/延迟 (ms)
-			int32_t drop_count = 0;          // 丢包数/连续丢失帧数
-			double compute_time_ms = 0.0;    // 算法单帧计算耗时 (ms)
+			int32_t drop_count = -1;         // 丢包数/连续丢失帧数 (未计算时为 -1)
+			double compute_time_ms = -1.0;   // 算法单帧计算耗时 (ms, 未计算时为 -1.0)
 		};
 
 		// 2. 监控节点订阅表

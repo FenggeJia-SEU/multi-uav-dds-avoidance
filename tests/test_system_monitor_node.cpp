@@ -88,9 +88,12 @@ void testSystemMonitorNodeBasic() {
 	ENSURE(results.size() == 1);
 	ENSURE(results[0].state.uav_id == 101);
 	ENSURE(results[0].state_age_ms == 80);
-	// 验证未评估字段不乱填默认真实值
+	// 验证未知字段使用明确的 UNKNOWN/-1 语义，不与合法 0 值混淆
 	ENSURE(results[0].planner == "UNKNOWN");
 	ENSURE(results[0].mode == 255);
+	ENSURE(results[0].target_position.east_m == -999.0);
+	ENSURE(results[0].drop_count == -1);
+	ENSURE(results[0].compute_time_ms == -1.0);
 
 	logger.close();
 

@@ -246,7 +246,7 @@ if(ENABLE_ZRDDS)
             "Copying ZRDDS runtime DLLs"
     )
 
-	# License 拷贝逻辑
+	# License 拷贝逻辑与 WARNING 提示
     if(EXISTS "${ZRDDS_HOME_DIR}/zrddslicence.lic")
         add_custom_command(
             TARGET multi_uav_dds
@@ -258,6 +258,8 @@ if(ENABLE_ZRDDS)
             COMMENT
                 "Copying ZRDDS licence file"
         )
+    else()
+        message(WARNING "ZRDDS licence file not found at ${ZRDDS_HOME_DIR}/zrddslicence.lic. Runtime verification may fail.")
     endif()
 
     message(STATUS "ZRDDS support enabled")

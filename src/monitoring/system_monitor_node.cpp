@@ -14,6 +14,11 @@ namespace multi_uav {
 				UAVStatus status;
 				status.state = state;
 
+				// 设置 target_position 显式无效值 (-999.0)
+				status.target_position.east_m = -999.0;
+				status.target_position.north_m = -999.0;
+				status.target_position.up_m = -999.0;
+
 				// 计算数据延迟/新鲜度 (state_age_ms = 当前系统时间 - 数据时间戳)
 				if (current_time_ms >= state.timestamp_ms) {
 					status.state_age_ms = static_cast<int64_t>(current_time_ms - state.timestamp_ms);

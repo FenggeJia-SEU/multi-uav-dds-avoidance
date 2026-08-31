@@ -34,9 +34,9 @@ namespace multi_uav {
                 status.state.velocity.up_mps = std::cos(step_angle);
 
                 // 2. 目标点模拟 (ENU)
-                status.target_position.east_m = 0.0; 
-                status.target_position.north_m = 0.0; 
-                status.target_position.up_m = status.state.position.up_m;
+				status.target_position.east_m = -999.0;
+				status.target_position.north_m = -999.0;
+				status.target_position.up_m = -999.0;
 
                 // 3. 监控与其他模拟指标
                 status.planner = "MockPlanner";
