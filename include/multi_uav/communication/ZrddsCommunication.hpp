@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "multi_uav/communication/ICommunication.hpp"
+#include "multi_uav/communication/IStateReceiveStatisticsSource.hpp"
 
 namespace multi_uav
 {
@@ -19,7 +20,9 @@ namespace multi_uav
 		 * 隐藏在 ZrddsCommunication.cpp 中，避免
 		 * ZRDDS 依赖泄漏到公共头文件。
 		 */
-		class ZrddsCommunication final : public ICommunication
+		class ZrddsCommunication final :
+			public ICommunication,
+			public IStateReceiveStatisticsSource
 		{
 		public:
 			ZrddsCommunication();
@@ -61,6 +64,9 @@ namespace multi_uav
 			 */
 			std::vector<core::UavState>
 				takeReceivedStates() override;
+
+			StateReceiveStatistics
+				takeStateReceiveStatistics() override;
 
 			/**
              * @brief 通过 ZRDDS 发布碰撞告警。

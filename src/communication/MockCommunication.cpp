@@ -3,11 +3,22 @@
 #include <algorithm>
 #include <utility>
 #include <cmath>
+#include <limits>
 
 namespace multi_uav
 {
 	namespace communication
 	{
+		namespace
+		{
+			void incrementSaturated(std::uint64_t& value)
+			{
+				if (value < std::numeric_limits<std::uint64_t>::max())
+				{
+					++value;
+				}
+			}
+		}
 
 		// 定义进程内所有 Mock 节点共同使用的模拟通信总线。
 		std::mutex MockCommunication::bus_mutex_;
@@ -84,6 +95,7 @@ namespace multi_uav
 			// 停止后清空尚未处理的接收数据。
 			std::lock_guard<std::mutex> queue_lock(queue_mutex_);
 			received_states_.clear();
+			pending_state_receive_statistics_ = StateReceiveStatistics();
 
 			std::lock_guard<std::mutex> alert_lock(
 				collision_alert_mutex_);
@@ -151,6 +163,19 @@ namespace multi_uav
 
 			// swap 可以取出全部消息，并同时清空内部接收队列。
 			result.swap(received_states_);
+
+			return result;
+		}
+
+		StateReceiveStatistics
+			MockCommunication::takeStateReceiveStatistics()
+		{
+			std::lock_guard<std::mutex> lock(queue_mutex_);
+
+			const StateReceiveStatistics result =
+				pending_state_receive_statistics_;
+			pending_state_receive_statistics_ =
+				StateReceiveStatistics();
 
 			return result;
 		}
@@ -400,6 +425,8 @@ namespace multi_uav
 		{
 			std::lock_guard<std::mutex> lock(queue_mutex_);
 			received_states_.push_back(state);
+			incrementSaturated(
+				pending_state_receive_statistics_.accepted_state_count);
 		}
 
 		void MockCommunication::enqueueCollisionAlert(
