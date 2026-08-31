@@ -947,6 +947,54 @@ if(BUILD_TESTING)
         COMMAND simulation_uav_adapter_tests
     )
 
+	    # 标准场景工厂及与现有模拟器/Adapter 的兼容性测试。
+
+    add_executable(
+        scenario_factory_tests
+        tests/ScenarioFactoryTests.cpp
+        src/simulation/ScenarioFactory.cpp
+        src/simulation/SimulationUavAdapter.cpp
+        src/simulation/KinematicSimulator.cpp
+    )
+
+    target_include_directories(
+        scenario_factory_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME scenario_factory_tests
+        COMMAND scenario_factory_tests
+    )
+    # 通过 ICommunication 验证 Node 的命令消费与状态发布。
+ 
+    add_executable(
+        simulation_uav_node_tests
+        tests/SimulationUavNodeTests.cpp
+        src/simulation/SimulationUavNode.cpp
+        src/simulation/SimulationUavAdapter.cpp
+        src/simulation/KinematicSimulator.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_include_directories(
+        simulation_uav_node_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        simulation_uav_node_tests
+        PRIVATE
+        Threads::Threads
+    )
+
+    add_test(
+        NAME simulation_uav_node_tests
+        COMMAND simulation_uav_node_tests
+    )
+
     # Test-only application-to-simulator command integration.
     add_executable(
         test_avoidance_simulation_integration
