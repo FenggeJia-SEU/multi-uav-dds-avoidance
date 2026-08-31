@@ -85,7 +85,7 @@ CSV 落盘与断言严格化（修改项）：
   - 增加冲突落盘准确性校验：按逗号解析每一行，精准提取第 14 列（Index 13，即 `conflict` 字段），严格断言落盘数据中 `conflict == 1` 的记录数恰好只有 1 条。
 
 可视化脚本坐标系安全校验（修改项）：
-  - 修改 `visualization/plot_replay.py`：强化输入 CSV 的 Schema 拦截逻辑。明确定义 ENU（`pos_east_m, pos_north_m, pos_up_m`）与 XYZ（`pos_x, pos_y, pos_z`）两套坐标系校验规则，严禁坐标系混搭；若格式非法或混搭直接打印 Error 并异常退出。
+  - 修改 visualization/plot_replay.py 强化输入 CSV 的 Schema 拦截逻辑。明确定义 ENU（pos_east_m, pos_north_m, pos_up_m`）与 XYZ（`pos_x, pos_y, pos_z`）两套坐标系校验规则，严禁坐标系混搭；若格式非法或混搭直接打印 Error 并异常退出。
 
 编译与全量 CTest 验证（验证项）：
   - 开启 `-DENABLE_ZRDDS=ON` 宏并完成 Debug 增量编译，全量运行 19 项单元与集成测试（包含 `zrdds_communication_integration_tests`），测试通过率 100%。
@@ -118,7 +118,7 @@ CMake 部署：新增 `configure_zrdds_license` Helper，覆盖所有 ZRDDS 相�
 编译与构建：VS2017 + x64 + v140 + C++14 + ENABLE_ZRDDS=ON 构建无 error/warning。
 
 CTest 自动化测试：
-  全量运行 CTest，包含 test_mock_logger、test_system_monitor_node、zrdds_communication_integration_tests、test_system_status_monitoring_zrdds_integration 及 detection_freshness_integration_tests 在内的 38/38 项单元与集成测试全部 Passed，测试通过率 100%，与最新 main 分支保持对齐[cite: 7]。
+  全量运行 CTest，包含 test_mock_logger、test_system_monitor_node、zrdds_communication_integration_tests、test_system_status_monitoring_zrdds_integration 及 detection_freshness_integration_tests 在内的 38/38 项单元与集成测试全部 Passed，测试通过率 100%，与最新 main 分支保持对齐。
 
 3D 轨迹回放与可视化验证：
   执行命令：python visualization/plot_replay.py mock_uav_status.csv
