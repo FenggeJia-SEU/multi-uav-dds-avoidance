@@ -72,9 +72,9 @@ def main():
         ax.scatter(uav_data[x_col].iloc[-1], uav_data[y_col].iloc[-1], uav_data[z_col].iloc[-1], 
                    color=colors[i % len(colors)], marker='^', s=60)
 
-    # 5. 冲突高亮渲染 (conflict != 0 且 != 255 标记为红色散点)
+    # 5. 冲突高亮渲染 (限定只高亮真实冲突 1: 预警, 2: 紧急规避)
     if 'conflict' in df.columns:
-        conflict_df = df[(df['conflict'] != 0) & (df['conflict'] != 255)]
+        conflict_df = df[(df['conflict'] == 1) | (df['conflict'] == 2)]
         if not conflict_df.empty:
             ax.scatter(conflict_df[x_col], conflict_df[y_col], conflict_df[z_col], 
                        color='red', marker='X', s=100, label='Conflict / Alert Point')

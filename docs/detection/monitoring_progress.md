@@ -36,6 +36,7 @@ struct UAVStatus {
     int32_t drop_count = -1;         // 丢包数/连续丢失帧数 (未计算时为 -1)
     double compute_time_ms = -1.0;   // 算法单帧计算耗时 (ms, 未计算时为 -1.0)
 };
+```
 
 ## 标准 CSV 导出 20 字段表头
 日志记录器输出表头展平为标准 20 字段，顺序严格对应：
@@ -108,18 +109,20 @@ CMake 构建逻辑重构与许可证自动化注入（修改项）：
 环境变量与中文字符集路径兼容（规范项）：
  规范项目环境要求：ZRDDS_HOME 环境变量及物理路径必须位于纯英文路径下（如 D:\ZRDDS\ZRDDS-2.5.0）。
 
-[2026-08-31] 队长审查意见修复与字段无效语义对齐
-核心结构体默认值对齐：将 `UAVStatus` 中的 `drop_count` 默认值调整为 `-1`，`compute_time_ms` 默认值调整为 `-1.0`，严格保持未知/未评估字段采用负值无效语义。
-节点处理逻辑增强：在 `SystemMonitorNode::processStates` 中显式为未赋值的 `target_position` 注入 `(-999.0, -999.0, -999.0)` ENU 显式无效坐标，防止空值混乱。
+[2026-08-31] 深度 Review 修复与 CMake Helper 重构
+默认值收拢：将 `target_position` 默认无效坐标 `(-999.0, -999.0, -999.0)` 集中由 `UAVStatus` 结构体自身初始化。
+冲突限定：MetricsCalculator 及 plot_replay.py 严格限定仅对 `conflict == 1 || conflict == 2` 进行统计与高亮渲染。
+CMake 部署：新增 `configure_zrdds_license` Helper，覆盖所有 ZRDDS 相关 target，保证单独构建时不依赖外部产物。
 
 ## 5. 当前测试与验证状态
 编译与构建：VS2017 + x64 + v140 + C++14 + ENABLE_ZRDDS=ON 构建无 error/warning。
 
 CTest 自动化测试：
- 验证结果：全量 29/29 项测试（包含 test_mock_logger、test_system_monitor_node 以及 zrdds_communication_integration_tests 和 test_avoidance_zrdds_input_integration）全部 Passed，通过率 100%。与最新 main 保持 29 项对齐。
+  全量运行 CTest，包含 test_mock_logger、test_system_monitor_node、zrdds_communication_integration_tests、test_system_status_monitoring_zrdds_integration 及 detection_freshness_integration_tests 在内的 38/38 项单元与集成测试全部 Passed，测试通过率 100%，与最新 main 分支保持对齐[cite: 7]。
 
-3D 轨迹回放验证：
- 运行命令：python visualization/plot_replay.py mock_uav_status.csv
+3D 轨迹回放与可视化验证：
+  执行命令：python visualization/plot_replay.py mock_uav_status.csv
+  验证通过：正确解析 ENU 20 字段坐标系，针对非法/混搭坐标系可精准拦截抛错；仅对 conflict == 1 || conflict == 2 的预警与紧急规避节点进行红色 X 散点高亮渲染。
 
 ## 6. 与其他模块对接接口规范
 通信/避障/冲突检测模块在与本模块对接时请遵循以下规则：
@@ -131,5 +134,3 @@ CTest 自动化测试：
 [ ] 系统主流程集成：在 apps/main.cpp 中实例化 SystemMonitorNode 并接入主循环进行实时监控。
 
 [ ] 真实 Metrics 统计：将 MetricsCalculator 中的时延与丢包率计算接入真实 DDS 序列号与高精度时间戳统计。
-
-[x] 冲突高亮渲染：在 Python 3D 轨迹回放脚本中添加逻辑，当检测到 conflict != 0 时自动将轨迹点标记为红色预警点（已在近期脚本迭代中完成）。

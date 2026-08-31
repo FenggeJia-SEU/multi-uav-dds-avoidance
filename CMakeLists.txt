@@ -250,21 +250,22 @@ if(ENABLE_ZRDDS)
             "Copying ZRDDS runtime DLLs"
     )
 
-    # License 拷贝逻辑与 WARNING 提示
-    if(EXISTS "${ZRDDS_HOME_DIR}/zrddslicence.lic")
-        add_custom_command(
-            TARGET multi_uav_dds
-            POST_BUILD
-            COMMAND
-                ${CMAKE_COMMAND} -E copy_if_different
-                "${ZRDDS_HOME_DIR}/zrddslicence.lic"
-                "$<TARGET_FILE_DIR:multi_uav_dds>"
-            COMMENT
-                "Copying ZRDDS licence file"
-        )
-    else()
-        message(WARNING "ZRDDS licence file not found at ${ZRDDS_HOME_DIR}/zrddslicence.lic. Runtime verification may fail.")
-    endif()
+    # 封装统一的 Licence 部署 helper
+    function(configure_zrdds_license TARGET_NAME)
+        if(ENABLE_ZRDDS AND TARGET ${TARGET_NAME})
+            if(EXISTS "${ZRDDS_HOME_DIR}/zrddslicence.lic")
+                add_custom_command(
+                    TARGET ${TARGET_NAME} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        "${ZRDDS_HOME_DIR}/zrddslicence.lic"
+                        "$<TARGET_FILE_DIR:${TARGET_NAME}>/zrddslicence.lic"
+                    COMMENT "Deploying ZRDDS licence for target ${TARGET_NAME}"
+                )
+            endif()
+        endif()
+    endfunction()
+
+    configure_zrdds_license(multi_uav_dds)
 
     message(STATUS "ZRDDS support enabled")
     message(STATUS "ZRDDS_HOME: ${ZRDDS_HOME_DIR}")
@@ -1121,25 +1122,9 @@ if(BUILD_TESTING)
             RUN_SERIAL TRUE
         )
 
-        if(EXISTS "${ZRDDS_HOME_DIR}/zrddslicence.lic")
-            add_custom_command(
-                TARGET zrdds_communication_integration_tests
-                POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${ZRDDS_HOME_DIR}/zrddslicence.lic"
-                    "$<TARGET_FILE_DIR:zrdds_communication_integration_tests>"
-                COMMENT "Copying ZRDDS licence for zrdds_communication_integration_tests"
-            )
-
-            add_custom_command(
-                TARGET test_avoidance_zrdds_input_integration
-                POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${ZRDDS_HOME_DIR}/zrddslicence.lic"
-                    "$<TARGET_FILE_DIR:test_avoidance_zrdds_input_integration>"
-                COMMENT "Copying ZRDDS licence for test_avoidance_zrdds_input_integration"
-            )
-        endif()
+        configure_zrdds_license(zrdds_communication_integration_tests)
+        configure_zrdds_license(test_system_status_monitoring_zrdds_integration)
+        configure_zrdds_license(test_avoidance_zrdds_input_integration)
 
     endif()
 

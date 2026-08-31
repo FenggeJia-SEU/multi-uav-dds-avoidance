@@ -15,8 +15,14 @@ namespace multi_uav {
 			// 基础飞行状态（复用 core::UavState，包含 uav_id, timestamp_ms, position, velocity）
 			core::UavState state;
 
-			// 目标点 (ENU 坐标系，复用 core::Position3D)
-			core::Position3D target_position;
+			// 目标点 (默认集中初始化：调用默认构造函数后将 ENU 设为 -999.0)
+			core::Position3D target_position = [] {
+				core::Position3D pos;
+				pos.east_m = -999.0;
+				pos.north_m = -999.0;
+				pos.up_m = -999.0;
+				return pos;
+			}();
 
 			// 算法与运行状态字段（默认值修正：表示未初始化/未知状态）
 			std::string planner = "UNKNOWN"; // 规划器名称 (未知/未匹配时)

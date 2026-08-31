@@ -61,8 +61,8 @@ namespace multi_uav {
 						valid_comp_time_count++;
 					}
 
-					// 3. 事件指标：统计触发冲突/预警的帧数/记录数 (0: 无冲突, 255: UNKNOWN)
-					if (uav.conflict != 0 && uav.conflict != 255) {
+					// 3. 事件指标：严格限定仅统计合法冲突值 (1: 预警, 2: 紧急规避)
+					if (uav.conflict == 1 || uav.conflict == 2) {
 						metrics.total_conflicts++;
 					}
 
