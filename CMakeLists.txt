@@ -70,6 +70,7 @@ add_library(
     src/application/MissionCommandApplication.cpp
     src/application/PreferredVelocitySource.cpp
     src/application/StateReceiveStatisticsForwarder.cpp
+    src/application/SystemStatusMonitoringPipeline.cpp
     src/application/UavStateIngestionService.cpp
 )
 
@@ -330,6 +331,25 @@ if(BUILD_TESTING)
     add_test(
         NAME state_receive_statistics_tests
         COMMAND state_receive_statistics_tests
+    )
+
+    # 完整监控流水线的 Mock 摄取、统计转发和周期发布测试。
+    add_executable(
+        system_status_monitoring_pipeline_tests
+        tests/SystemStatusMonitoringPipelineTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        system_status_monitoring_pipeline_tests
+        PRIVATE
+        multi_uav_application
+        Threads::Threads
+    )
+
+    add_test(
+        NAME system_status_monitoring_pipeline_tests
+        COMMAND system_status_monitoring_pipeline_tests
     )
 
     # 监控应用通过真实 MockCommunication 状态通道发布的端到端测试。
@@ -927,6 +947,55 @@ if(BUILD_TESTING)
             COMMAND zrdds_communication_integration_tests
         )
 
+        # 真实 ZRDDS 下的 UAV_STATE 摄取、统计转发和 SYSTEM_STATUS 发布链路。
+        add_executable(
+            test_system_status_monitoring_zrdds_integration
+            tests/test_system_status_monitoring_zrdds_integration.cpp
+            src/communication/ZrddsCommunication.cpp
+            dds/generated/UavState.cpp
+            dds/generated/UavStateTypeSupport.cpp
+            dds/generated/AvoidanceCommand.cpp
+            dds/generated/AvoidanceCommandTypeSupport.cpp
+            dds/generated/CollisionAlert.cpp
+            dds/generated/CollisionAlertTypeSupport.cpp
+            dds/generated/MissionCommand.cpp
+            dds/generated/MissionCommandTypeSupport.cpp
+            dds/generated/SystemStatus.cpp
+            dds/generated/SystemStatusTypeSupport.cpp
+        )
+
+        target_include_directories(
+            test_system_status_monitoring_zrdds_integration
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+            "${ZRDDS_CORE_INCLUDE_DIR}"
+            "${ZRDDS_CPP_INCLUDE_DIR}"
+        )
+
+        target_compile_definitions(
+            test_system_status_monitoring_zrdds_integration
+            PRIVATE
+            _ZRDDSCPPINTERFACE
+            _ZRDDSDLLIMPORT
+        )
+
+        target_link_libraries(
+            test_system_status_monitoring_zrdds_integration
+            PRIVATE
+            multi_uav_application
+            Threads::Threads
+            debug
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+            optimized
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+        )
+
+        add_test(
+            NAME test_system_status_monitoring_zrdds_integration
+            COMMAND test_system_status_monitoring_zrdds_integration
+        )
+
 		add_executable(
             test_avoidance_zrdds_input_integration
             tests/test_avoidance_zrdds_input_integration.cpp
@@ -982,6 +1051,7 @@ if(BUILD_TESTING)
         # Serial execution prevents cross-test discovery and sample interference.
         set_tests_properties(
             zrdds_communication_integration_tests
+            test_system_status_monitoring_zrdds_integration
             test_avoidance_zrdds_input_integration
             PROPERTIES
             RUN_SERIAL TRUE
