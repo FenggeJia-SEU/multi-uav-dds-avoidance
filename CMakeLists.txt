@@ -978,11 +978,13 @@ if(BUILD_TESTING)
         src/communication/MockCommunication.cpp
     )
 
-    target_include_directories(
-        simulation_uav_node_tests
-        PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-    )
+
+	target_link_libraries(
+    simulation_uav_node_tests
+    PRIVATE
+    multi_uav_application
+    Threads::Threads
+)
 
     target_link_libraries(
         simulation_uav_node_tests
