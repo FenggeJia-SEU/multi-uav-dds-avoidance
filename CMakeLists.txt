@@ -250,18 +250,32 @@ if(ENABLE_ZRDDS)
             "Copying ZRDDS runtime DLLs"
     )
 
-    # 封装统一的 Licence 部署 helper
+
+    # 统一 Licence 文件路径与存在性检查
+	set(
+         ZRDDS_LICENSE_FILE
+         "${ZRDDS_HOME_DIR}/zrddslicence.lic"
+    )
+	if(NOT EXISTS "${ZRDDS_LICENSE_FILE}")
+        message(WARNING
+             "ZRDDS licence file not found: ${ZRDDS_LICENSE_FILE}. "
+             "ZRDDS runtime targets may fail to start."
+        )
+    endif()
+
+	# 封装统一的 Licence 部署 helper
     function(configure_zrdds_license TARGET_NAME)
-        if(ENABLE_ZRDDS AND TARGET ${TARGET_NAME})
-            if(EXISTS "${ZRDDS_HOME_DIR}/zrddslicence.lic")
-                add_custom_command(
-                    TARGET ${TARGET_NAME} POST_BUILD
-                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                        "${ZRDDS_HOME_DIR}/zrddslicence.lic"
-                        "$<TARGET_FILE_DIR:${TARGET_NAME}>/zrddslicence.lic"
-                    COMMENT "Deploying ZRDDS licence for target ${TARGET_NAME}"
-                )
-            endif()
+        if(TARGET ${TARGET_NAME}
+           AND EXISTS "${ZRDDS_LICENSE_FILE}")
+            add_custom_command(
+                TARGET ${TARGET_NAME}
+                POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${ZRDDS_LICENSE_FILE}"
+                    "$<TARGET_FILE_DIR:${TARGET_NAME}>/zrddslicence.lic"
+                COMMENT
+                    "Deploying ZRDDS licence for target ${TARGET_NAME}"
+            )
         endif()
     endfunction()
 
