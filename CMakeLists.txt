@@ -69,6 +69,7 @@ add_library(
     src/application/CommunicationCommandSink.cpp
     src/application/CommunicationMissionCommandSink.cpp
     src/application/CommunicationMissionCommandSource.cpp
+    src/application/DetectionCollisionAlertPipeline.cpp
     src/application/DetectionReportSource.cpp
     src/application/MissionCommandApplication.cpp
     src/application/PreferredVelocitySource.cpp
@@ -557,6 +558,26 @@ if(BUILD_TESTING)
     add_test(
         NAME test_detection_collision_alert_mock_integration
         COMMAND test_detection_collision_alert_mock_integration
+    )
+
+    # One-cycle local/remote state ingestion, authoritative SYSTEM_STATUS
+    # policy and conservative COLLISION_ALERT lifecycle tests.
+    add_executable(
+        detection_collision_alert_pipeline_tests
+        tests/DetectionCollisionAlertPipelineTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        detection_collision_alert_pipeline_tests
+        PRIVATE
+        multi_uav_application
+        Threads::Threads
+    )
+
+    add_test(
+        NAME detection_collision_alert_pipeline_tests
+        COMMAND detection_collision_alert_pipeline_tests
     )
 
     # State time-alignment tests.
