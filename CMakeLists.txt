@@ -6,7 +6,8 @@ project(multi_uav_dds LANGUAGES CXX)
 # 如果是 MSVC 编译器，在编译所有文件前强制预包含指令集头文件
 if (MSVC)
     # 针对 MSVC 强制在所有编译单元前包含 <intrin.h> 和 <immintrin.h>
-    add_compile_options(/FI"intrin.h" /FI"immintrin.h" /bigobj)
+    # 注意：移除全局 /bigobj，避免误用于不需要的目标
+    add_compile_options(/FI"intrin.h" /FI"immintrin.h")
     
     # 确保使能 SSE2 及以上指令集
     if (CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -235,6 +236,12 @@ if(ENABLE_ZRDDS)
         _ZRDDSCPPINTERFACE
         _ZRDDSDLLIMPORT
     )
+
+    # LNK1163 / COFF 段过大仅在 MSVC 编译生成了海量 DDS 桩代码的目标时触发
+    # 精确将 /bigobj 作用于 multi_uav_dds target，防止影响全局 MSVC 编译
+    if (MSVC)
+        target_compile_options(multi_uav_dds PRIVATE /bigobj)
+    endif()
 
     target_link_libraries(
         multi_uav_dds
