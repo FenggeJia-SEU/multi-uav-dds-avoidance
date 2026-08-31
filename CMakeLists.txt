@@ -69,6 +69,7 @@ add_library(
     src/application/DetectionReportSource.cpp
     src/application/MissionCommandApplication.cpp
     src/application/PreferredVelocitySource.cpp
+    src/application/UavStateIngestionService.cpp
 )
 
 add_library(
@@ -112,6 +113,13 @@ target_include_directories(
     multi_uav_monitoring
     PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+# 状态摄取服务需要把同一批 UAV_STATE 同时写入检测缓存和监控采集器。
+target_link_libraries(
+    multi_uav_application
+    PUBLIC
+    multi_uav_monitoring
 )
 
 # ------------------------------------------------------------
@@ -283,6 +291,25 @@ if(BUILD_TESTING)
     add_test(
         NAME system_status_data_collector_tests
         COMMAND system_status_data_collector_tests
+    )
+
+    # 通信状态单次取数、检测缓存写入和监控统计的应用层测试。
+    add_executable(
+        uav_state_ingestion_service_tests
+        tests/UavStateIngestionServiceTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        uav_state_ingestion_service_tests
+        PRIVATE
+        multi_uav_application
+        Threads::Threads
+    )
+
+    add_test(
+        NAME uav_state_ingestion_service_tests
+        COMMAND uav_state_ingestion_service_tests
     )
 
     # 监控应用通过真实 MockCommunication 状态通道发布的端到端测试。
