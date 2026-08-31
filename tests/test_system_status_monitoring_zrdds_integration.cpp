@@ -327,5 +327,9 @@ int main()
 	std::cout
 		<< "System status monitoring ZRDDS integration test passed."
 		<< std::endl;
+
+	// 显式给 ZRDDS 后台通信线程留出优雅退出的时间，防止 CTest 捕获退出时的静态资源析构 SegFault
+	std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
 	return EXIT_SUCCESS;
 }

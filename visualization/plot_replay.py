@@ -29,7 +29,7 @@ def main():
         print("[Warning] CSV file is empty!")
         sys.exit(0)
 
-    # 2. 【核心增强】必要字段校验，禁止 ENU / XYZ 坐标系混搭
+    # 2. 【队长要求的核心校验】必要字段校验，严格禁止 ENU / XYZ 坐标系混搭
     if 'uav_id' not in df.columns:
         print("[Error] Invalid CSV schema: Missing required field 'uav_id'.")
         sys.exit(1)
@@ -41,7 +41,7 @@ def main():
     has_enu = all(col in df.columns for col in enu_cols)
     has_xyz = all(col in df.columns for col in xyz_cols)
 
-    # 优先匹配 ENU，其次匹配 XYZ
+    # 优先匹配标准 ENU 20 字段坐标系，其次匹配通用 XYZ 坐标系
     if has_enu:
         x_col, y_col, z_col = enu_cols
     elif has_xyz:
@@ -72,9 +72,9 @@ def main():
         ax.scatter(uav_data[x_col].iloc[-1], uav_data[y_col].iloc[-1], uav_data[z_col].iloc[-1], 
                    color=colors[i % len(colors)], marker='^', s=60)
 
-    # 5. 冲突高亮渲染 (conflict != 0 标记为红色散点)
+    # 5. 冲突高亮渲染 (conflict != 0 且 != 255 标记为红色散点)
     if 'conflict' in df.columns:
-        conflict_df = df[df['conflict'] != 0]
+        conflict_df = df[(df['conflict'] != 0) & (df['conflict'] != 255)]
         if not conflict_df.empty:
             ax.scatter(conflict_df[x_col], conflict_df[y_col], conflict_df[z_col], 
                        color='red', marker='X', s=100, label='Conflict / Alert Point')

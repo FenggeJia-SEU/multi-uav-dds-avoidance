@@ -110,6 +110,8 @@ add_library(
     src/monitoring/SystemStatusDataCollector.cpp
     src/monitoring/SystemStatusMonitoringApplication.cpp
     src/monitoring/CommunicationSystemStatusSink.cpp
+    src/monitoring/csv_logger.cpp
+    src/monitoring/system_monitor_node.cpp
 )
 
 target_include_directories(
@@ -136,13 +138,13 @@ if(ENABLE_ZRDDS)
         src/communication/ZrddsCommunication.cpp
         dds/generated/UavState.cpp
         dds/generated/UavStateTypeSupport.cpp
-		dds/generated/AvoidanceCommand.cpp
+        dds/generated/AvoidanceCommand.cpp
         dds/generated/AvoidanceCommandTypeSupport.cpp
-		dds/generated/CollisionAlert.cpp
+        dds/generated/CollisionAlert.cpp
         dds/generated/CollisionAlertTypeSupport.cpp
-	    dds/generated/MissionCommand.cpp
+        dds/generated/MissionCommand.cpp
         dds/generated/MissionCommandTypeSupport.cpp
-		dds/generated/SystemStatus.cpp
+        dds/generated/SystemStatus.cpp
         dds/generated/SystemStatusTypeSupport.cpp
     )
 
@@ -213,7 +215,7 @@ if(ENABLE_ZRDDS)
     target_include_directories(
         multi_uav_dds
         PRIVATE
-		${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+        ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
         "${ZRDDS_CORE_INCLUDE_DIR}"
         "${ZRDDS_CPP_INCLUDE_DIR}"
     )
@@ -248,7 +250,7 @@ if(ENABLE_ZRDDS)
             "Copying ZRDDS runtime DLLs"
     )
 
-	# License 拷贝逻辑与 WARNING 提示
+    # License 拷贝逻辑与 WARNING 提示
     if(EXISTS "${ZRDDS_HOME_DIR}/zrddslicence.lic")
         add_custom_command(
             TARGET multi_uav_dds
@@ -393,7 +395,6 @@ if(BUILD_TESTING)
         src/monitoring/csv_logger.cpp
     )
 
-    # 包含头文件路径
     target_include_directories(
         test_mock_logger 
         PRIVATE 
@@ -405,7 +406,7 @@ if(BUILD_TESTING)
         COMMAND test_mock_logger
     )
 
-	# 监控模块 System Monitor Node 测试
+    # 监控模块 System Monitor Node 测试
     add_executable(test_system_monitor_node
         tests/test_system_monitor_node.cpp
         src/monitoring/system_monitor_node.cpp
@@ -667,7 +668,7 @@ if(BUILD_TESTING)
         COMMAND test_communication_mission_command_adapters
     )
 
-	# Mission lifecycle application state-machine tests.
+    # Mission lifecycle application state-machine tests.
     add_executable(
         test_mission_command_application
         tests/test_mission_command_application.cpp
@@ -684,7 +685,7 @@ if(BUILD_TESTING)
         COMMAND test_mission_command_application
     )
 
-	# Mock end-to-end mission application integration test.
+    # Mock end-to-end mission application integration test.
     add_executable(
         test_mission_command_mock_integration
         tests/test_mission_command_mock_integration.cpp
@@ -833,7 +834,8 @@ if(BUILD_TESTING)
         NAME kinematic_simulator_tests
         COMMAND kinematic_simulator_tests
     )
-	    # Simulation platform adapter contract tests.
+
+    # Simulation platform adapter contract tests.
     add_executable(
         simulation_uav_adapter_tests
         tests/SimulationUavAdapterTests.cpp
@@ -851,6 +853,7 @@ if(BUILD_TESTING)
         NAME simulation_uav_adapter_tests
         COMMAND simulation_uav_adapter_tests
     )
+
     # Test-only application-to-simulator command integration.
     add_executable(
         test_avoidance_simulation_integration
@@ -869,7 +872,7 @@ if(BUILD_TESTING)
         COMMAND test_avoidance_simulation_integration
     )
 
-	add_executable(
+    add_executable(
         mock_communication_command_tests
         tests/MockCommunicationCommandTests.cpp
         src/communication/MockCommunication.cpp
@@ -922,7 +925,7 @@ if(BUILD_TESTING)
         COMMAND mock_communication_mission_command_tests
     )
 
-	# Mock 通信层的系统状态广播、缓存、去重和重启测试。
+    # Mock 通信层的系统状态广播、缓存、去重和重启测试。
     add_executable(
         mock_communication_system_status_tests
         tests/MockCommunicationSystemStatusTests.cpp
@@ -940,20 +943,20 @@ if(BUILD_TESTING)
         COMMAND mock_communication_system_status_tests
     )
 
-	if(ENABLE_ZRDDS)
+    if(ENABLE_ZRDDS)
         add_executable(
             zrdds_communication_integration_tests
             tests/ZrddsCommunicationIntegrationTests.cpp
             src/communication/ZrddsCommunication.cpp
             dds/generated/UavState.cpp
             dds/generated/UavStateTypeSupport.cpp
-			dds/generated/AvoidanceCommand.cpp
+            dds/generated/AvoidanceCommand.cpp
             dds/generated/AvoidanceCommandTypeSupport.cpp
-			dds/generated/CollisionAlert.cpp
+            dds/generated/CollisionAlert.cpp
             dds/generated/CollisionAlertTypeSupport.cpp
-			dds/generated/MissionCommand.cpp
+            dds/generated/MissionCommand.cpp
             dds/generated/MissionCommandTypeSupport.cpp
-			dds/generated/SystemStatus.cpp
+            dds/generated/SystemStatus.cpp
             dds/generated/SystemStatusTypeSupport.cpp
         )
 
@@ -1037,7 +1040,7 @@ if(BUILD_TESTING)
             COMMAND test_system_status_monitoring_zrdds_integration
         )
 
-		add_executable(
+        add_executable(
             test_avoidance_zrdds_input_integration
             tests/test_avoidance_zrdds_input_integration.cpp
             src/communication/ZrddsCommunication.cpp
@@ -1049,13 +1052,14 @@ if(BUILD_TESTING)
             dds/generated/UavStateTypeSupport.cpp
             dds/generated/AvoidanceCommand.cpp
             dds/generated/AvoidanceCommandTypeSupport.cpp
-			dds/generated/CollisionAlert.cpp
+            dds/generated/CollisionAlert.cpp
             dds/generated/CollisionAlertTypeSupport.cpp
-	        dds/generated/MissionCommand.cpp
+            dds/generated/MissionCommand.cpp
             dds/generated/MissionCommandTypeSupport.cpp
-			dds/generated/SystemStatus.cpp
+            dds/generated/SystemStatus.cpp
             dds/generated/SystemStatusTypeSupport.cpp
-	    )
+        )
+
         target_include_directories(
             test_avoidance_zrdds_input_integration
             PRIVATE
@@ -1098,7 +1102,7 @@ if(BUILD_TESTING)
             RUN_SERIAL TRUE
         )
 
-		if(EXISTS "${ZRDDS_HOME_DIR}/zrddslicence.lic")
+        if(EXISTS "${ZRDDS_HOME_DIR}/zrddslicence.lic")
             add_custom_command(
                 TARGET zrdds_communication_integration_tests
                 POST_BUILD

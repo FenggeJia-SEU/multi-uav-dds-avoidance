@@ -15,6 +15,7 @@ namespace multi_uav {
 			// 基础飞行状态（复用 core::UavState，包含 uav_id, timestamp_ms, position, velocity）
 			core::UavState state;
 
+			// 目标点 (ENU 坐标系，复用 core::Position3D)
 			core::Position3D target_position;
 
 			// 算法与运行状态字段（默认值修正：表示未初始化/未知状态）

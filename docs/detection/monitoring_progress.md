@@ -1,15 +1,15 @@
 ## 监控与可视化模块（Monitoring & Visualization）开发进度记录
-文档版本：V0.5
-更新时间：2026-08-30
+文档版本：V0.6
+更新时间：2026-08-31
 分支名称：feature/system-monitor-refactor
 
 ## 1. 模块目的与定位
 监控与可视化模块主要负责：
-* **数据记录与持久化**：实时接收/模拟多无人机运行状态，计算 State Age（数据新鲜度/延迟），并以标准格式落地为 20 字段 CSV 文件，用于事后回放与分析。
-* **状态监控节点**：提供 `SystemMonitorNode` 监控节点。其架构设计为：通信状态由上层统一 `take` 一次，再把同一批 `UavState` 分发给 Detection 和 `SystemMonitorNode`；`SystemMonitorNode` 本身不直接消费通信队列或调用 `takeReceivedStates()`。
-* **Mock 数据生成**：在 DDS 通信与真实节点未完全就位前，提供高逼真的多机 3D 螺旋/圆形飞行轨迹模拟数据。
-* **系统性能与安全指标评估**：对飞行历史数据中的安全距离、数据延迟及通信质量进行统计评估。
-* **轨迹 3D 回放与可视化**：提供 Python 离线/实时 3D 轨迹绘制工具，直观展示多机飞行形态与目标点分布。
+* 数据记录与持久化：实时接收/模拟多无人机运行状态，计算 State Age（数据新鲜度/延迟），并以标准格式落地为 20 字段 CSV 文件，用于事后回放与分析。
+* 状态监控节点：提供 `SystemMonitorNode` 监控节点。其架构设计为：通信状态由上层统一 `take` 一次，再把同一批 `UavState` 分发给 Detection 和 `SystemMonitorNode`；`SystemMonitorNode` 本身不直接消费通信队列或调用 `takeReceivedStates()`。
+* Mock 数据生成：在 DDS 通信与真实节点未完全就位前，提供高逼真的多机 3D 螺旋/圆形飞行轨迹模拟数据。
+* 系统性能与安全指标评估：对飞行历史数据中的安全距离、数据延迟及通信质量进行统计评估。
+* 轨迹 3D 回放与可视化：提供 Python 离线/实时 3D 轨迹绘制工具，直观展示多机飞行形态与目标点分布。
 
 ## 2. 核心数据结构与规范
 为保证全项目公共字段定义的一致性，监控模块直接复用全项目统一的基础数据类型。
@@ -33,8 +33,8 @@ struct UAVStatus {
     double dcpa_m = -1.0;            // 预计最小距离 (m)
     double min_separation_m = -1.0;  // 当前与最近邻机距离 (m)
     int64_t state_age_ms = 0;        // 数据新鲜度/延迟 (ms)
-    int32_t drop_count = 0;          // 丢包数/连续丢失帧数
-    double compute_time_ms = 0.0;    // 算法单帧计算耗时 (ms)
+    int32_t drop_count = -1;         // 丢包数/连续丢失帧数 (未计算时为 -1)
+    double compute_time_ms = -1.0;   // 算法单帧计算耗时 (ms, 未计算时为 -1.0)
 };
 
 ## 标准 CSV 导出 20 字段表头
@@ -44,7 +44,7 @@ timestamp_ms, uav_id, pos_east_m, pos_north_m, pos_up_m, vel_east_mps, vel_north
 ## 3. 主要代码与类说明
 include/multi_uav/monitoring/system_monitor.hpp: 核心结构体 UAVStatus（复用 core::UavState）及订阅表定义。
 
-include/multi_uav/monitoring/system_monitor_node.hpp & src/monitoring/system_monitor_node.cpp: SystemMonitorNode 监控节点，接收上层分发的 UavState 批次数据，计算 State Age 并驱动 CSV 批量落盘。
+include/multi_uav/monitoring/system_monitor_node.hpp & src/monitoring/system_monitor_node.cpp: SystemMonitorNode 监控节点，接收上层分发的 UavState 批次数据，默认初始化 target_position 为 (-999.0, -999.0, -999.0) 无效值，计算 State Age 并驱动 CSV 批量落盘。
 
 include/multi_uav/monitoring/csv_logger.hpp & src/monitoring/csv_logger.cpp: CsvLogger 线程安全的 CSV 日志写入器，自动初始化 20 字段表头并格式化落盘。
 
@@ -107,6 +107,10 @@ CMake 构建逻辑重构与许可证自动化注入（修改项）：
 
 环境变量与中文字符集路径兼容（规范项）：
  规范项目环境要求：ZRDDS_HOME 环境变量及物理路径必须位于纯英文路径下（如 D:\ZRDDS\ZRDDS-2.5.0）。
+
+[2026-08-31] 队长审查意见修复与字段无效语义对齐
+核心结构体默认值对齐：将 `UAVStatus` 中的 `drop_count` 默认值调整为 `-1`，`compute_time_ms` 默认值调整为 `-1.0`，严格保持未知/未评估字段采用负值无效语义。
+节点处理逻辑增强：在 `SystemMonitorNode::processStates` 中显式为未赋值的 `target_position` 注入 `(-999.0, -999.0, -999.0)` ENU 显式无效坐标，防止空值混乱。
 
 ## 5. 当前测试与验证状态
 编译与构建：VS2017 + x64 + v140 + C++14 + ENABLE_ZRDDS=ON 构建无 error/warning。
