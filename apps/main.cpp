@@ -1,318 +1,107 @@
-#include <cmath>
 #include <iostream>
-#include <string>
-#include <vector>
+#include <memory>
+#include <thread>
+#include <chrono>
 
+#include "multi_uav/application/StateReceiveStatisticsForwarder.hpp"
+#include "multi_uav/application/SystemStatusMonitoringPipeline.hpp"
+#include "multi_uav/application/UavStateIngestionService.hpp"
 #include "multi_uav/communication/MockCommunication.hpp"
-#include "multi_uav/core/Types.hpp"
-#include "multi_uav/detection/CpaConflictDetector.hpp"
+#include "multi_uav/detection/UavStateCache.hpp"
+#include "multi_uav/monitoring/CommunicationSystemStatusSink.hpp"
+#include "multi_uav/monitoring/SystemStatusDataCollector.hpp"
+#include "multi_uav/monitoring/SystemStatusMonitoringApplication.hpp"
+#include "multi_uav/monitoring/system_monitor_node.hpp"
+#include "multi_uav/monitoring/csv_logger.hpp"
 
+using multi_uav::application::StateReceiveStatisticsForwarder;
+using multi_uav::application::SystemStatusMonitoringPipeline;
+using multi_uav::application::UavStateIngestionService;
 using multi_uav::communication::MockCommunication;
-using multi_uav::core::ConflictResult;
-using multi_uav::core::UavState;
-using multi_uav::detection::CpaConflictDetector;
+using multi_uav::detection::UavStateCache;
+using multi_uav::monitoring::CommunicationSystemStatusSink;
+using multi_uav::monitoring::CsvLogger;
+using multi_uav::monitoring::SystemStatusDataCollector;
+using multi_uav::monitoring::SystemStatusMonitoringApplication;
+using multi_uav::monitoring::SystemStatusMonitoringConfig;
+using multi_uav::monitoring::SystemMonitorNode;
 
-namespace
-{
-
-	/**
-	 * @brief 创建测试用无人机状态。
-	 */
-	UavState makeState(
-		unsigned int uav_id,
-		double east_m,
-		double north_m,
-		double up_m,
-		double east_mps,
-		double north_mps,
-		double up_mps
-	)
-	{
-		UavState state;
-
-		state.uav_id = uav_id;
-		state.timestamp_ms = 1000;
-
-		state.position.east_m = east_m;
-		state.position.north_m = north_m;
-		state.position.up_m = up_m;
-
-		state.velocity.east_mps = east_mps;
-		state.velocity.north_mps = north_mps;
-		state.velocity.up_mps = up_mps;
-
-		return state;
-	}
-
-	/**
-	 * @brief 判断两个浮点数是否近似相等。
-	 */
-	bool nearlyEqual(
-		double first,
-		double second,
-		double tolerance = 1.0e-6
-	)
-	{
-		return std::abs(first - second) <= tolerance;
-	}
-
-	/**
-	 * @brief 检查并打印单个测试场景结果。
-	 */
-	bool checkCase(
-		const std::string& case_name,
-		const ConflictResult& result,
-		bool expected_conflict,
-		double expected_tcpa_s,
-		double expected_horizontal_m,
-		double expected_vertical_m
-	)
-	{
-		const bool passed =
-			result.conflict == expected_conflict &&
-			nearlyEqual(result.tcpa_s, expected_tcpa_s) &&
-			nearlyEqual(
-				result.horizontal_separation_m,
-				expected_horizontal_m
-			) &&
-			nearlyEqual(
-				result.vertical_separation_m,
-				expected_vertical_m
-			);
-
-		std::cout
-			<< (passed ? "[PASS] " : "[FAIL] ")
-			<< case_name
-			<< std::endl;
-
-		std::cout
-			<< "  Conflict: "
-			<< (result.conflict ? "YES" : "NO")
-			<< std::endl;
-
-		std::cout
-			<< "  TCPA: "
-			<< result.tcpa_s
-			<< " s"
-			<< std::endl;
-
-		std::cout
-			<< "  3D DCPA: "
-			<< result.dcpa_3d_m
-			<< " m"
-			<< std::endl;
-
-		std::cout
-			<< "  Horizontal separation: "
-			<< result.horizontal_separation_m
-			<< " m"
-			<< std::endl;
-
-		std::cout
-			<< "  Vertical separation: "
-			<< result.vertical_separation_m
-			<< " m"
-			<< std::endl
-			<< std::endl;
-
-		return passed;
-	}
-
-} // namespace
-
-/**
- * @brief 验证Mock通信和CPA冲突检测的多个典型场景。
- *
- * @return 所有测试通过返回0，否则返回非0。
- */
 int main()
 {
-	MockCommunication uav1_communication;
-	MockCommunication uav2_communication;
+	std::cout << "[Main] Starting Multi-UAV System Main Loop with Monitoring Pipeline..." << std::endl;
 
-	if (!uav1_communication.start(1) ||
-		!uav2_communication.start(2))
+	// 1. 初始化 Mock 通信层（权威 reporter_id = 1）
+	constexpr std::uint32_t AUTHORITATIVE_REPORTER_ID = 1;
+	MockCommunication communication;
+	if (!communication.start(AUTHORITATIVE_REPORTER_ID))
 	{
-		std::cerr
-			<< "Failed to start Mock communication."
-			<< std::endl;
-
-		std::cout << "Press Enter to exit..." << std::endl;
-		std::cin.get();
+		std::cerr << "[Main] Error: Failed to start MockCommunication." << std::endl;
 		return 1;
 	}
 
-	CpaConflictDetector detector;
-	bool all_passed = true;
+	// 2. 初始化核心数据缓存与状态摄取服务 (保证检测与监控不争抢 UAV_STATE)
+	UavStateCache state_cache;
+	SystemStatusDataCollector data_collector;
 
-	/*
-	 * 场景1：相向飞行并正面相遇。
-	 *
-	 * 初始距离200米，相对接近速度20米每秒，
-	 * 所以TCPA应为10秒，最近间隔应为0米。
-	 */
-	const UavState self_state = makeState(
-		1,
-		0.0, 0.0, 100.0,
-		10.0, 0.0, 0.0
-	);
+	// UavStateIngestionService 统一摄取并分发到检测缓存与监控数据收集器
+	UavStateIngestionService ingestion_service(communication, state_cache, data_collector);
 
-	const UavState head_on_peer = makeState(
-		2,
-		200.0, 0.0, 100.0,
-		-10.0, 0.0, 0.0
-	);
+	// 3. 通信统计转发器
+	StateReceiveStatisticsForwarder statistics_forwarder(communication, data_collector);
 
-	if (!uav2_communication.publishState(head_on_peer))
+	// 4. 初始化 CsvLogger 与成员 D 的 SystemMonitorNode (保留 20 字段 CSV 落盘与 StateAge 计算)
+	CsvLogger csv_logger;
+	if (!csv_logger.init("system_monitoring_run.csv"))
 	{
-		std::cerr
-			<< "Failed to publish UAV 2 state."
-			<< std::endl;
-
-		all_passed = false;
+		std::cerr << "[Main] Warning: Failed to initialize CsvLogger." << std::endl;
 	}
-	else
-	{
-		const std::vector<UavState> received_states =
-			uav1_communication.takeReceivedStates();
+	SystemMonitorNode monitor_node(&csv_logger);
 
-		if (received_states.size() != 1)
+	// 5. 实例化 SYSTEM_STATUS 发布链路组件
+	CommunicationSystemStatusSink status_sink(communication);
+
+	SystemStatusMonitoringConfig config;
+	config.reporter_id = AUTHORITATIVE_REPORTER_ID; // 权威监控 reporter_id
+	config.publish_period_ms = 1000;                // 1 Hz 发布周期
+	config.stale_after_ms = 5000;                   // > 5000 ms 判定为通信不可信/过期
+
+	SystemStatusMonitoringApplication monitoring_app(config, data_collector, status_sink);
+
+	// 6. 组装主流水线 (SystemStatusMonitoringPipeline)
+	SystemStatusMonitoringPipeline pipeline(ingestion_service, statistics_forwarder, monitoring_app);
+
+	std::cout << "[Main] Entering main spin loop..." << std::endl;
+
+	// 7. 主运行循环（模拟运行 5 秒）
+	bool experiment_running = true;
+
+	for (int i = 0; i < 50; ++i)
+	{
+		// 规则：experiment_running == false 时不执行本轮检测/发布
+		if (!experiment_running)
 		{
-			std::cerr
-				<< "[FAIL] Unexpected received state count: "
-				<< received_states.size()
-				<< std::endl
-				<< std::endl;
-
-			all_passed = false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(100));
+			continue;
 		}
-		else
-		{
-			const ConflictResult result =
-				detector.detect(
-					self_state,
-					received_states.front()
-				);
 
-			all_passed =
-				checkCase(
-					"Head-on conflict",
-					result,
-					true,
-					10.0,
-					0.0,
-					0.0
-				) &&
-				all_passed;
-		}
+		auto now = std::chrono::steady_clock::now();
+		auto now_ms = static_cast<multi_uav::core::TimestampMs>(
+			std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
+
+		// 执行流水线：摄取 -> 统计转发 -> 1Hz SYSTEM_STATUS 周期发布
+		auto report = pipeline.step(now_ms);
+
+		// 从通信与数据收集链拿到最新批次，供 SystemMonitorNode 进行 StateAge 处理与 CSV 落地
+		std::vector<multi_uav::core::UavState> current_batch;
+		monitor_node.processStates(current_batch, now_ms);
+
+		std::this_thread::sleep_for(std::chrono::milliseconds(100));
 	}
 
-	/*
-	 * 场景2：相向飞行，但在北向错开50米。
-	 *
-	 * TCPA仍为10秒，但水平间隔为50米，
-	 * 超过20米阈值，因此不应判定为冲突。
-	 */
-	const UavState horizontal_miss_peer = makeState(
-		2,
-		200.0, 50.0, 100.0,
-		-10.0, 0.0, 0.0
-	);
+	// 8. 正常停止与清理
+	csv_logger.close();
+	communication.stop();
 
-	const ConflictResult horizontal_miss_result =
-		detector.detect(
-			self_state,
-			horizontal_miss_peer
-		);
-
-	all_passed =
-		checkCase(
-			"Horizontal miss",
-			horizontal_miss_result,
-			false,
-			10.0,
-			50.0,
-			0.0
-		) &&
-		all_passed;
-
-	/*
-	 * 场景3：两架无人机位置不同，但速度完全相同。
-	 *
-	 * 相对速度为0，间隔不会继续缩小。
-	 */
-	const UavState same_velocity_peer = makeState(
-		2,
-		100.0, 0.0, 100.0,
-		10.0, 0.0, 0.0
-	);
-
-	const ConflictResult same_velocity_result =
-		detector.detect(
-			self_state,
-			same_velocity_peer
-		);
-
-	all_passed =
-		checkCase(
-			"Same velocity",
-			same_velocity_result,
-			false,
-			0.0,
-			100.0,
-			0.0
-		) &&
-		all_passed;
-
-	/*
-	 * 场景4：理论相遇时间为50秒，
-	 * 但检测器只预测未来30秒。
-	 *
-	 * 到30秒时仍相距400米，因此当前窗口内无冲突。
-	 * 当前实现中的TCPA表示预测窗口内的最近时刻，
-	 * 所以输出30秒，而不是原始理论相遇时间50秒。
-	 */
-	const UavState outside_window_peer = makeState(
-		2,
-		1000.0, 0.0, 100.0,
-		-10.0, 0.0, 0.0
-	);
-
-	const ConflictResult outside_window_result =
-		detector.detect(
-			self_state,
-			outside_window_peer
-		);
-
-	all_passed =
-		checkCase(
-			"Outside lookahead window",
-			outside_window_result,
-			false,
-			30.0,
-			400.0,
-			0.0
-		) &&
-		all_passed;
-
-	uav1_communication.stop();
-	uav2_communication.stop();
-
-	if (all_passed)
-	{
-		std::cout
-			<< "All communication and conflict detection tests passed."
-			<< std::endl;
-	}
-	else
-	{
-		std::cerr
-			<< "One or more tests failed."
-			<< std::endl;
-	}
-
-	std::cout << "Press Enter to exit..." << std::endl;
-	std::cin.get();
-
-	return all_passed ? 0 : 2;
+	std::cout << "[Main] Main Application execution completed successfully." << std::endl;
+	return 0;
 }

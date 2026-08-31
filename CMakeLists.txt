@@ -6,7 +6,7 @@ project(multi_uav_dds LANGUAGES CXX)
 # 如果是 MSVC 编译器，在编译所有文件前强制预包含指令集头文件
 if (MSVC)
     # 针对 MSVC 强制在所有编译单元前包含 <intrin.h> 和 <immintrin.h>
-    add_compile_options(/FI"intrin.h" /FI"immintrin.h")
+    add_compile_options(/FI"intrin.h" /FI"immintrin.h" /bigobj)
     
     # 确保使能 SSE2 及以上指令集
     if (CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -39,6 +39,12 @@ target_include_directories(
     multi_uav_dds
     PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(
+    multi_uav_dds
+    PRIVATE
+    multi_uav_application
 )
 
 # Pure avoidance algorithm library. It has no DDS/ZRDDS dependency.
