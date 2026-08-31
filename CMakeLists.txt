@@ -445,6 +445,25 @@ if(BUILD_TESTING)
         COMMAND conflict_detection_service_tests
     )
 
+    # 三机摄取、StateAge 风险、过期排除与恢复的完整检测链路测试。
+    add_executable(
+        detection_freshness_integration_tests
+        tests/DetectionFreshnessIntegrationTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        detection_freshness_integration_tests
+        PRIVATE
+        multi_uav_application
+        Threads::Threads
+    )
+
+    add_test(
+        NAME detection_freshness_integration_tests
+        COMMAND detection_freshness_integration_tests
+    )
+
     # State time-alignment tests.
     add_executable(
         state_time_alignment_tests
