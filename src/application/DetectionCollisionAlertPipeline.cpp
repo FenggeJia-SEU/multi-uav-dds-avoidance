@@ -1,6 +1,7 @@
 #include "multi_uav/application/DetectionCollisionAlertPipeline.hpp"
 
 #include "multi_uav/communication/ICommunication.hpp"
+#include "multi_uav/communication/ICommunicationHealthSource.hpp"
 #include "multi_uav/detection/ConflictDetectionService.hpp"
 
 #include <stdexcept>
@@ -14,15 +15,23 @@ namespace multi_uav
 		DetectionCollisionAlertPipeline::DetectionCollisionAlertPipeline(
 			const DetectionCollisionAlertPipelineConfig& config,
 			communication::ICommunication& communication,
+			communication::ICommunicationHealthSource& health_source,
 			UavStateIngestionService& ingestion_service,
 			CollisionAlertApplication& collision_alert_application)
 			: config_(config),
 			  communication_(communication),
+			  health_source_(health_source),
 			  ingestion_service_(ingestion_service),
 			  collision_alert_application_(collision_alert_application),
 			  detection_source_(nullptr),
 			  avoidance_application_(nullptr),
-			  has_authoritative_status_(false)
+			  has_authoritative_status_(false),
+			  uav_state_deadline_active_(false),
+			  system_status_deadline_active_(false),
+			  uav_state_liveliness_lost_(false),
+			  system_status_liveliness_lost_(false),
+			  uav_state_liveliness_recovery_pending_(false),
+			  system_status_liveliness_recovery_pending_(false)
 		{
 			if (config_.authoritative_reporter_id == 0)
 			{
@@ -41,17 +50,25 @@ namespace multi_uav
 		DetectionCollisionAlertPipeline::DetectionCollisionAlertPipeline(
 			const DetectionCollisionAlertPipelineConfig& config,
 			communication::ICommunication& communication,
+			communication::ICommunicationHealthSource& health_source,
 			UavStateIngestionService& ingestion_service,
 			IDetectionReportSource& detection_source,
 			CollisionAlertApplication& collision_alert_application,
 			AvoidanceApplication& avoidance_application)
 			: config_(config),
 			  communication_(communication),
+			  health_source_(health_source),
 			  ingestion_service_(ingestion_service),
 			  collision_alert_application_(collision_alert_application),
 			  detection_source_(&detection_source),
 			  avoidance_application_(&avoidance_application),
-			  has_authoritative_status_(false)
+			  has_authoritative_status_(false),
+			  uav_state_deadline_active_(false),
+			  system_status_deadline_active_(false),
+			  uav_state_liveliness_lost_(false),
+			  system_status_liveliness_lost_(false),
+			  uav_state_liveliness_recovery_pending_(false),
+			  system_status_liveliness_recovery_pending_(false)
 		{
 			if (config_.authoritative_reporter_id == 0)
 			{
@@ -120,6 +137,11 @@ namespace multi_uav
 				report.system_status_stale,
 				report.system_status_expired);
 
+			updateCommunicationHealthPolicy(report, now_ms);
+			report.communication_mode = mergeCommunicationHealth(
+				report.communication_mode,
+				report);
+
 			if (report.communication_mode ==
 				DetectionCommunicationMode::Paused)
 			{
@@ -152,6 +174,146 @@ namespace multi_uav
 			}
 			report.detection_executed = true;
 			return report;
+		}
+
+		void DetectionCollisionAlertPipeline::
+			updateCommunicationHealthPolicy(
+				DetectionCollisionAlertPipelineReport& report,
+				core::TimestampMs now_ms)
+		{
+			report.communication_health_snapshot =
+				health_source_.takeCommunicationHealth();
+			report.communication_health_observed_at_ms = now_ms;
+
+			const bool accepted_remote_state =
+				report.remote_ingestion.inserted_count != 0 ||
+				report.remote_ingestion.updated_count != 0;
+			const bool accepted_authoritative_status =
+				report.accepted_authoritative_status_count != 0;
+
+			// A recovery sample only clears an anomaly that was already pending
+			// before this cycle. Events observed below therefore win over samples
+			// delivered in the same tick, independent of DDS callback order.
+			if (uav_state_deadline_active_ && accepted_remote_state)
+			{
+				uav_state_deadline_active_ = false;
+			}
+			if (system_status_deadline_active_ &&
+				accepted_authoritative_status)
+			{
+				system_status_deadline_active_ = false;
+			}
+
+			if (uav_state_liveliness_lost_ &&
+				uav_state_liveliness_recovery_pending_ &&
+				accepted_remote_state)
+			{
+				uav_state_liveliness_lost_ = false;
+				uav_state_liveliness_recovery_pending_ = false;
+			}
+			if (system_status_liveliness_lost_ &&
+				system_status_liveliness_recovery_pending_ &&
+				accepted_authoritative_status)
+			{
+				system_status_liveliness_lost_ = false;
+				system_status_liveliness_recovery_pending_ = false;
+			}
+
+			for (const communication::DeadlineStatus& status :
+				report.communication_health_snapshot.deadline_status)
+			{
+				if (status.missed_count == 0)
+				{
+					continue;
+				}
+
+				if (status.topic ==
+					communication::CommunicationTopic::UAV_STATE)
+				{
+					report.uav_state_deadline_miss_observed = true;
+					uav_state_deadline_active_ = true;
+				}
+				else if (status.topic ==
+					communication::CommunicationTopic::SYSTEM_STATUS)
+				{
+					report.system_status_deadline_miss_observed = true;
+					system_status_deadline_active_ = true;
+				}
+			}
+
+			for (const communication::LivelinessStatus& status :
+				report.communication_health_snapshot.liveliness_status)
+			{
+				if (status.topic ==
+					communication::CommunicationTopic::UAV_STATE)
+				{
+					if (!status.alive)
+					{
+						uav_state_liveliness_lost_ = true;
+						uav_state_liveliness_recovery_pending_ = false;
+					}
+					else if (uav_state_liveliness_lost_)
+					{
+						uav_state_liveliness_recovery_pending_ = true;
+					}
+				}
+				else if (status.topic ==
+					communication::CommunicationTopic::SYSTEM_STATUS)
+				{
+					if (!status.alive)
+					{
+						system_status_liveliness_lost_ = true;
+						system_status_liveliness_recovery_pending_ = false;
+					}
+					else if (system_status_liveliness_lost_)
+					{
+						system_status_liveliness_recovery_pending_ = true;
+					}
+				}
+			}
+
+			report.uav_state_deadline_active =
+				uav_state_deadline_active_;
+			report.system_status_deadline_active =
+				system_status_deadline_active_;
+			report.uav_state_liveliness_lost =
+				uav_state_liveliness_lost_;
+			report.system_status_liveliness_lost =
+				system_status_liveliness_lost_;
+		}
+
+		DetectionCommunicationMode
+			DetectionCollisionAlertPipeline::mergeCommunicationHealth(
+				DetectionCommunicationMode system_status_mode,
+				const DetectionCollisionAlertPipelineReport& report) const
+		{
+			// A stopped experiment is a scheduling decision, not a health rank.
+			if (system_status_mode == DetectionCommunicationMode::Paused)
+			{
+				return DetectionCommunicationMode::Paused;
+			}
+
+			if (system_status_mode ==
+					DetectionCommunicationMode::Untrusted ||
+				report.system_status_deadline_active ||
+				report.system_status_liveliness_lost)
+			{
+				return DetectionCommunicationMode::Untrusted;
+			}
+
+			if (system_status_mode == DetectionCommunicationMode::Critical ||
+				report.uav_state_liveliness_lost)
+			{
+				return DetectionCommunicationMode::Critical;
+			}
+
+			if (system_status_mode == DetectionCommunicationMode::Degraded ||
+				report.uav_state_deadline_active)
+			{
+				return DetectionCommunicationMode::Degraded;
+			}
+
+			return DetectionCommunicationMode::Healthy;
 		}
 
 		DetectionCommunicationMode
