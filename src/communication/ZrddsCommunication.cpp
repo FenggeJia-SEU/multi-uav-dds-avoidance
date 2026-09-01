@@ -1298,7 +1298,11 @@ namespace multi_uav
 				int alive_count_change,
 				int not_alive_count_change)
 			{
-				const bool all_known_writers_alive =
+				const bool loss_reported =
+					not_alive_count_change > 0;
+				const bool recovery_reported =
+					alive_count_change > 0;
+				const bool initial_alive_state =
 					alive_count > 0 && not_alive_count == 0;
 
 				const std::uint64_t alive_change =
@@ -1322,7 +1326,26 @@ namespace multi_uav
 				{
 					if (status.topic == topic_kind)
 					{
-						status.alive = all_known_writers_alive;
+						// A newly lost writer wins if DDS reports loss and
+						// recovery in the same aggregate callback.
+						if (loss_reported)
+						{
+							status.alive = false;
+						}
+						else if (recovery_reported)
+						{
+							// A positive alive delta represents either a
+							// recovered writer or a new writer session. ZRDDS
+							// may retain the old writer in not_alive_count, so
+							// the aggregate count must not block recovery.
+							status.alive = true;
+						}
+						else if (alive_count == 0)
+						{
+							status.alive = false;
+						}
+						// A negative not_alive delta only removes an old
+						// DDS record; it is not evidence of writer recovery.
 						addSaturated(status.change_count, transition_count);
 						// The application stamps the observation with its own now_ms.
 						status.last_change_timestamp = 0;
@@ -1332,7 +1355,11 @@ namespace multi_uav
 
 				LivelinessStatus status;
 				status.topic = topic_kind;
-				status.alive = all_known_writers_alive;
+				status.alive = loss_reported
+					? false
+					: recovery_reported
+						? true
+						: initial_alive_state;
 				status.change_count = transition_count;
 				status.last_change_timestamp = 0;
 				pending_health_snapshot.liveliness_status.push_back(status);

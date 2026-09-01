@@ -123,15 +123,15 @@ CMake 部署：新增 `configure_zrdds_license` Helper，覆盖所有 ZRDDS 相�
 
 文档与测试注册更新（规范项）：
   - 合并最新 main 主线代码（包含 ScenarioFactory 与 SimulationUavNode 模块）。
-  - 更新 CTest 自动化测试项说明，修正为关闭 ZRDDS 时 40 项、开启 ZRDDS 时 43 项 Passed。
+  - 更新 CTest 自动化测试项说明，修正为当前关闭 ZRDDS 时 43 项、开启 ZRDDS 时 46 项（含 3 项 ZRDDS 运行时测试）。
 
 ## 5. 当前测试与验证状态
-编译与构建：VS2017 + x64 + v140 + C++14 + ENABLE_ZRDDS=ON 构建无 error/warning。
+编译与构建：VS2017 + x64 + v140 + C++14 + ENABLE_ZRDDS=ON 构建无编译错误；将构建目录置于系统临时目录时，MSBuild 会报告 MSB8029 路径警告。
 
 CTest 自动化测试：
-  全量运行 CTest，测试通过率 100%：
-  - **ENABLE_ZRDDS=OFF**：40 / 40 项测试全部 Passed。
-  - **ENABLE_ZRDDS=ON**：43 / 43 项测试全部 Passed（包含 40 项基础逻辑测试 + 3 项 ZRDDS 真实通信集成测试）。
+  全量运行 CTest，测试总数以下述实际注册数量为准：
+  - **ENABLE_ZRDDS=OFF**：当前 CTest 注册 43 项（以全新构建目录 `ctest -N -C Debug` 为准）。
+  - **ENABLE_ZRDDS=ON**：当前 CTest 注册 46 项（包含 43 项基础逻辑测试 + 3 项 ZRDDS 真实通信集成测试）；ZRDDS 结果取决于本机许可证环境。
 
 3D 轨迹回放与可视化验证：
   执行命令：python visualization/plot_replay.py system_monitoring_run.csv

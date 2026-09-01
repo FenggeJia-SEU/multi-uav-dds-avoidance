@@ -87,15 +87,30 @@ namespace multi_uav
 
 		CollisionAlertStepReport CollisionAlertApplication::step()
 		{
-			return step(CollisionAlertStepOptions());
+			const detection::ConflictDetectionReport report =
+				detection_source_.detect();
+			return step(report);
 		}
 
 		CollisionAlertStepReport CollisionAlertApplication::step(
 			const CollisionAlertStepOptions& options)
 		{
-			CollisionAlertStepReport step_report;
 			const detection::ConflictDetectionReport report =
 				detection_source_.detect();
+			return step(report, options);
+		}
+
+		CollisionAlertStepReport CollisionAlertApplication::step(
+			const detection::ConflictDetectionReport& report)
+		{
+			return step(report, CollisionAlertStepOptions());
+		}
+
+		CollisionAlertStepReport CollisionAlertApplication::step(
+			const detection::ConflictDetectionReport& report,
+			const CollisionAlertStepOptions& options)
+		{
+			CollisionAlertStepReport step_report;
 
 			step_report.stale_peer_count = report.stale_peer_ids.size();
 			step_report.future_peer_count = report.future_peer_ids.size();

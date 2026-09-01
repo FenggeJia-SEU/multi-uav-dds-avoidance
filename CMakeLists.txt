@@ -627,6 +627,25 @@ if(BUILD_TESTING)
         COMMAND test_detection_collision_alert_mock_integration
     )
 
+    # Real detection-to-DelayAwareORCA command flow over MockCommunication.
+    add_executable(
+        test_detection_avoidance_command_mock_integration
+        tests/test_detection_avoidance_command_mock_integration.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        test_detection_avoidance_command_mock_integration
+        PRIVATE
+        multi_uav_application
+        Threads::Threads
+    )
+
+    add_test(
+        NAME test_detection_avoidance_command_mock_integration
+        COMMAND test_detection_avoidance_command_mock_integration
+    )
+
     # One-cycle local/remote state ingestion, authoritative SYSTEM_STATUS
     # policy and conservative COLLISION_ALERT lifecycle tests.
     add_executable(
@@ -1345,7 +1364,7 @@ if(BUILD_TESTING)
             COMMAND test_avoidance_zrdds_input_integration
         )
 
-        # Both tests share the adapter's fixed DDS domain and UAV_STATE topic.
+        # These tests share the adapter's fixed DDS domain and UAV_STATE topic.
         # Serial execution prevents cross-test discovery and sample interference.
         set_tests_properties(
             zrdds_communication_integration_tests
@@ -1353,6 +1372,14 @@ if(BUILD_TESTING)
             test_avoidance_zrdds_input_integration
             PROPERTIES
             RUN_SERIAL TRUE
+        )
+
+        # The communication integration test deliberately waits for the
+        # five-second Liveliness lease after force-terminating a child writer.
+        set_tests_properties(
+            zrdds_communication_integration_tests
+            PROPERTIES
+            TIMEOUT 120
         )
 
         configure_zrdds_license(zrdds_communication_integration_tests)

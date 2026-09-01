@@ -52,6 +52,13 @@ namespace multi_uav
 		{
 			const detection::ConflictDetectionReport report =
 				detection_source_.detect();
+			return step(report, preferred_velocity);
+		}
+
+		bool AvoidanceApplication::step(
+			const detection::ConflictDetectionReport& report,
+			const core::Velocity3D& preferred_velocity)
+		{
 			core::AvoidanceCommand command;
 			const avoidance::AvoidanceServicePlanStatus status =
 				avoidance_service_.tryPlan(
@@ -64,6 +71,19 @@ namespace multi_uav
 			return command_sink_.publish(command);
 		}
 
+		bool AvoidanceApplication::step(
+			const detection::ConflictDetectionReport& report)
+		{
+			if (preferred_velocity_source_ == nullptr)
+			{
+				return false;
+			}
+
+			return step(
+				report,
+				preferred_velocity_source_->getPreferredVelocity());
+		}
+
 		bool AvoidanceApplication::step()
 		{
 			if (preferred_velocity_source_ == nullptr)
@@ -73,18 +93,7 @@ namespace multi_uav
 
 			const detection::ConflictDetectionReport report =
 				detection_source_.detect();
-			const core::Velocity3D preferred_velocity =
-				preferred_velocity_source_->getPreferredVelocity();
-			core::AvoidanceCommand command;
-			const avoidance::AvoidanceServicePlanStatus status =
-				avoidance_service_.tryPlan(
-					report, preferred_velocity, command);
-			if (status != avoidance::AvoidanceServicePlanStatus::Success)
-			{
-				return false;
-			}
-
-			return command_sink_.publish(command);
+			return step(report);
 		}
 
 	} // namespace application
