@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "multi_uav/communication/ICommunication.hpp"
+#include "multi_uav/communication/ICommunicationHealthSource.hpp"
 #include "multi_uav/communication/IStateReceiveStatisticsSource.hpp"
 
 namespace multi_uav
@@ -22,7 +23,8 @@ namespace multi_uav
 		 */
 		class ZrddsCommunication final :
 			public ICommunication,
-			public IStateReceiveStatisticsSource
+			public IStateReceiveStatisticsSource,
+			public ICommunicationHealthSource
 		{
 		public:
 			ZrddsCommunication();
@@ -67,6 +69,9 @@ namespace multi_uav
 
 			StateReceiveStatistics
 				takeStateReceiveStatistics() override;
+
+			CommunicationHealthSnapshot
+				takeCommunicationHealth() override;
 
 			/**
              * @brief 通过 ZRDDS 发布碰撞告警。

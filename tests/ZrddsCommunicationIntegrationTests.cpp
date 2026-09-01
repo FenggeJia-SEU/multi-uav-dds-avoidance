@@ -8,6 +8,7 @@
 #include <limits>
 
 #include "multi_uav/communication/ZrddsCommunication.hpp"
+#include "multi_uav/communication/ICommunicationHealthSource.hpp"
 #include "multi_uav/core/Types.hpp"
 
 namespace
@@ -15,6 +16,9 @@ namespace
 
 	using multi_uav::communication::ZrddsCommunication;
 	using multi_uav::communication::StateReceiveStatistics;
+	using multi_uav::communication::CommunicationHealthSnapshot;
+	using multi_uav::communication::CommunicationTopic;
+	using multi_uav::communication::ICommunicationHealthSource;
 	using multi_uav::core::UavState;
 	using multi_uav::core::AvoidanceCommand;
 	using multi_uav::core::CollisionAlert;
@@ -67,6 +71,93 @@ namespace
 		}
 
 		return false;
+	}
+
+	bool hasAliveLiveliness(
+		const CommunicationHealthSnapshot& snapshot,
+		CommunicationTopic topic)
+	{
+		for (const auto& status : snapshot.liveliness_status)
+		{
+			if (status.topic == topic && status.alive)
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	bool waitForInitialLiveliness(
+		ICommunicationHealthSource& source)
+	{
+		const int max_attempts = 30;
+
+		for (int attempt = 0; attempt < max_attempts; ++attempt)
+		{
+			const CommunicationHealthSnapshot snapshot =
+				source.takeCommunicationHealth();
+
+			if (hasAliveLiveliness(snapshot, CommunicationTopic::UAV_STATE) &&
+				hasAliveLiveliness(snapshot, CommunicationTopic::SYSTEM_STATUS))
+			{
+				return true;
+			}
+
+			std::this_thread::sleep_for(std::chrono::milliseconds(100));
+		}
+
+		return false;
+	}
+
+	bool hasDeadlineMiss(
+		const CommunicationHealthSnapshot& snapshot,
+		CommunicationTopic topic)
+	{
+		for (const auto& status : snapshot.deadline_status)
+		{
+			if (status.topic == topic && status.missed_count > 0)
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	bool waitForDeadlineMisses(
+		ICommunicationHealthSource& source)
+	{
+		bool saw_uav_state = false;
+		bool saw_system_status = false;
+		const int max_attempts = 45;
+
+		for (int attempt = 0; attempt < max_attempts; ++attempt)
+		{
+			const CommunicationHealthSnapshot snapshot =
+				source.takeCommunicationHealth();
+
+			saw_uav_state = saw_uav_state ||
+				hasDeadlineMiss(snapshot, CommunicationTopic::UAV_STATE);
+			saw_system_status = saw_system_status ||
+				hasDeadlineMiss(snapshot, CommunicationTopic::SYSTEM_STATUS);
+
+			if (saw_uav_state && saw_system_status)
+			{
+				return true;
+			}
+
+			std::this_thread::sleep_for(std::chrono::milliseconds(100));
+		}
+
+		return false;
+	}
+
+	bool healthSnapshotEmpty(
+		const CommunicationHealthSnapshot& snapshot)
+	{
+		return snapshot.deadline_status.empty() &&
+			snapshot.liveliness_status.empty();
 	}
 
 	bool waitForState(
@@ -1191,6 +1282,16 @@ int main()
 	std::this_thread::sleep_for(
 		std::chrono::milliseconds(500));
 
+	ICommunicationHealthSource& uav1_health = uav1;
+
+	if (!waitForInitialLiveliness(uav1_health))
+	{
+		uav1.stop();
+		uav2.stop();
+		return fail(
+			"UAV_STATE/SYSTEM_STATUS liveliness callbacks were not observed");
+	}
+
 	// UAV 1001 向 UAV 1002 发布定向任务指令。
 	const MissionCommand mission_to_uav2 =
 		makeMissionCommand(1002, 100);
@@ -1774,8 +1875,23 @@ int main()
 		return fail("UAV 1002 received its own state");
 	}
 
+	// Both keyed topics have published at least one sample. Stop publishing and
+	// verify that their configured Reader deadlines reach the health source.
+	if (!waitForDeadlineMisses(uav1_health))
+	{
+		uav1.stop();
+		uav2.stop();
+		return fail(
+			"UAV_STATE/SYSTEM_STATUS deadline callbacks were not observed");
+	}
+
 	uav1.stop();
 	uav2.stop();
+
+	if (!healthSnapshotEmpty(uav1_health.takeCommunicationHealth()))
+	{
+		return fail("communication health survived stop()");
+	}
 
 	// Publishing after stop must fail.
 	if (uav1.publishState(state1))
