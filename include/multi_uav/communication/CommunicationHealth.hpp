@@ -26,7 +26,6 @@ struct DeadlineStatus
                 CommunicationTopic::UAV_STATE;
 
         std::uint64_t missed_count = 0;
-		std::uint64_t deadline_miss_delta = 0;
 
         core::TimestampMs last_missed_timestamp = 0;
 };
@@ -37,19 +36,11 @@ struct LivelinessStatus
         CommunicationTopic topic =
                 CommunicationTopic::UAV_STATE;
 
-		bool alive = true;
+        bool alive = true;
 
-		std::uint64_t change_count = 0;
+        std::uint64_t change_count = 0;
 
-		// Incremental liveliness loss events since previous take.
-		std::uint64_t liveliness_loss_delta = 0;
-
-		// Current writer baseline.
-		std::uint64_t alive_writer_count = 0;
-
-		std::uint64_t not_alive_writer_count = 0;
-
-		core::TimestampMs last_change_timestamp = 0;
+        core::TimestampMs last_change_timestamp = 0;
 };
 
 

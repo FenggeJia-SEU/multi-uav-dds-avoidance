@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <cmath>
 #include <limits>
-#include <iostream>
 
 #include "DomainParticipantFactory.h"
 #include "DomainParticipant.h"
@@ -261,6 +260,7 @@ namespace multi_uav
 					{
 						return;
 					}
+
 					owner->recordLivelinessChange(
 						CommunicationTopic::UAV_STATE,
 						status.alive_count,
@@ -1277,9 +1277,6 @@ namespace multi_uav
 						addSaturated(
 							status.missed_count,
 							static_cast<std::uint64_t>(total_count_change));
-						addSaturated(
-							status.deadline_miss_delta,
-							static_cast<std::uint64_t>(total_count_change));
 						// DDS callbacks do not own the application's business clock.
 						status.last_missed_timestamp = 0;
 						return;
@@ -1289,8 +1286,6 @@ namespace multi_uav
 				DeadlineStatus status;
 				status.topic = topic_kind;
 				status.missed_count =
-					static_cast<std::uint64_t>(total_count_change);
-				status.deadline_miss_delta =
 					static_cast<std::uint64_t>(total_count_change);
 				status.last_missed_timestamp = 0;
 				pending_health_snapshot.deadline_status.push_back(status);
@@ -1303,7 +1298,11 @@ namespace multi_uav
 				int alive_count_change,
 				int not_alive_count_change)
 			{
-				const bool all_known_writers_alive =
+				const bool loss_reported =
+					not_alive_count_change > 0;
+				const bool recovery_reported =
+					alive_count_change > 0;
+				const bool initial_alive_state =
 					alive_count > 0 && not_alive_count == 0;
 
 				const std::uint64_t alive_change =
@@ -1327,52 +1326,41 @@ namespace multi_uav
 				{
 					if (status.topic == topic_kind)
 					{
-						status.alive = all_known_writers_alive;
-
-						status.alive_writer_count =
-							static_cast<std::uint64_t>(alive_count);
-
-						status.not_alive_writer_count =
-							static_cast<std::uint64_t>(not_alive_count);
-
-						addSaturated(
-							status.change_count,
-							transition_count);
-
-						if (not_alive_count_change > 0)
+						// A newly lost writer wins if DDS reports loss and
+						// recovery in the same aggregate callback.
+						if (loss_reported)
 						{
-							addSaturated(
-								status.liveliness_loss_delta,
-								static_cast<std::uint64_t>(
-									not_alive_count_change));
+							status.alive = false;
 						}
-
+						else if (recovery_reported)
+						{
+							// A positive alive delta represents either a
+							// recovered writer or a new writer session. ZRDDS
+							// may retain the old writer in not_alive_count, so
+							// the aggregate count must not block recovery.
+							status.alive = true;
+						}
+						else if (alive_count == 0)
+						{
+							status.alive = false;
+						}
+						// A negative not_alive delta only removes an old
+						// DDS record; it is not evidence of writer recovery.
+						addSaturated(status.change_count, transition_count);
+						// The application stamps the observation with its own now_ms.
 						status.last_change_timestamp = 0;
 						return;
 					}
 				}
 
 				LivelinessStatus status;
-
 				status.topic = topic_kind;
-
-				status.alive = all_known_writers_alive;
-
+				status.alive = loss_reported
+					? false
+					: recovery_reported
+						? true
+						: initial_alive_state;
 				status.change_count = transition_count;
-
-				status.alive_writer_count =
-					static_cast<std::uint64_t>(alive_count);
-
-				status.not_alive_writer_count =
-					static_cast<std::uint64_t>(not_alive_count);
-
-				if (not_alive_count_change > 0)
-				{
-					status.liveliness_loss_delta =
-						static_cast<std::uint64_t>(
-							not_alive_count_change);
-				}
-
 				status.last_change_timestamp = 0;
 				pending_health_snapshot.liveliness_status.push_back(status);
 			}
@@ -2672,17 +2660,12 @@ namespace multi_uav
 			const CommunicationHealthSnapshot result =
 				impl_->pending_health_snapshot;
 
-			for (auto& status :
-				impl_->pending_health_snapshot.deadline_status)
-			{
-				status.deadline_miss_delta = 0;
-			}
-
+			impl_->pending_health_snapshot.deadline_status.clear();
 
 			for (auto& status :
 				impl_->pending_health_snapshot.liveliness_status)
 			{
-				status.liveliness_loss_delta = 0;
+				status.change_count = 0;
 			}
 
 			return result;

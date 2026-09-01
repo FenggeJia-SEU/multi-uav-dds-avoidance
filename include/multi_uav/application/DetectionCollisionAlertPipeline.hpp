@@ -5,6 +5,7 @@
 #include <map>
 
 #include "multi_uav/application/CollisionAlertApplication.hpp"
+#include "multi_uav/application/AvoidanceApplication.hpp"
 #include "multi_uav/application/UavStateIngestionService.hpp"
 #include "multi_uav/core/Types.hpp"
 
@@ -58,6 +59,8 @@ namespace multi_uav
 
 			bool detection_executed = false;
 			CollisionAlertStepReport collision_alert;
+			bool avoidance_executed = false;
+			bool avoidance_succeeded = false;
 		};
 
 		/**
@@ -77,6 +80,20 @@ namespace multi_uav
 				UavStateIngestionService& ingestion_service,
 				CollisionAlertApplication& collision_alert_application);
 
+			/**
+			 * @brief Production composition path sharing one immutable report.
+			 *
+			 * The supplied detection source is the source used for this cycle;
+			 * both applications receive that same const report instance.
+			 */
+			DetectionCollisionAlertPipeline(
+				const DetectionCollisionAlertPipelineConfig& config,
+				communication::ICommunication& communication,
+				UavStateIngestionService& ingestion_service,
+				IDetectionReportSource& detection_source,
+				CollisionAlertApplication& collision_alert_application,
+				AvoidanceApplication& avoidance_application);
+
 			DetectionCollisionAlertPipelineReport step(
 				const core::UavState& self_state,
 				core::TimestampMs now_ms);
@@ -91,6 +108,8 @@ namespace multi_uav
 			communication::ICommunication& communication_;
 			UavStateIngestionService& ingestion_service_;
 			CollisionAlertApplication& collision_alert_application_;
+			IDetectionReportSource* detection_source_;
+			AvoidanceApplication* avoidance_application_;
 			std::map<std::uint32_t, core::SystemStatus>
 				latest_status_by_reporter_;
 			bool has_authoritative_status_;
