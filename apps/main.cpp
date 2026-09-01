@@ -44,11 +44,10 @@ using multi_uav::monitoring::SystemStatusMonitoringConfig;
 using multi_uav::monitoring::SystemMonitorNode;
 
 struct AppConfig {
-	// 使用不与普通 UAV ID (1, 2, 3...) 冲突的专用权威监控节点 ID
+	// 使用专用独立监控节点 ID 9000，避免与普通 UAV (1, 2, 3...) ID 冲突
 	std::uint32_t authority_reporter_id = 9000;
 	std::uint32_t status_publish_period_ms = 1000;
 
-	// 拆分为两个独立配置：
 	// 1. UAV_STATE 业务新鲜度阈值（与 UavStateCache 统一对齐为 1000ms）
 	std::uint32_t uav_state_max_age_ms = 1000;
 	// 2. SYSTEM_STATUS 状态消息在接收端的 TTL
@@ -63,7 +62,7 @@ int main(int argc, char** argv)
 
 	AppConfig app_config;
 
-	// 1. 通信后端初始化
+	// 1. 通信后端初始化（根据构建参数选择真实 ZRDDS 或 Mock）
 	std::unique_ptr<ICommunication> communication;
 
 #if HAS_ZRDDS_BUILD
@@ -82,6 +81,7 @@ int main(int argc, char** argv)
 	communication = std::make_unique<MockCommunication>();
 #endif
 
+	// 使用专用 reporter_id (9000) 启动通信节点，确保不拦截真正的 UAV 状态消息
 	if (!communication || !communication->start(app_config.authority_reporter_id))
 	{
 		std::cerr << "[Main] Error: Failed to start Communication Backend." << std::endl;
@@ -96,11 +96,11 @@ int main(int argc, char** argv)
 	SystemStatusDataCollector data_collector;
 	UavStateIngestionService ingestion_service(*communication, state_cache, data_collector);
 
-	// 同步 DataCollector 的全局通信与运行状态（启动成功）
+	// 同步 DataCollector 的全局通信与运行状态
 	data_collector.setExperimentRunning(true);
 	data_collector.setCommunicationHealthy(true);
 
-	// 3. 通信统计转发器
+	// 3. 通信统计转发器（自动提取底层真实 Drop/Discard 数量）
 	auto* stats_source = dynamic_cast<IStateReceiveStatisticsSource*>(communication.get());
 	if (!stats_source)
 	{
@@ -117,44 +117,40 @@ int main(int argc, char** argv)
 	}
 	SystemMonitorNode monitor_node(&csv_logger);
 
-	// 5. 实例化监控链路配置
+	// 5. 实例化监控发布应用与 Pipeline
 	CommunicationSystemStatusSink status_sink(*communication);
 	SystemStatusMonitoringConfig status_config;
-	status_config.reporter_id = app_config.authority_reporter_id;
+	status_config.reporter_id = app_config.authority_reporter_id; // 设置为 9000
 	status_config.publish_period_ms = app_config.status_publish_period_ms;
-
-	// 关键修改：监控侧对 UAV_STATE 过期判定使用与 UavStateCache 统一的 1000ms 冻结值
 	status_config.stale_after_ms = app_config.uav_state_max_age_ms;
 
 	SystemStatusMonitoringApplication monitoring_app(status_config, data_collector, status_sink);
-	SystemStatusMonitoringPipeline monitoring_pipeline(ingestion_service, statistics_forwarder, monitoring_app);
 
 	std::cout << "[Main] Entering main spin loop..." << std::endl;
 
 	int loop_counter = 0;
 
-	// 6. 主循环
+	// 6. 主循环：持续摄取、日志记录、统计转发与监控发布步进
 	while (loop_counter < 500)
 	{
 		auto loop_start_steady = std::chrono::steady_clock::now();
 
-		// A. 使用 system_clock (Wall-clock) 生成业务时间戳
 		auto now_wall = std::chrono::system_clock::now();
 		auto now_ms = static_cast<multi_uav::core::TimestampMs>(
 			std::chrono::duration_cast<std::chrono::milliseconds>(now_wall.time_since_epoch()).count());
 
-		// B. Composition Root 统一 Take 一次原始增量数据
+		// A. Composition Root 统一 Take 一次原始增量数据
 		std::vector<multi_uav::core::UavState> current_batch = communication->takeReceivedStates();
 
-		// C. 同一批数据同时喂给 ingestion_service 与 SystemMonitorNode
+		// B. 同一批数据同时喂给 ingestion_service 与 SystemMonitorNode (写 CSV)
 		ingestion_service.ingestBatch(current_batch);
 		monitor_node.processStates(current_batch, now_ms);
 
-		// D. 执行统计转发与监控发布步进
+		// C. 执行通信层增量统计转发与监控应用 1Hz 步进
 		statistics_forwarder.forward();
 		monitoring_app.step(now_ms);
 
-		// E. 10ms 周期控制
+		// D. 10ms 周期控制
 		auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
 			std::chrono::steady_clock::now() - loop_start_steady);
 		if (elapsed < std::chrono::milliseconds(10))
@@ -168,7 +164,6 @@ int main(int argc, char** argv)
 	// 7. 优雅退出与资源清理
 	std::cout << "[Main] Shutting down main spin loop..." << std::endl;
 
-	// 同步重置收集器状态
 	data_collector.setExperimentRunning(false);
 	data_collector.setCommunicationHealthy(false);
 

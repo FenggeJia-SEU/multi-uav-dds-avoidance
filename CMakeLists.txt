@@ -136,7 +136,28 @@ target_link_libraries(
     PUBLIC
     multi_uav_monitoring
 )
+# 与具体通信中间件无关的仿真模块。
+# 本目标不启动 ZRDDS Runtime，因此不需要 configure_zrdds_license()。
+add_library(
+    multi_uav_simulation
+    STATIC
+    src/simulation/KinematicSimulator.cpp
+    src/simulation/SimulationUavAdapter.cpp
+    src/simulation/SimulationUavNode.cpp
+    src/simulation/ScenarioFactory.cpp
+)
 
+target_include_directories(
+    multi_uav_simulation
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(
+    multi_uav_simulation
+    PUBLIC
+    multi_uav_application
+)
 # ------------------------------------------------------------
 # ZRDDS 2.5.0 configuration
 # ------------------------------------------------------------
@@ -944,59 +965,94 @@ if(BUILD_TESTING)
     # --------------------------------------------------------
 
     add_executable(
-        kinematic_simulator_tests
-        tests/KinematicSimulatorTests.cpp
-        src/simulation/KinematicSimulator.cpp
-    )
+    kinematic_simulator_tests
+    tests/KinematicSimulatorTests.cpp
+	)
 
-    target_include_directories(
-        kinematic_simulator_tests
-        PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-    )
+	target_link_libraries(
+    kinematic_simulator_tests
+    PRIVATE
+    multi_uav_simulation
+	)
 
-    add_test(
-        NAME kinematic_simulator_tests
-        COMMAND kinematic_simulator_tests
-    )
+	add_test(
+    NAME kinematic_simulator_tests
+    COMMAND kinematic_simulator_tests
+	)
 
     # Simulation platform adapter contract tests.
     add_executable(
-        simulation_uav_adapter_tests
-        tests/SimulationUavAdapterTests.cpp
-        src/simulation/SimulationUavAdapter.cpp
-        src/simulation/KinematicSimulator.cpp
-    )
+    simulation_uav_adapter_tests
+    tests/SimulationUavAdapterTests.cpp
+)
 
-    target_include_directories(
-        simulation_uav_adapter_tests
-        PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-    )
+	target_link_libraries(
+    simulation_uav_adapter_tests
+    PRIVATE
+    multi_uav_simulation
+	)
 
-    add_test(
-        NAME simulation_uav_adapter_tests
-        COMMAND simulation_uav_adapter_tests
-    )
+	add_test(
+    NAME simulation_uav_adapter_tests
+    COMMAND simulation_uav_adapter_tests
+	)
+
+	    # 标准场景工厂及与现有模拟器/Adapter 的兼容性测试。
+
+    add_executable(
+    scenario_factory_tests
+    tests/ScenarioFactoryTests.cpp
+)
+
+	target_link_libraries(
+    scenario_factory_tests
+    PRIVATE
+    multi_uav_simulation
+	)
+
+	add_test(
+    NAME scenario_factory_tests
+    COMMAND scenario_factory_tests
+	)
+    # 通过 ICommunication 验证 Node 的命令消费与状态发布。
+ # 仿真节点任务生命周期、状态持续发布和本机检测新鲜度测试。
+# 只使用 Mock，不启动 ZRDDS Runtime，无需部署 licence。
+	add_executable(
+    simulation_uav_node_tests
+    tests/SimulationUavNodeTests.cpp
+    src/communication/MockCommunication.cpp
+	)
+
+	target_link_libraries(
+    simulation_uav_node_tests
+    PRIVATE
+    multi_uav_simulation
+    Threads::Threads
+	)
+
+	add_test(
+    NAME simulation_uav_node_tests
+    COMMAND simulation_uav_node_tests
+	)
+
 
     # Test-only application-to-simulator command integration.
-    add_executable(
-        test_avoidance_simulation_integration
-        tests/test_avoidance_simulation_integration.cpp
-        src/simulation/KinematicSimulator.cpp
-    )
+	add_executable(
+    test_avoidance_simulation_integration
+    tests/test_avoidance_simulation_integration.cpp
+	)
 
-    target_link_libraries(
-        test_avoidance_simulation_integration
-        PRIVATE
-        multi_uav_application
-    )
+	target_link_libraries(
+    test_avoidance_simulation_integration
+    PRIVATE
+    multi_uav_application
+    multi_uav_simulation
+	)
 
-    add_test(
-        NAME test_avoidance_simulation_integration
-        COMMAND test_avoidance_simulation_integration
-    )
-
+	add_test(
+    NAME test_avoidance_simulation_integration
+    COMMAND test_avoidance_simulation_integration
+	)
     add_executable(
         mock_communication_command_tests
         tests/MockCommunicationCommandTests.cpp
