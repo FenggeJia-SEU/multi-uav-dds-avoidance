@@ -1263,6 +1263,53 @@ if(BUILD_TESTING)
             COMMAND zrdds_communication_integration_tests
         )
 
+        add_executable(
+            zrdds_communication_health_pressure_tests
+            tests/ZrddsCommunicationHealthPressureTests.cpp
+            src/communication/ZrddsCommunication.cpp
+            dds/generated/UavState.cpp
+            dds/generated/UavStateTypeSupport.cpp
+            dds/generated/AvoidanceCommand.cpp
+            dds/generated/AvoidanceCommandTypeSupport.cpp
+            dds/generated/CollisionAlert.cpp
+            dds/generated/CollisionAlertTypeSupport.cpp
+            dds/generated/MissionCommand.cpp
+            dds/generated/MissionCommandTypeSupport.cpp
+            dds/generated/SystemStatus.cpp
+            dds/generated/SystemStatusTypeSupport.cpp
+        )
+
+        target_include_directories(
+            zrdds_communication_health_pressure_tests
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+            "${ZRDDS_CORE_INCLUDE_DIR}"
+            "${ZRDDS_CPP_INCLUDE_DIR}"
+        )
+
+        target_compile_definitions(
+            zrdds_communication_health_pressure_tests
+            PRIVATE
+            _ZRDDSCPPINTERFACE
+            _ZRDDSDLLIMPORT
+        )
+
+        target_link_libraries(
+            zrdds_communication_health_pressure_tests
+            PRIVATE
+            Threads::Threads
+            debug
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+            optimized
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+        )
+
+        add_test(
+            NAME zrdds_communication_health_pressure_tests
+            COMMAND zrdds_communication_health_pressure_tests
+        )
+
         # 真实 ZRDDS 下的 UAV_STATE 摄取、统计转发和 SYSTEM_STATUS 发布链路。
         add_executable(
             test_system_status_monitoring_zrdds_integration
@@ -1368,6 +1415,7 @@ if(BUILD_TESTING)
         # Serial execution prevents cross-test discovery and sample interference.
         set_tests_properties(
             zrdds_communication_integration_tests
+            zrdds_communication_health_pressure_tests
             test_system_status_monitoring_zrdds_integration
             test_avoidance_zrdds_input_integration
             PROPERTIES
@@ -1378,11 +1426,13 @@ if(BUILD_TESTING)
         # five-second Liveliness lease after force-terminating a child writer.
         set_tests_properties(
             zrdds_communication_integration_tests
+            zrdds_communication_health_pressure_tests
             PROPERTIES
             TIMEOUT 120
         )
 
         configure_zrdds_license(zrdds_communication_integration_tests)
+        configure_zrdds_license(zrdds_communication_health_pressure_tests)
         configure_zrdds_license(test_system_status_monitoring_zrdds_integration)
         configure_zrdds_license(test_avoidance_zrdds_input_integration)
 
