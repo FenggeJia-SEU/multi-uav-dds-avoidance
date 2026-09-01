@@ -48,7 +48,6 @@ struct AppConfig {
 	std::uint32_t authority_reporter_id = 9000;
 	std::uint32_t status_publish_period_ms = 1000;
 
-	// 拆分为两个独立配置：
 	// 1. UAV_STATE 业务新鲜度阈值（与 UavStateCache 统一对齐为 1000ms）
 	std::uint32_t uav_state_max_age_ms = 1000;
 	// 2. SYSTEM_STATUS 状态消息在接收端的 TTL
@@ -69,7 +68,7 @@ int main(int argc, char** argv)
 #if HAS_ZRDDS_BUILD
 	if (!app_config.use_mock_communication)
 	{
-		std::cout << "[Main] Initializing ZRDDS Communication Backend..." << std::endl;
+		std::cout << "[Main] Initializing Real ZRDDS Communication Backend..." << std::endl;
 		communication = std::make_unique<multi_uav::communication::ZrddsCommunication>();
 	}
 	else
@@ -97,10 +96,11 @@ int main(int argc, char** argv)
 	UavStateIngestionService ingestion_service(*communication, state_cache, data_collector);
 
 	// 同步 DataCollector 的全局通信与运行状态（启动成功）
-	data_collector.setExperimentRunning(true);
+	bool experiment_running = true;
+	data_collector.setExperimentRunning(experiment_running);
 	data_collector.setCommunicationHealthy(true);
 
-	// 3. 通信统计转发器
+	// 3. 通信统计转发器（接入真实/Mock丢包丢弃等 Metrics 统计）
 	auto* stats_source = dynamic_cast<IStateReceiveStatisticsSource*>(communication.get());
 	if (!stats_source)
 	{
@@ -123,7 +123,7 @@ int main(int argc, char** argv)
 	status_config.reporter_id = app_config.authority_reporter_id;
 	status_config.publish_period_ms = app_config.status_publish_period_ms;
 
-	// 关键修改：监控侧对 UAV_STATE 过期判定使用与 UavStateCache 统一的 1000ms 冻结值
+	// 监控侧对 UAV_STATE 过期判定使用与 UavStateCache 统一的 1000ms 冻结值
 	status_config.stale_after_ms = app_config.uav_state_max_age_ms;
 
 	SystemStatusMonitoringApplication monitoring_app(status_config, data_collector, status_sink);
@@ -136,6 +136,13 @@ int main(int argc, char** argv)
 	// 6. 主循环
 	while (loop_counter < 500)
 	{
+		// 规约：experiment_running == false 时不执行步进
+		if (!experiment_running)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			continue;
+		}
+
 		auto loop_start_steady = std::chrono::steady_clock::now();
 
 		// A. 使用 system_clock (Wall-clock) 生成业务时间戳
@@ -169,6 +176,7 @@ int main(int argc, char** argv)
 	std::cout << "[Main] Shutting down main spin loop..." << std::endl;
 
 	// 同步重置收集器状态
+	experiment_running = false;
 	data_collector.setExperimentRunning(false);
 	data_collector.setCommunicationHealthy(false);
 
