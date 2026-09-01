@@ -93,7 +93,22 @@ namespace multi_uav
 		}
 
 		CollisionAlertStepReport CollisionAlertApplication::step(
+			const CollisionAlertStepOptions& options)
+		{
+			const detection::ConflictDetectionReport report =
+				detection_source_.detect();
+			return step(report, options);
+		}
+
+		CollisionAlertStepReport CollisionAlertApplication::step(
 			const detection::ConflictDetectionReport& report)
+		{
+			return step(report, CollisionAlertStepOptions());
+		}
+
+		CollisionAlertStepReport CollisionAlertApplication::step(
+			const detection::ConflictDetectionReport& report,
+			const CollisionAlertStepOptions& options)
 		{
 			CollisionAlertStepReport step_report;
 
@@ -122,6 +137,15 @@ namespace multi_uav
 					alert_instances_[peer_id];
 				const bool conflict =
 					evaluation.conflict_result.conflict;
+
+				if (!conflict &&
+					instance.has_published &&
+					instance.active &&
+					!options.allow_clear_updates)
+				{
+					++step_report.suppressed_clear_count;
+					continue;
+				}
 
 				// Safe observations only need publication when clearing an alert.
 				if (!conflict &&

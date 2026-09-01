@@ -36,6 +36,14 @@ namespace multi_uav
 			std::size_t invalid_evaluation_count = 0;
 			std::size_t stale_peer_count = 0;
 			std::size_t future_peer_count = 0;
+			std::size_t suppressed_clear_count = 0;
+		};
+
+		struct CollisionAlertStepOptions
+		{
+			// Conservative communication modes may publish new active alerts but
+			// must not clear an alert that was already active.
+			bool allow_clear_updates = true;
 		};
 
 		/**
@@ -58,7 +66,14 @@ namespace multi_uav
 			CollisionAlertStepReport step(
 				const detection::ConflictDetectionReport& report);
 
+			CollisionAlertStepReport step(
+				const CollisionAlertStepOptions& options);
+
 		private:
+			CollisionAlertStepReport step(
+				const detection::ConflictDetectionReport& report,
+				const CollisionAlertStepOptions& options);
+
 			struct AlertInstanceState
 			{
 				std::uint64_t next_sequence_number = 0;
