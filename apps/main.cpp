@@ -44,8 +44,8 @@ using multi_uav::monitoring::SystemStatusMonitoringConfig;
 using multi_uav::monitoring::SystemMonitorNode;
 
 struct AppConfig {
-	// 节点本地通信 ID 与权威监控节点 ID 统一，规避 DDS Key 拒收冲突
-	std::uint32_t authority_reporter_id = 1;
+	// 使用专用独立监控节点 ID 9000，避免与普通 UAV (1, 2, 3...) ID 冲突
+	std::uint32_t authority_reporter_id = 9000;
 	std::uint32_t status_publish_period_ms = 1000;
 
 	// 1. UAV_STATE 业务新鲜度阈值（与 UavStateCache 统一对齐为 1000ms）
@@ -81,7 +81,7 @@ int main(int argc, char** argv)
 	communication = std::make_unique<MockCommunication>();
 #endif
 
-	// 使用权威 reporter_id 启动通信节点，确保发出的 SYSTEM_STATUS 包含匹配的 Key
+	// 使用专用 reporter_id (9000) 启动通信节点，确保不拦截真正的 UAV 状态消息
 	if (!communication || !communication->start(app_config.authority_reporter_id))
 	{
 		std::cerr << "[Main] Error: Failed to start Communication Backend." << std::endl;
@@ -120,7 +120,7 @@ int main(int argc, char** argv)
 	// 5. 实例化监控发布应用与 Pipeline
 	CommunicationSystemStatusSink status_sink(*communication);
 	SystemStatusMonitoringConfig status_config;
-	status_config.reporter_id = app_config.authority_reporter_id;
+	status_config.reporter_id = app_config.authority_reporter_id; // 设置为 9000
 	status_config.publish_period_ms = app_config.status_publish_period_ms;
 	status_config.stale_after_ms = app_config.uav_state_max_age_ms;
 
