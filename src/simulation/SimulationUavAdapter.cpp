@@ -1,4 +1,4 @@
-#include "multi_uav/simulation/SimulationUavAdapter.hpp"
+ï»¿#include "multi_uav/simulation/SimulationUavAdapter.hpp"
 
 #include <cmath>
 #include <exception>
@@ -10,7 +10,7 @@ namespace multi_uav
 
 		namespace
 		{
-			// ±ØÐëÓë AVOIDANCE_COMMAND µÄ DDS Lifespan ±£³ÖÒ»ÖÂ¡£
+			// å¿…é¡»ä¸Ž AVOIDANCE_COMMAND çš„ DDS Lifespan ä¿æŒä¸€è‡´ã€‚
 			const core::TimestampMs kMaxAvoidanceCommandAgeMs = 300;
 
 			bool isFiniteVelocity(const core::Velocity3D& velocity)
@@ -46,35 +46,48 @@ namespace multi_uav
 			return true;
 		}
 
-		bool SimulationUavAdapter::applyCommand(
-			const core::AvoidanceCommand& command)
-		{
-			const core::UavState& current_state = simulator_.state();
+        bool SimulationUavAdapter::applyCommand(
+            const core::AvoidanceCommand& command)
+        {
+            // ä¿ç•™ IUavPlatform åŽŸæŽ¥å£ï¼šæœªæ˜¾å¼æä¾›ä¸šåŠ¡æ—¶é’Ÿæ—¶ï¼Œä»ä»¥ä»¿çœŸæ—¶é—´æ ¡éªŒã€‚
+            return applyCommand(command, simulator_.state().timestamp_ms);
+        }
 
-			if (command.uav_id != current_state.uav_id ||
-				!isFiniteVelocity(command.desired_velocity))
-			{
-				return false;
-			}
+        bool SimulationUavAdapter::applyCommand(
+            const core::AvoidanceCommand& command,
+            core::TimestampMs now_ms)
+        {
+            if (!isCommandAcceptable(command, now_ms))
+            {
+                return false;
+            }
+            latest_command_ = command;
+            return true;
+        }
 
-			// ·ÂÕæ½ÚµãÊ¹ÓÃÍ³Ò»µÄ·ÂÕæÊ±ÖÓ£¬²»½ÓÊÜÀ´×ÔÎ´À´µÄÖ¸Áî¡£
-			if (command.timestamp_ms > current_state.timestamp_ms)
-			{
-				return false;
-			}
+        bool SimulationUavAdapter::hasFreshCommand(core::TimestampMs now_ms) const
+        {
+            return isCommandAcceptable(latest_command_, now_ms);
+        }
 
-			// DDS Lifespan ÊÇÔËÊä²ã±£»¤£¬Æ½Ì¨Ö´ÐÐÇ°ÔÙ´Î¾Ü¾ø¹ýÆÚÖ¸Áî¡£
-			const core::TimestampMs command_age_ms =
-				current_state.timestamp_ms - command.timestamp_ms;
+        bool SimulationUavAdapter::isCommandAcceptable(
+            const core::AvoidanceCommand& command,
+            core::TimestampMs now_ms) const
+        {
+            if (command.uav_id != simulator_.state().uav_id ||
+                !isFiniteVelocity(command.desired_velocity))
+            {
+                return false;
+            }
 
-			if (command_age_ms > kMaxAvoidanceCommandAgeMs)
-			{
-				return false;
-			}
-
-			latest_command_ = command;
-			return true;
-		}
+            // å…ˆæ‹’ç»æœªæ¥æŒ‡ä»¤ï¼Œå†åšæ— ç¬¦å·å‡æ³•ï¼Œé¿å…ä¸‹æº¢ã€‚
+            // æŽ¥æ”¶ä¸Žç¼“å­˜æ£€æŸ¥å…±ç”¨è¿™ä¸€å¤„è§„åˆ™ï¼Œ300 ms ä»æœ‰æ•ˆï¼Œ301 ms èµ·å¤±æ•ˆã€‚
+            if (command.timestamp_ms > now_ms)
+            {
+                return false;
+            }
+            return now_ms - command.timestamp_ms <= kMaxAvoidanceCommandAgeMs;
+        }
 
 		bool SimulationUavAdapter::reset(const core::UavState& state)
 		{
