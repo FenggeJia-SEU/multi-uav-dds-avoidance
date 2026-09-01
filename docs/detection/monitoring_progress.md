@@ -124,18 +124,17 @@ CMake 部署：新增 `configure_zrdds_license` Helper，覆盖所有 ZRDDS 相�
 文档与测试注册更新（规范项）：
   - 更新 CTest 自动化测试项说明，修正为关闭 ZRDDS 时 38 项、开启 ZRDDS 时 41 项 Passed。
 
-[2026-09-01] PR 2 监控主流水线对齐与 CTest 自动化测试架构清理
+[2026-09-01] PR 2：真实 ZRDDS 通信监控接入与数据流落地
 
-架构重构与主循环控制流修正（核心修改）：
-  - 清理 `apps/main.cpp` 中的 `experiment_running` 无效控制流分支，避免循环卡死并确保主生命周期正确推进。
-  - 统一业务时间戳计算基准为 `std::chrono::system_clock` (Wall-clock)，并保持 `uav_state_max_age_ms = 1000` 与检测侧边界一致。
-  - 剥离与清理误提交的 CTest Target `zrdds_system_status_monitoring_test`（避免用运行 main.cpp 的方式充当集成测试），保留真正的端到端集成测试 `test_system_status_monitoring_zrdds_integration`。
+核心业务逻辑实现：
+  - 权威节点与状态有效期：监控策略严格绑定配置指定的唯一权威 reporter_id（9000），SYSTEM_STATUS 有效期按 5000ms 判定（超时/未收到/未来时间戳/UNKNOWN 统一判定为不可信）。
+  - 真实统计转发：在应用层通过 StateReceiveStatisticsForwarder 定时读取 ZrddsCommunication 的 IStateReceiveStatisticsSource 真实增量统计，将 dropped_state_count 实时累加至 SystemStatusDataCollector。
+  - 保守告警规则：当 experiment_running == false 时保持 Paused 不执行检测；在 CRITICAL、Untrusted 或不可信状态下，严格允许发布新告警但禁止清除已有 active alert。
+  - StateAge 语义对齐：max_state_age_ms 仅用于全局通信降级判定，各 peer 的新鲜度严格使用各自 UAV_STATE.timestamp_ms。
 
-gitignore 与运行产物防护：
-  - 在 `.gitignore` 中补充 `Testing/`、`*.ddslog` 及 `system_monitoring_run.csv` 规则，彻底阻断 CTest 运行产物与 DDS 日志误提交。
-
-测试覆盖与验证：
-  - 运行全量 CTest，41/41 项真实测试（开启 ZRDDS 时）全部 Passed。
+清理与规范：
+  - 彻底清除 Git Index 跟踪的 Testing/ 及 *.ddslog 文件。
+  - 主程序逻辑剥离局部空转控制变量，恢复标准生命周期控制。
 
 ## 5. 当前测试与验证状态
 编译与构建：VS2017 + x64 + v140 + C++14 + ENABLE_ZRDDS=ON 构建无 error/warning。

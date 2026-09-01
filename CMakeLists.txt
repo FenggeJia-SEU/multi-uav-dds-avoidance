@@ -1198,6 +1198,7 @@ if(BUILD_TESTING)
             COMMAND test_avoidance_zrdds_input_integration
         )
 
+       # RUN_SERIAL 用于防止 ZRDDS 域冲突或网络端口抢占
         set_tests_properties(
             zrdds_communication_integration_tests
             test_system_status_monitoring_zrdds_integration
@@ -1206,8 +1207,8 @@ if(BUILD_TESTING)
             RUN_SERIAL TRUE
         )
 
-       configure_zrdds_license(zrdds_communication_integration_tests)
-       configure_zrdds_license(test_system_status_monitoring_zrdds_integration)
-       configure_zrdds_license(test_avoidance_zrdds_input_integration)
+        configure_zrdds_license(zrdds_communication_integration_tests)
+        configure_zrdds_license(test_system_status_monitoring_zrdds_integration)
+        configure_zrdds_license(test_avoidance_zrdds_input_integration)
     endif()
 endif()
