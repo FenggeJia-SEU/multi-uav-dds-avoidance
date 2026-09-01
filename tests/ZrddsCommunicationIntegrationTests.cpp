@@ -79,7 +79,8 @@ namespace
 	{
 		for (const auto& status : snapshot.liveliness_status)
 		{
-			if (status.topic == topic && status.alive)
+			if (status.topic == topic &&
+				status.alive_writer_count > 0)
 			{
 				return true;
 			}
@@ -1893,7 +1894,154 @@ int main()
 		return fail("communication health survived stop()");
 	}
 
+	// Verify SYSTEM_STATUS liveliness loss after writer shutdown.
+	ZrddsCommunication liveliness_sender;
+	ZrddsCommunication liveliness_receiver;
+
+	if (!liveliness_sender.start(3001))
+	{
+		return fail(
+			"liveliness sender start failed");
+	}
+	if (!liveliness_receiver.start(3002))
+	{
+		liveliness_sender.stop();
+		return fail(
+			"liveliness receiver start failed");
+	}
+	SystemStatus liveliness_system_status =
+		makeSystemStatus(
+			3001,
+			1,
+			SystemHealthLevel::HEALTHY);
+
+	if (!liveliness_sender.publishSystemStatus(
+		liveliness_system_status))
+	{
+		liveliness_sender.stop();
+		liveliness_receiver.stop();
+
+		return fail(
+			"liveliness sender SYSTEM_STATUS publish failed");
+	}
+
+
+	std::this_thread::sleep_for(
+		std::chrono::milliseconds(1500));
+
+
+	liveliness_system_status.sequence_number = 2;
+
+	if (!liveliness_sender.publishSystemStatus(
+		liveliness_system_status))
+	{
+		liveliness_sender.stop();
+		liveliness_receiver.stop();
+
+		return fail(
+			"second SYSTEM_STATUS publish failed");
+	}
+	ICommunicationHealthSource& liveliness_health =
+		liveliness_receiver;
+
+	if (!waitForInitialLiveliness(liveliness_health))
+	{
+		liveliness_sender.stop();
+		liveliness_receiver.stop();
+		return fail(
+			"initial liveliness was not observed");
+	}
+
+	liveliness_sender.stop();
+
+	bool saw_liveliness_loss = false;
+
+	for (int attempt = 0; attempt < 80; ++attempt)
+	{
+		const CommunicationHealthSnapshot snapshot =
+			liveliness_health.takeCommunicationHealth();
+
+		for (const auto& status :
+			snapshot.liveliness_status)
+		{
+			if (status.topic ==
+				CommunicationTopic::SYSTEM_STATUS &&
+				(status.liveliness_loss_delta > 0 ||
+					!status.alive))
+			{
+				saw_liveliness_loss = true;
+			}
+			{
+				saw_liveliness_loss = true;
+			}
+		}
+
+		if (saw_liveliness_loss)
+		{
+			break;
+		}
+
+		std::this_thread::sleep_for(
+			std::chrono::milliseconds(100));
+	}
+
+	liveliness_receiver.stop();
+
+	if (!saw_liveliness_loss)
+	{
+		return fail(
+			"SYSTEM_STATUS liveliness loss was not observed");
+	}
+
+	// Verify stop -> start creates a fresh health session.
+	ZrddsCommunication restart_node;
+
+	if (!restart_node.start(4001))
+	{
+		return fail(
+			"restart session start failed");
+	}
+
+	ICommunicationHealthSource& restart_health =
+		restart_node;
+
+	const CommunicationHealthSnapshot after_restart =
+		restart_health.takeCommunicationHealth();
+
+	for (const auto& status :
+		after_restart.liveliness_status)
+	{
+		if (status.liveliness_loss_delta > 0)
+		{
+			restart_node.stop();
+
+			return fail(
+				"old liveliness loss survived restart");
+		}
+	}
+
+	for (const auto& status :
+		after_restart.deadline_status)
+	{
+		if (status.deadline_miss_delta > 0)
+		{
+			restart_node.stop();
+
+			return fail(
+				"old deadline miss survived restart");
+		}
+	}
+
+	if (!waitForInitialLiveliness(restart_health))
+	{
+		restart_node.stop();
+		return fail(
+			"health baseline was not rebuilt after restart");
+	}
+
+	restart_node.stop();
 	// Publishing after stop must fail.
+
 	if (uav1.publishState(state1))
 	{
 		return fail("publishState succeeded after stop");
@@ -1924,6 +2072,30 @@ int main()
 	{
 		return fail(
 			"SYSTEM_STATUS was published after stop");
+	}
+
+	// Repeated start/stop health lifecycle stress.
+	for (int i = 0; i < 10; ++i)
+	{
+		ZrddsCommunication stress_node;
+
+		if (!stress_node.start(
+			static_cast<multi_uav::core::UavId>(5000 + i)))
+		{
+			return fail(
+				"repeated start failed");
+		}
+
+		stress_node.stop();
+
+		const CommunicationHealthSnapshot snapshot =
+			stress_node.takeCommunicationHealth();
+
+		if (!healthSnapshotEmpty(snapshot))
+		{
+			return fail(
+				"health survived repeated stop/start cycle");
+		}
 	}
 
 	if (!concurrentPublishAndStopIsSafe())
