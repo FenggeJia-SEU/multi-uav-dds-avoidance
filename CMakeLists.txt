@@ -666,6 +666,26 @@ if(BUILD_TESTING)
         COMMAND detection_collision_alert_pipeline_tests
     )
 
+    # DDS Deadline/Liveliness events are merged into the detection policy
+    # without exposing transport SDK types to the application layer.
+    add_executable(
+        detection_communication_health_policy_tests
+        tests/DetectionCommunicationHealthPolicyTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        detection_communication_health_policy_tests
+        PRIVATE
+        multi_uav_application
+        Threads::Threads
+    )
+
+    add_test(
+        NAME detection_communication_health_policy_tests
+        COMMAND detection_communication_health_policy_tests
+    )
+
     # State time-alignment tests.
     add_executable(
         state_time_alignment_tests
