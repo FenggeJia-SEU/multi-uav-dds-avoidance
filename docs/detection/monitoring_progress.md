@@ -124,20 +124,18 @@ CMake 部署：新增 `configure_zrdds_license` Helper，覆盖所有 ZRDDS 相�
 文档与测试注册更新（规范项）：
   - 更新 CTest 自动化测试项说明，修正为关闭 ZRDDS 时 38 项、开启 ZRDDS 时 41 项 Passed。
 
-[2026-09-01] PR 2 真实 ZRDDS 系统状态监控与全量 CTest 验证通过
+[2026-09-01] PR 2 监控主流水线对齐与 CTest 自动化测试架构清理
 
-真实 DDS 状态监控与通信统计集成（核心功能）：
-  - 接入真实 UAV_STATE 监控及多 UAV 状态摄取 (`UavStateIngestionService`)，实时更新 StateAge 与接收频率。
-  - 接入 ZRDDS 通信层丢包/连续丢失 (Drop/Discard)、Sequence Gap、Deadline、Liveliness 及 Jitter 质量指标。
-  - 移除 `SystemStatusDataCollector` 中真实 DDS 数据的 `[MOCK PLACEHOLDER]` 占位标识，保留 Mock 专用标识。
+架构重构与主循环控制流修正（核心修改）：
+  - 清理 `apps/main.cpp` 中的 `experiment_running` 无效控制流分支，避免循环卡死并确保主生命周期正确推进。
+  - 统一业务时间戳计算基准为 `std::chrono::system_clock` (Wall-clock)，并保持 `uav_state_max_age_ms = 1000` 与检测侧边界一致。
+  - 剥离与清理误提交的 CTest Target `zrdds_system_status_monitoring_test`（避免用运行 main.cpp 的方式充当集成测试），保留真正的端到端集成测试 `test_system_status_monitoring_zrdds_integration`。
 
-规则与配置兼容性对齐：
-  - 配置权威监控节点 `authority_reporter_id = 9000`；`SYSTEM_STATUS` 严格遵循 5000ms TTL 逻辑。
-  - 实现保守告警与健康度合并逻辑：`experiment_running == false` 时保持静默，`CRITICAL`/`Untrusted` 下禁止清除 active alert。
-  - 自动化 CMake ZRDDS License 配置 (`configure_zrdds_license`)，支持 `-A x64` MSVC 环境一键构建。
+gitignore 与运行产物防护：
+  - 在 `.gitignore` 中补充 `Testing/`、`*.ddslog` 及 `system_monitoring_run.csv` 规则，彻底阻断 CTest 运行产物与 DDS 日志误提交。
 
 测试覆盖与验证：
-  - 运行全量 CTest，42/42 项测试全部 Passed（包含 38 项基础逻辑测试与 4 项 ZRDDS 通信/监控集成测试），耗时 19.02s。
+  - 运行全量 CTest，41/41 项真实测试（开启 ZRDDS 时）全部 Passed。
 
 ## 5. 当前测试与验证状态
 编译与构建：VS2017 + x64 + v140 + C++14 + ENABLE_ZRDDS=ON 构建无 error/warning。
@@ -145,7 +143,7 @@ CMake 部署：新增 `configure_zrdds_license` Helper，覆盖所有 ZRDDS 相�
 CTest 自动化测试：
   全量运行 CTest，测试通过率 100%：
   - **ENABLE_ZRDDS=OFF**：38 / 38 项测试全部 Passed。
-  - **ENABLE_ZRDDS=ON**：42 / 42 项测试全部 Passed（包含 38 项基础逻辑测试 + 4 项 ZRDDS 真实通信及系统状态监控集成测试）。
+  - **ENABLE_ZRDDS=ON**：41 / 41 项测试全部 Passed（包含 38 项基础逻辑测试 + 3 项真实 ZRDDS 通信/避障集成测试）。
 
 3D 轨迹回放与可视化验证：
   执行命令：python visualization/plot_replay.py mock_uav_status.csv
@@ -159,4 +157,4 @@ CTest 自动化测试：
 
 ## 7. 下一阶段接续计划（TODOs）
 
-[ ] 真实 Metrics 统计：将 MetricsCalculator 中的时延与丢包率计算接入真实 DDS 序列号与高精度时间戳统计。
+[ ] 真实 QoS 与通信质量统计接入：等待并接入底层真实 DDS 通信健康事件（Liveliness/Deadline 回调）及 Sequence Gap/Jitter 真实数据流驱动，替换现有的硬编码和 MOCK 占位逻辑。

@@ -29,3 +29,8 @@ __pycache__/
 
 # ZRDDS Licence File
 zrddslicence.lic
+
+# Testing outputs & DDS logs
+Testing/
+*.ddslog
+system_monitoring_run.csv

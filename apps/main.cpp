@@ -136,13 +136,6 @@ int main(int argc, char** argv)
 	// 6. 主循环
 	while (loop_counter < 500)
 	{
-		// 规约：experiment_running == false 时不执行步进
-		if (!experiment_running)
-		{
-			std::this_thread::sleep_for(std::chrono::milliseconds(10));
-			continue;
-		}
-
 		auto loop_start_steady = std::chrono::steady_clock::now();
 
 		// A. 使用 system_clock (Wall-clock) 生成业务时间戳

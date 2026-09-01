@@ -1198,69 +1198,16 @@ if(BUILD_TESTING)
             COMMAND test_avoidance_zrdds_input_integration
         )
 
-       # PR 2: 真实 ZRDDS 独立通信与监控指标测试 target
-        add_executable(
-            zrdds_system_status_monitoring_test
-            apps/main.cpp
-            src/communication/MockCommunication.cpp
-            src/communication/ZrddsCommunication.cpp
-            dds/generated/UavState.cpp
-            dds/generated/UavStateTypeSupport.cpp
-            dds/generated/AvoidanceCommand.cpp
-            dds/generated/AvoidanceCommandTypeSupport.cpp
-            dds/generated/CollisionAlert.cpp
-            dds/generated/CollisionAlertTypeSupport.cpp
-            dds/generated/MissionCommand.cpp
-            dds/generated/MissionCommandTypeSupport.cpp
-            dds/generated/SystemStatus.cpp
-            dds/generated/SystemStatusTypeSupport.cpp
-        )
-
-        target_include_directories(
-            zrdds_system_status_monitoring_test
-            PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/include
-            ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
-            "${ZRDDS_CORE_INCLUDE_DIR}"
-            "${ZRDDS_CPP_INCLUDE_DIR}"
-        )
-
-        target_compile_definitions(
-            zrdds_system_status_monitoring_test
-            PRIVATE
-            _ZRDDSCPPINTERFACE
-            _ZRDDSDLLIMPORT
-            ENABLE_ZRDDS
-        )
-
-        target_link_libraries(
-            zrdds_system_status_monitoring_test
-            PRIVATE
-            multi_uav_application
-            Threads::Threads
-            debug
-            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
-            optimized
-            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
-        )
-
-        add_test(
-            NAME zrdds_system_status_monitoring_test
-            COMMAND zrdds_system_status_monitoring_test
-        )
-
         set_tests_properties(
             zrdds_communication_integration_tests
             test_system_status_monitoring_zrdds_integration
             test_avoidance_zrdds_input_integration
-            zrdds_system_status_monitoring_test
             PROPERTIES
             RUN_SERIAL TRUE
         )
 
-        configure_zrdds_license(zrdds_communication_integration_tests)
-        configure_zrdds_license(test_system_status_monitoring_zrdds_integration)
-        configure_zrdds_license(test_avoidance_zrdds_input_integration)
-        configure_zrdds_license(zrdds_system_status_monitoring_test)
+       configure_zrdds_license(zrdds_communication_integration_tests)
+       configure_zrdds_license(test_system_status_monitoring_zrdds_integration)
+       configure_zrdds_license(test_avoidance_zrdds_input_integration)
     endif()
 endif()
