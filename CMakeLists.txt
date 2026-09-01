@@ -347,6 +347,23 @@ if(BUILD_TESTING)
         NAME system_status_monitoring_application_tests
         COMMAND system_status_monitoring_application_tests
     )
+    # Mock 通信层健康事件统计和快照清理测试。
+    add_executable(
+        mock_communication_health_tests
+        tests/MockCommunicationHealthTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_include_directories(
+        mock_communication_health_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME mock_communication_health_tests
+        COMMAND mock_communication_health_tests
+    )
 
     # 真实监控数据采集、窗口统计和并发安全测试。
     add_executable(
@@ -1014,7 +1031,26 @@ if(BUILD_TESTING)
     NAME scenario_factory_tests
     COMMAND scenario_factory_tests
 	)
-    # 通过 ICommunication 验证 Node 的命令消费与状态发布。
+
+	# B 模块的标准恢复任务闭环：Factory -> Planner -> Adapter -> Simulator。
+	# 仅使用纯算法和运动学实现，不启动 ZRDDS Runtime，无需部署 licence。
+	add_executable(
+		scenario_recovery_closed_loop_tests
+		tests/ScenarioRecoveryClosedLoopTests.cpp
+	)
+
+	target_link_libraries(
+		scenario_recovery_closed_loop_tests
+		PRIVATE
+		multi_uav_simulation
+		multi_uav_avoidance
+	)
+
+	add_test(
+		NAME scenario_recovery_closed_loop_tests
+		COMMAND scenario_recovery_closed_loop_tests "${CLOSED_LOOP_LOG_DIR}"
+	)
+	    # 通过 ICommunication 验证 Node 的命令消费与状态发布。
  # 仿真节点任务生命周期、状态持续发布和本机检测新鲜度测试。
 # 只使用 Mock，不启动 ZRDDS Runtime，无需部署 licence。
 	add_executable(

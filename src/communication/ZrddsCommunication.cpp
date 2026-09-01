@@ -151,6 +151,30 @@ namespace
 		}
 	}
 
+	void addSaturated(
+		std::uint64_t& value,
+		std::uint64_t increment)
+	{
+		const std::uint64_t maximum =
+			std::numeric_limits<std::uint64_t>::max();
+
+		if (increment > maximum - value)
+		{
+			value = maximum;
+		}
+		else
+		{
+			value += increment;
+		}
+	}
+
+	std::uint64_t changeMagnitude(int value)
+	{
+		const std::int64_t wide_value = value;
+		return static_cast<std::uint64_t>(
+			wide_value < 0 ? -wide_value : wide_value);
+	}
+
 	bool isValidReceivedState(const multi_uav::core::UavState& state)
 	{
 		return state.uav_id != 0 &&
@@ -196,6 +220,53 @@ namespace multi_uav
 				explicit Listener(Impl* owner_ptr)
 					: owner(owner_ptr)
 				{
+				}
+
+				void on_requested_deadline_missed(
+					DDS::DataReader*,
+					const DDS::RequestedDeadlineMissedStatus& status) override
+				{
+					if (owner == nullptr)
+					{
+						return;
+					}
+
+					std::lock_guard<std::mutex> callback_lock(
+						owner->state_callback_mutex);
+
+					if (owner->state_callbacks_stopping)
+					{
+						return;
+					}
+
+					owner->recordDeadlineMiss(
+						CommunicationTopic::UAV_STATE,
+						status.total_count_change);
+				}
+
+				void on_liveliness_changed(
+					DDS::DataReader*,
+					const DDS::LivelinessChangedStatus& status) override
+				{
+					if (owner == nullptr)
+					{
+						return;
+					}
+
+					std::lock_guard<std::mutex> callback_lock(
+						owner->state_callback_mutex);
+
+					if (owner->state_callbacks_stopping)
+					{
+						return;
+					}
+
+					owner->recordLivelinessChange(
+						CommunicationTopic::UAV_STATE,
+						status.alive_count,
+						status.not_alive_count,
+						status.alive_count_change,
+						status.not_alive_count_change);
 				}
 
 				void on_data_available(
@@ -670,6 +741,53 @@ namespace multi_uav
 				{
 				}
 
+				void on_requested_deadline_missed(
+					DDS::DataReader*,
+					const DDS::RequestedDeadlineMissedStatus& status) override
+				{
+					if (owner == nullptr)
+					{
+						return;
+					}
+
+					std::lock_guard<std::mutex> callback_lock(
+						owner->system_status_callback_mutex);
+
+					if (owner->system_status_callbacks_stopping)
+					{
+						return;
+					}
+
+					owner->recordDeadlineMiss(
+						CommunicationTopic::SYSTEM_STATUS,
+						status.total_count_change);
+				}
+
+				void on_liveliness_changed(
+					DDS::DataReader*,
+					const DDS::LivelinessChangedStatus& status) override
+				{
+					if (owner == nullptr)
+					{
+						return;
+					}
+
+					std::lock_guard<std::mutex> callback_lock(
+						owner->system_status_callback_mutex);
+
+					if (owner->system_status_callbacks_stopping)
+					{
+						return;
+					}
+
+					owner->recordLivelinessChange(
+						CommunicationTopic::SYSTEM_STATUS,
+						status.alive_count,
+						status.not_alive_count,
+						status.alive_count_change,
+						status.not_alive_count_change);
+				}
+
 				void on_data_available(
 					DDS::DataReader* reader) override
 				{
@@ -1098,6 +1216,10 @@ namespace multi_uav
 			std::map<std::uint32_t, std::uint64_t>
 				last_system_status_sequences;
 
+			// DDS Reader callbacks update this transport-neutral health state.
+			std::mutex health_mutex;
+			CommunicationHealthSnapshot pending_health_snapshot;
+
 			// 保护避障指令接收缓存。
 			std::mutex avoidance_command_mutex;
 
@@ -1135,6 +1257,85 @@ namespace multi_uav
 				system_status_listener(this),
 				avoidance_command_listener(this)
 			{
+			}
+
+			void recordDeadlineMiss(
+				CommunicationTopic topic_kind,
+				int total_count_change)
+			{
+				if (total_count_change <= 0)
+				{
+					return;
+				}
+
+				std::lock_guard<std::mutex> lock(health_mutex);
+
+				for (auto& status : pending_health_snapshot.deadline_status)
+				{
+					if (status.topic == topic_kind)
+					{
+						addSaturated(
+							status.missed_count,
+							static_cast<std::uint64_t>(total_count_change));
+						// DDS callbacks do not own the application's business clock.
+						status.last_missed_timestamp = 0;
+						return;
+					}
+				}
+
+				DeadlineStatus status;
+				status.topic = topic_kind;
+				status.missed_count =
+					static_cast<std::uint64_t>(total_count_change);
+				status.last_missed_timestamp = 0;
+				pending_health_snapshot.deadline_status.push_back(status);
+			}
+
+			void recordLivelinessChange(
+				CommunicationTopic topic_kind,
+				int alive_count,
+				int not_alive_count,
+				int alive_count_change,
+				int not_alive_count_change)
+			{
+				const bool all_known_writers_alive =
+					alive_count > 0 && not_alive_count == 0;
+
+				const std::uint64_t alive_change =
+					changeMagnitude(alive_count_change);
+				const std::uint64_t not_alive_change =
+					changeMagnitude(not_alive_count_change);
+
+				std::uint64_t transition_count =
+					alive_change > not_alive_change
+					? alive_change
+					: not_alive_change;
+
+				if (transition_count == 0)
+				{
+					transition_count = 1;
+				}
+
+				std::lock_guard<std::mutex> lock(health_mutex);
+
+				for (auto& status : pending_health_snapshot.liveliness_status)
+				{
+					if (status.topic == topic_kind)
+					{
+						status.alive = all_known_writers_alive;
+						addSaturated(status.change_count, transition_count);
+						// The application stamps the observation with its own now_ms.
+						status.last_change_timestamp = 0;
+						return;
+					}
+				}
+
+				LivelinessStatus status;
+				status.topic = topic_kind;
+				status.alive = all_known_writers_alive;
+				status.change_count = transition_count;
+				status.last_change_timestamp = 0;
+				pending_health_snapshot.liveliness_status.push_back(status);
 			}
 
 			/**
@@ -1370,6 +1571,11 @@ namespace multi_uav
 					last_system_status_sequences.clear();
 				}
 
+				{
+					std::lock_guard<std::mutex> health_lock(health_mutex);
+					pending_health_snapshot = CommunicationHealthSnapshot();
+				}
+
 				// 清空 AVOIDANCE_COMMAND 接收缓存。
 				{
 					std::lock_guard<std::mutex> command_lock(
@@ -1454,6 +1660,13 @@ namespace multi_uav
 					impl_->system_status_callback_mutex);
 
 				impl_->system_status_callbacks_stopping = false;
+			}
+
+			{
+				std::lock_guard<std::mutex> health_lock(
+					impl_->health_mutex);
+				impl_->pending_health_snapshot =
+					CommunicationHealthSnapshot();
 			}
 
 			impl_->local_uav_id = local_uav_id;
@@ -2038,7 +2251,9 @@ namespace multi_uav
 					impl_->topic,
 					reader_qos,
 					&impl_->listener,
-					DDS::DATA_AVAILABLE_STATUS);
+					DDS::DATA_AVAILABLE_STATUS |
+					DDS::REQUESTED_DEADLINE_MISSED_STATUS |
+					DDS::LIVELINESS_CHANGED_STATUS);
 
 			if (impl_->datareader == nullptr)
 			{
@@ -2255,7 +2470,9 @@ namespace multi_uav
 					impl_->system_status_topic,
 					system_status_reader_qos,
 					&impl_->system_status_listener,
-					DDS::DATA_AVAILABLE_STATUS);
+					DDS::DATA_AVAILABLE_STATUS |
+					DDS::REQUESTED_DEADLINE_MISSED_STATUS |
+					DDS::LIVELINESS_CHANGED_STATUS);
 
 			if (impl_->system_status_datareader == nullptr)
 			{
@@ -2399,6 +2616,30 @@ namespace multi_uav
 				impl_->pending_state_receive_statistics;
 			impl_->pending_state_receive_statistics =
 				StateReceiveStatistics();
+
+			return result;
+		}
+
+		CommunicationHealthSnapshot
+			ZrddsCommunication::takeCommunicationHealth()
+		{
+			if (impl_ == nullptr)
+			{
+				return CommunicationHealthSnapshot();
+			}
+
+			std::lock_guard<std::mutex> lock(impl_->health_mutex);
+
+			const CommunicationHealthSnapshot result =
+				impl_->pending_health_snapshot;
+
+			impl_->pending_health_snapshot.deadline_status.clear();
+
+			for (auto& status :
+				impl_->pending_health_snapshot.liveliness_status)
+			{
+				status.change_count = 0;
+			}
 
 			return result;
 		}

@@ -70,6 +70,42 @@ namespace multi_uav
 					throw std::invalid_argument("overtaking requires a slower lead UAV");
 				}
 			}
+
+			void validateRecovery(
+				const std::vector<core::UavId>& ids,
+				const RecoveryScenarioConfig& config)
+			{
+				if (ids.size() != 2)
+				{
+					throw std::invalid_argument("recovery scenario requires two UAVs");
+				}
+				if (ids[0] == 0 || ids[1] == 0)
+				{
+					throw std::invalid_argument("uav_id must be non-zero");
+				}
+				if (ids[0] == ids[1])
+				{
+					throw std::invalid_argument("uav_ids must be distinct");
+				}
+				if (!finitePosition(config.center) ||
+					!std::isfinite(config.start_distance_m) ||
+					config.start_distance_m <= 0.0 ||
+					!std::isfinite(config.goal_distance_m) ||
+					config.goal_distance_m <= 0.0 ||
+					!std::isfinite(config.cruise_speed_mps) ||
+					config.cruise_speed_mps <= 0.0)
+				{
+					throw std::invalid_argument("invalid recovery scenario configuration");
+				}
+			}
+
+			bool sameHorizontalPosition(
+				const core::Position3D& first,
+				const core::Position3D& second)
+			{
+				return first.east_m == second.east_m &&
+					first.north_m == second.north_m;
+			}
 		} // namespace
 
 		std::vector<core::UavState> ScenarioFactory::create(
@@ -139,6 +175,63 @@ namespace multi_uav
 				}
 			}
 			return states;
+		}
+
+		RecoveryScenario ScenarioFactory::createPostAvoidanceRecovery(
+			const std::vector<core::UavId>& uav_ids,
+			const RecoveryScenarioConfig& config)
+		{
+			validateRecovery(uav_ids, config);
+
+			RecoveryScenario scenario;
+			scenario.uavs.resize(2);
+			for (std::size_t index = 0; index < scenario.uavs.size(); ++index)
+			{
+				scenario.uavs[index].initial_state.uav_id = uav_ids[index];
+				scenario.uavs[index].initial_state.timestamp_ms =
+					config.initial_timestamp_ms;
+				scenario.uavs[index].initial_state.position = config.center;
+				scenario.uavs[index].goal_position = config.center;
+			}
+
+			scenario.uavs[0].initial_state.position.east_m -=
+				config.start_distance_m;
+			scenario.uavs[0].goal_position.east_m += config.goal_distance_m;
+			scenario.uavs[0].preferred_velocity.east_mps =
+				config.cruise_speed_mps;
+
+			scenario.uavs[1].initial_state.position.east_m +=
+				config.start_distance_m;
+			scenario.uavs[1].goal_position.east_m -= config.goal_distance_m;
+			scenario.uavs[1].preferred_velocity.east_mps =
+				-config.cruise_speed_mps;
+
+			for (RecoveryScenarioUav& uav : scenario.uavs)
+			{
+				uav.initial_state.velocity = uav.preferred_velocity;
+				if (!finitePosition(uav.initial_state.position) ||
+					!finitePosition(uav.goal_position))
+				{
+					throw std::overflow_error("recovery scenario position overflow");
+				}
+				if (sameHorizontalPosition(
+					uav.initial_state.position, uav.goal_position))
+				{
+					throw std::invalid_argument("recovery start and goal overlap");
+				}
+			}
+
+			if (sameHorizontalPosition(
+				scenario.uavs[0].initial_state.position,
+				scenario.uavs[1].initial_state.position) ||
+				sameHorizontalPosition(
+				scenario.uavs[0].goal_position,
+				scenario.uavs[1].goal_position))
+			{
+				throw std::invalid_argument("recovery positions overlap");
+			}
+
+			return scenario;
 		}
 
 	} // namespace simulation

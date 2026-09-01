@@ -7,6 +7,7 @@
 
 #include "multi_uav/communication/ICommunication.hpp"
 #include "multi_uav/communication/IStateReceiveStatisticsSource.hpp"
+#include "multi_uav/communication/ICommunicationHealthSource.hpp"
 
 namespace multi_uav
 {
@@ -24,7 +25,8 @@ namespace multi_uav
 		 */
 		class MockCommunication final :
 			public ICommunication,
-			public IStateReceiveStatisticsSource
+			public IStateReceiveStatisticsSource,
+			public ICommunicationHealthSource
 		{
 		public:
 			MockCommunication();
@@ -47,6 +49,21 @@ namespace multi_uav
 
 			StateReceiveStatistics
 				takeStateReceiveStatistics() override;
+
+			CommunicationHealthSnapshot
+				takeCommunicationHealth() override;
+
+			// Test helper: inject communication health events.
+			void reportDeadlineMiss(
+				CommunicationTopic topic,
+				core::TimestampMs timestamp_ms
+			);
+
+			void reportLivelinessChange(
+				CommunicationTopic topic,
+				bool alive,
+				core::TimestampMs timestamp_ms
+			);
 
 			bool publishCollisionAlert(
 				const core::CollisionAlert& alert
@@ -148,6 +165,11 @@ namespace multi_uav
 			// 每个发布节点已经接收的最大状态序列号。
 			std::map<std::uint32_t, std::uint64_t>
 				last_system_status_sequences_;
+
+			// 通信健康事件统计
+			std::mutex health_mutex_;
+
+			CommunicationHealthSnapshot pending_health_snapshot_;
 
 			std::mutex command_mutex_;
 
