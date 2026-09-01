@@ -117,7 +117,7 @@ CMake 部署：新增 `configure_zrdds_license` Helper，覆盖所有 ZRDDS 相�
 [2026-09-01] 队长审查意见修复与 Composition Root 正式集成
 
 主程序参数与架构对齐（修改项）：
-  - 权威监控节点 ID 独立化：将 `apps/main.cpp` 中 `AppConfig.authority_reporter_id` 调整为 `9000`，避免与普通无人机 ID (1, 2, 3...) 冲突导致 `ZrddsCommunication` 误过滤本机 UAV 1 状态。
+  - 权威监控节点 ID 统一：将 `apps/main.cpp` 中 `AppConfig.authority_reporter_id` 统一设为 `1`（与本地通信 ID 保持一致），规避 DDS Key 拒收冲突。
   - 新鲜度与 TTL 配置拆分：将 `AppConfig` 中的配置项拆分为 `uav_state_max_age_ms` (1000ms) 与 `status_ttl_ms` (5000ms)。将 `SystemStatusMonitoringConfig.stale_after_ms` 显式设置为 `1000ms`，与 `UavStateCache` 检测侧判定边界保持严格一致。
   - 状态与时间基准对齐：通信启动成功后同步调用 `setExperimentRunning(true)` 和 `setCommunicationHealthy(true)`，退出时还原；业务时间统一采用 `system_clock` (Wall-clock)，保证时基一致。
 
