@@ -611,6 +611,25 @@ if(BUILD_TESTING)
         COMMAND test_detection_collision_alert_mock_integration
     )
 
+    # Real detection-to-DelayAwareORCA command flow over MockCommunication.
+    add_executable(
+        test_detection_avoidance_command_mock_integration
+        tests/test_detection_avoidance_command_mock_integration.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        test_detection_avoidance_command_mock_integration
+        PRIVATE
+        multi_uav_application
+        Threads::Threads
+    )
+
+    add_test(
+        NAME test_detection_avoidance_command_mock_integration
+        COMMAND test_detection_avoidance_command_mock_integration
+    )
+
     # One-cycle local/remote state ingestion, authoritative SYSTEM_STATUS
     # policy and conservative COLLISION_ALERT lifecycle tests.
     add_executable(

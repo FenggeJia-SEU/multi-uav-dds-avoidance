@@ -1,6 +1,7 @@
 #include "multi_uav/application/DetectionCollisionAlertPipeline.hpp"
 
 #include "multi_uav/communication/ICommunication.hpp"
+#include "multi_uav/detection/ConflictDetectionService.hpp"
 
 #include <stdexcept>
 #include <vector>
@@ -19,6 +20,8 @@ namespace multi_uav
 			  communication_(communication),
 			  ingestion_service_(ingestion_service),
 			  collision_alert_application_(collision_alert_application),
+			  detection_source_(nullptr),
+			  avoidance_application_(nullptr),
 			  has_authoritative_status_(false)
 		{
 			if (config_.authoritative_reporter_id == 0)
@@ -27,6 +30,34 @@ namespace multi_uav
 					"authoritative reporter id must be non-zero");
 			}
 
+			if (config_.fresh_until_ms == 0 ||
+				config_.offline_after_ms < config_.fresh_until_ms)
+			{
+				throw std::invalid_argument(
+					"invalid SYSTEM_STATUS freshness boundaries");
+			}
+		}
+
+		DetectionCollisionAlertPipeline::DetectionCollisionAlertPipeline(
+			const DetectionCollisionAlertPipelineConfig& config,
+			communication::ICommunication& communication,
+			UavStateIngestionService& ingestion_service,
+			IDetectionReportSource& detection_source,
+			CollisionAlertApplication& collision_alert_application,
+			AvoidanceApplication& avoidance_application)
+			: config_(config),
+			  communication_(communication),
+			  ingestion_service_(ingestion_service),
+			  collision_alert_application_(collision_alert_application),
+			  detection_source_(&detection_source),
+			  avoidance_application_(&avoidance_application),
+			  has_authoritative_status_(false)
+		{
+			if (config_.authoritative_reporter_id == 0)
+			{
+				throw std::invalid_argument(
+					"authoritative reporter id must be non-zero");
+			}
 			if (config_.fresh_until_ms == 0 ||
 				config_.offline_after_ms < config_.fresh_until_ms)
 			{
@@ -102,8 +133,23 @@ namespace multi_uav
 				report.communication_mode ==
 					DetectionCommunicationMode::Degraded;
 
-			report.collision_alert =
-				collision_alert_application_.step(options);
+			if (detection_source_ != nullptr &&
+				avoidance_application_ != nullptr)
+			{
+				const detection::ConflictDetectionReport detection_report =
+					detection_source_->detect();
+				report.collision_alert =
+					collision_alert_application_.step(
+						detection_report, options);
+				report.avoidance_executed = true;
+				report.avoidance_succeeded =
+					avoidance_application_->step(detection_report);
+			}
+			else
+			{
+				report.collision_alert =
+					collision_alert_application_.step(options);
+			}
 			report.detection_executed = true;
 			return report;
 		}
