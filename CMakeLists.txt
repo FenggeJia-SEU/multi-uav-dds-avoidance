@@ -1309,7 +1309,7 @@ if(BUILD_TESTING)
             COMMAND test_avoidance_zrdds_input_integration
         )
 
-        # Both tests share the adapter's fixed DDS domain and UAV_STATE topic.
+        # These tests share the adapter's fixed DDS domain and UAV_STATE topic.
         # Serial execution prevents cross-test discovery and sample interference.
         set_tests_properties(
             zrdds_communication_integration_tests
@@ -1317,6 +1317,14 @@ if(BUILD_TESTING)
             test_avoidance_zrdds_input_integration
             PROPERTIES
             RUN_SERIAL TRUE
+        )
+
+        # The communication integration test deliberately waits for the
+        # five-second Liveliness lease after force-terminating a child writer.
+        set_tests_properties(
+            zrdds_communication_integration_tests
+            PROPERTIES
+            TIMEOUT 120
         )
 
         configure_zrdds_license(zrdds_communication_integration_tests)
