@@ -5,8 +5,6 @@
 #include <vector>
 
 // 1. 应用层业务链与监控链头文件
-#include "multi_uav/application/AvoidanceApplication.hpp"
-#include "multi_uav/application/DetectionCollisionAlertPipeline.hpp"
 #include "multi_uav/application/StateReceiveStatisticsForwarder.hpp"
 #include "multi_uav/application/SystemStatusMonitoringPipeline.hpp"
 #include "multi_uav/application/UavStateIngestionService.hpp"
@@ -58,7 +56,7 @@ int main(int argc, char** argv)
 	AppConfig app_config;
 	app_config.authority_reporter_id = 1;
 
-	// 1. 通信后端初始化 (解决队长第 1 点)
+	// 1. 通信后端初始化
 	std::unique_ptr<ICommunication> communication;
 
 #if HAS_ZRDDS_BUILD
@@ -83,10 +81,14 @@ int main(int argc, char** argv)
 		return 1;
 	}
 
-	// 2. 数据缓存与状态摄取服务
+	// 2. 数据缓存与状态摄取服务初始化
 	UavStateCache state_cache;
 	SystemStatusDataCollector data_collector;
 	UavStateIngestionService ingestion_service(*communication, state_cache, data_collector);
+
+	// 同步 DataCollector 的全局通信与运行状态（启动成功）
+	data_collector.setExperimentRunning(true);
+	data_collector.setCommunicationHealthy(true);
 
 	// 3. 通信统计转发器
 	auto* stats_source = dynamic_cast<IStateReceiveStatisticsSource*>(communication.get());
@@ -105,7 +107,7 @@ int main(int argc, char** argv)
 	}
 	SystemMonitorNode monitor_node(&csv_logger);
 
-	// 5. 实例化监控链路 (解决队长第 2 点)
+	// 5. 实例化监控链路配置
 	CommunicationSystemStatusSink status_sink(*communication);
 	SystemStatusMonitoringConfig status_config;
 	status_config.reporter_id = app_config.authority_reporter_id;
@@ -117,36 +119,47 @@ int main(int argc, char** argv)
 
 	std::cout << "[Main] Entering main spin loop..." << std::endl;
 
-	// 6. 主循环 (解决队长第 3 点业务链恢复与第 5 点节流)
-	bool experiment_running = true;
 	int loop_counter = 0;
 
+	// 6. 主循环
 	while (loop_counter < 500)
 	{
-		if (!experiment_running)
-		{
-			std::this_thread::sleep_for(std::chrono::milliseconds(10));
-			continue;
-		}
+		auto loop_start_steady = std::chrono::steady_clock::now();
 
-		auto now = std::chrono::steady_clock::now();
+		// A. 使用 system_clock (Wall-clock) 生成业务时间戳
+		auto now_wall = std::chrono::system_clock::now();
 		auto now_ms = static_cast<multi_uav::core::TimestampMs>(
-			std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
+			std::chrono::duration_cast<std::chrono::milliseconds>(now_wall.time_since_epoch()).count());
 
-		// A. 监控主流水线步进：摄取 UAV_STATE -> 转发统计 -> 1Hz SYSTEM_STATUS 发布
-		auto report = monitoring_pipeline.step(now_ms);
+		// B. Composition Root 统一 Take 一次原始增量数据
+		std::vector<multi_uav::core::UavState> current_batch = communication->takeReceivedStates();
 
-		// B. 状态监控落盘
-		std::vector<multi_uav::core::UavState> current_batch;
+		// C. 同一批数据同时喂给 ingestion_service 与 SystemMonitorNode
+		ingestion_service.ingestBatch(current_batch);
 		monitor_node.processStates(current_batch, now_ms);
 
-		// C. 主循环 10ms 节流，避免 CPU 100% 空转
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		// D. 执行统计转发与监控发布步进
+		statistics_forwarder.forward();
+		monitoring_app.step(now_ms);
+
+		// E. 10ms 周期控制
+		auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now() - loop_start_steady);
+		if (elapsed < std::chrono::milliseconds(10))
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(10) - elapsed);
+		}
+
 		loop_counter++;
 	}
 
-	// 7. 正常 Shutdown 清理
+	// 7. 优雅退出与资源清理
 	std::cout << "[Main] Shutting down main spin loop..." << std::endl;
+
+	// 同步重置收集器状态
+	data_collector.setExperimentRunning(false);
+	data_collector.setCommunicationHealthy(false);
+
 	csv_logger.close();
 	communication->stop();
 
