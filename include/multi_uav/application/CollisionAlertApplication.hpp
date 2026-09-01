@@ -65,14 +65,14 @@ namespace multi_uav
 			CollisionAlertStepReport step();
 			CollisionAlertStepReport step(
 				const detection::ConflictDetectionReport& report);
+			CollisionAlertStepReport step(
+				const detection::ConflictDetectionReport& report,
+				const CollisionAlertStepOptions& options);
 
 			CollisionAlertStepReport step(
 				const CollisionAlertStepOptions& options);
 
 		private:
-			CollisionAlertStepReport step(
-				const detection::ConflictDetectionReport& report,
-				const CollisionAlertStepOptions& options);
 
 			struct AlertInstanceState
 			{

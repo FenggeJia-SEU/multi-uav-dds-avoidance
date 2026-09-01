@@ -3,6 +3,7 @@
 #include "multi_uav/application/CommunicationCollisionAlertSink.hpp"
 #include "multi_uav/application/CommunicationCommandSink.hpp"
 #include "multi_uav/application/DetectionReportSource.hpp"
+#include "multi_uav/application/DetectionCollisionAlertPipeline.hpp"
 #include "multi_uav/application/UavStateIngestionService.hpp"
 #include "multi_uav/avoidance/AvoidanceService.hpp"
 #include "multi_uav/avoidance/DelayAwareOrcaPlanner.hpp"
@@ -13,6 +14,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -132,8 +134,25 @@ namespace
 			  alert_application(
 				  application::CollisionAlertApplicationConfig(),
 				  counting_source,
-				  alert_sink)
+				  alert_sink),
+			  pipeline_config(makePipelineConfig())
 		{
+			detection_control_pipeline.reset(new
+			application::DetectionCollisionAlertPipeline(
+				pipeline_config,
+				controller_node,
+				ingestion,
+				counting_source,
+				alert_application,
+				avoidance_application));
+		}
+
+		static application::DetectionCollisionAlertPipelineConfig
+		makePipelineConfig()
+		{
+			application::DetectionCollisionAlertPipelineConfig config;
+			config.authoritative_reporter_id = kControllerId;
+			return config;
 		}
 
 		static detection::UavStateCacheConfig makeCacheConfig()
@@ -176,7 +195,37 @@ namespace
 		application::AvoidanceApplication avoidance_application;
 		application::CommunicationCollisionAlertSink alert_sink;
 		application::CollisionAlertApplication alert_application;
+		application::DetectionCollisionAlertPipelineConfig pipeline_config;
+		std::unique_ptr<application::DetectionCollisionAlertPipeline>
+			detection_control_pipeline;
 	};
+
+	bool testProductionPipelineSharesOneReport()
+	{
+		Pipeline pipeline(12000, velocity(5.0, 0.0));
+		bool ok = check(pipeline.start(), "start production pipeline");
+		ok = check(pipeline.publishStates(
+			state(kSelfId, 12000, -10.0, 0.0, velocity(5.0, 0.0)),
+			state(kPeerId, 12000, 10.0, 0.0, velocity(-5.0, 0.0))),
+			"publish production pipeline states") && ok;
+		const application::DetectionCollisionAlertPipelineReport report =
+			pipeline.detection_control_pipeline->step(
+				state(kSelfId, 12000, -10.0, 0.0, velocity(5.0, 0.0)),
+				12000);
+		ok = check(report.detection_executed &&
+				report.avoidance_executed &&
+				report.avoidance_succeeded &&
+				pipeline.counting_source.call_count == 1,
+			"production pipeline did not share one detection report") && ok;
+		core::AvoidanceCommand command;
+		ok = check(pipeline.self_node.takeLatestAvoidanceCommand(command) &&
+			command.timestamp_ms == 12000 && command.uav_id == kSelfId,
+			"production pipeline did not publish command") && ok;
+		pipeline.controller_node.stop();
+		pipeline.peer_node.stop();
+		pipeline.self_node.stop();
+		return ok;
+	}
 
 	bool testFreshConflictAndSharedReport()
 	{
@@ -469,6 +518,7 @@ int main()
 {
 	bool ok = true;
 	ok = testFreshConflictAndSharedReport() && ok;
+	ok = testProductionPipelineSharesOneReport() && ok;
 	ok = testNoConflictStillPublishes() && ok;
 	ok = testPeerAgeBoundary() && ok;
 	ok = testInvalidSelfDoesNotPublish() && ok;
