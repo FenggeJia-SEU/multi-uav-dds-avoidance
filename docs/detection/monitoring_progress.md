@@ -117,23 +117,24 @@ CMake 部署：新增 `configure_zrdds_license` Helper，覆盖所有 ZRDDS 相�
 [2026-09-01] 队长审查意见修复与 Composition Root 正式集成
 
 主程序参数与架构对齐（修改项）：
-  - 权威监控节点 ID 独立化：将 `apps/main.cpp` 中 `AppConfig.authority_reporter_id` 调整为 `9000`，避免与普通无人机 ID (1, 2, 3...) 冲突导致 `ZrddsCommunication` 误过滤本机 UAV 1 状态。
+  - 权威监控节点 ID 独立化：将 `apps/main.cpp` 中 `AppConfig.authority_reporter_id` 设为独立专用监控 ID `9000`。通信后端以 ID 9000 启动，既满足 `SYSTEM_STATUS` 发布时的 DDS Key 校验，又防止将 UAV 1 (`uav_id == 1`) 的真实状态误判为本机消息而过滤掉。
   - 新鲜度与 TTL 配置拆分：将 `AppConfig` 中的配置项拆分为 `uav_state_max_age_ms` (1000ms) 与 `status_ttl_ms` (5000ms)。将 `SystemStatusMonitoringConfig.stale_after_ms` 显式设置为 `1000ms`，与 `UavStateCache` 检测侧判定边界保持严格一致。
   - 状态与时间基准对齐：通信启动成功后同步调用 `setExperimentRunning(true)` 和 `setCommunicationHealthy(true)`，退出时还原；业务时间统一采用 `system_clock` (Wall-clock)，保证时基一致。
 
 文档与测试注册更新（规范项）：
-  - 更新 CTest 自动化测试项说明，修正为关闭 ZRDDS 时 38 项、开启 ZRDDS 时 41 项 Passed。
+  - 合并最新 main 主线代码（包含 ScenarioFactory 与 SimulationUavNode 模块）。
+  - 更新 CTest 自动化测试项说明，修正为关闭 ZRDDS 时 40 项、开启 ZRDDS 时 43 项 Passed。
 
 ## 5. 当前测试与验证状态
 编译与构建：VS2017 + x64 + v140 + C++14 + ENABLE_ZRDDS=ON 构建无 error/warning。
 
 CTest 自动化测试：
   全量运行 CTest，测试通过率 100%：
-  - **ENABLE_ZRDDS=OFF**：38 / 38 项测试全部 Passed。
-  - **ENABLE_ZRDDS=ON**：41 / 41 项测试全部 Passed（包含 38 项基础逻辑测试 + 3 项 ZRDDS 真实通信集成测试）。
+  - **ENABLE_ZRDDS=OFF**：40 / 40 项测试全部 Passed。
+  - **ENABLE_ZRDDS=ON**：43 / 43 项测试全部 Passed（包含 40 项基础逻辑测试 + 3 项 ZRDDS 真实通信集成测试）。
 
 3D 轨迹回放与可视化验证：
-  执行命令：python visualization/plot_replay.py mock_uav_status.csv
+  执行命令：python visualization/plot_replay.py system_monitoring_run.csv
   验证通过：正确解析 ENU 20 字段坐标系，针对非法/混搭坐标系可精准拦截抛错；仅对 conflict == 1 || conflict == 2 的预警与紧急规避节点进行红色 X 散点高亮渲染。
 
 ## 6. 与其他模块对接接口规范
