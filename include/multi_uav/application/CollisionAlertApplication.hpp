@@ -55,6 +55,8 @@ namespace multi_uav
 				ICollisionAlertSink& alert_sink);
 
 			CollisionAlertStepReport step();
+			CollisionAlertStepReport step(
+				const detection::ConflictDetectionReport& report);
 
 		private:
 			struct AlertInstanceState
