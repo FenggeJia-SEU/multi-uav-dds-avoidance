@@ -219,6 +219,47 @@ void delayedSampleDueDuringOutageIsDiscarded()
         "fresh post-outage state is delivered");
 }
 
+void preOutageCommandsDueAfterOutageArePreserved()
+{
+    MockCommunication commander;
+    MockCommunication receiver_backend;
+    sim::FaultInjectingCommunicationConfig config;
+    config.avoidance_downlink.fixed_delay_ms = 500;
+    config.mission_downlink.fixed_delay_ms = 500;
+    config.avoidance_downlink.outage.enabled = true;
+    config.avoidance_downlink.outage.start_ms = 200;
+    config.avoidance_downlink.outage.end_ms = 400;
+    config.mission_downlink.outage = config.avoidance_downlink.outage;
+    sim::FaultInjectingCommunication receiver(receiver_backend, config);
+    require(commander.start(99) && receiver.start(42),
+        "start delayed commands spanning outage");
+
+    require(receiver.advanceTo(100), "advance before spanning outage");
+    require(commander.publishAvoidanceCommand(avoidance(42, 100)) &&
+        commander.publishMissionCommand(mission(42, 100, 1)),
+        "publish commands before spanning outage");
+    core::AvoidanceCommand avoid_output;
+    core::MissionCommand mission_output;
+    require(!receiver.takeLatestAvoidanceCommand(avoid_output) &&
+        !receiver.takeLatestMissionCommand(100, mission_output),
+        "pre-outage commands enter their delay queues");
+
+    require(receiver.advanceTo(200) &&
+        !receiver.takeLatestAvoidanceCommand(avoid_output) &&
+        !receiver.takeLatestMissionCommand(200, mission_output),
+        "outage does not release delayed commands");
+    require(receiver.advanceTo(400) &&
+        !receiver.takeLatestAvoidanceCommand(avoid_output) &&
+        !receiver.takeLatestMissionCommand(400, mission_output),
+        "commands remain delayed when the outage ends");
+    require(receiver.advanceTo(600) &&
+        receiver.takeLatestAvoidanceCommand(avoid_output) &&
+        receiver.takeLatestMissionCommand(600, mission_output) &&
+        avoid_output.timestamp_ms == 100 &&
+        mission_output.sequence_number == 1,
+        "pre-outage commands due after outage are delivered");
+}
+
 void separateDirectionsDoNotInterfere()
 {
     MockCommunication commander;
@@ -250,6 +291,8 @@ int main()
         {"deterministic drop resets", deterministicNthDropResetsOnStart},
         {"outage drops backlog and recovers", outageDropsBacklogAndRecovers},
         {"delayed due in outage is discarded", delayedSampleDueDuringOutageIsDiscarded},
+        {"pre-outage delayed commands survive outage",
+            preOutageCommandsDueAfterOutageArePreserved},
         {"uplink and downlink are independent", separateDirectionsDoNotInterfere}
     };
     int failures = 0;

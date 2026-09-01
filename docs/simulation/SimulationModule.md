@@ -108,8 +108,13 @@ through 800 ms. With `--fault outage`, the configured outage is 1200 through
 
 ```powershell
 cmake --build ../out/simulation-vs2017 --config Debug --target kinematic_simulator_tests simulation_uav_adapter_tests scenario_factory_tests scenario_recovery_closed_loop_tests simulation_uav_node_tests test_avoidance_simulation_integration fault_injecting_communication_tests simulation_multi_node_integration_tests multi_uav_dds
-ctest --test-dir ../out/simulation-vs2017 -C Debug --output-on-failure
+Push-Location ../out/simulation-vs2017
+ctest -C Debug --output-on-failure
+Pop-Location
 ```
+
+The VS2017-bundled CTest 3.12 does not support `ctest --test-dir`; run CTest
+from the generated build directory as shown above.
 
 The new tests are deterministic, single-process and require no manual viewing.
 They cover independent state/command delay, Nth drop, outage recovery, default

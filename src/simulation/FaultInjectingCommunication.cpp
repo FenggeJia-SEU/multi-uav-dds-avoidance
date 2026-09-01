@@ -176,13 +176,11 @@ bool FaultInjectingCommunication::advanceTo(core::TimestampMs now_ms)
         {
             if (index == 0)
             {
-                delayed_avoidance_.clear();
                 core::AvoidanceCommand ignored;
                 wrapped_.takeLatestAvoidanceCommand(ignored);
             }
             else
             {
-                delayed_missions_.clear();
                 core::MissionCommand ignored;
                 wrapped_.takeLatestMissionCommand(now_ms_, ignored);
             }
@@ -236,7 +234,6 @@ bool FaultInjectingCommunication::takeLatestMissionCommand(
     {
         core::MissionCommand ignored;
         wrapped_.takeLatestMissionCommand(now_ms_, ignored);
-        delayed_missions_.clear();
         return false;
     }
 
@@ -294,7 +291,6 @@ bool FaultInjectingCommunication::takeLatestAvoidanceCommand(
     {
         core::AvoidanceCommand ignored;
         wrapped_.takeLatestAvoidanceCommand(ignored);
-        delayed_avoidance_.clear();
         return false;
     }
 
