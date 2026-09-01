@@ -35,6 +35,7 @@ using multi_uav::communication::ICommunication;
 using multi_uav::communication::IStateReceiveStatisticsSource;
 using multi_uav::communication::MockCommunication;
 using multi_uav::detection::UavStateCache;
+using multi_uav::detection::UavStateCacheConfig;
 using multi_uav::monitoring::CommunicationSystemStatusSink;
 using multi_uav::monitoring::CsvLogger;
 using multi_uav::monitoring::SystemStatusDataCollector;
@@ -43,9 +44,16 @@ using multi_uav::monitoring::SystemStatusMonitoringConfig;
 using multi_uav::monitoring::SystemMonitorNode;
 
 struct AppConfig {
-	std::uint32_t authority_reporter_id = 1;
+	// 使用不与普通 UAV ID (1, 2, 3...) 冲突的专用权威监控节点 ID
+	std::uint32_t authority_reporter_id = 9000;
 	std::uint32_t status_publish_period_ms = 1000;
+
+	// 拆分为两个独立配置：
+	// 1. UAV_STATE 业务新鲜度阈值（与 UavStateCache 统一对齐为 1000ms）
+	std::uint32_t uav_state_max_age_ms = 1000;
+	// 2. SYSTEM_STATUS 状态消息在接收端的 TTL
 	std::uint32_t status_ttl_ms = 5000;
+
 	bool use_mock_communication = false;
 };
 
@@ -54,7 +62,6 @@ int main(int argc, char** argv)
 	std::cout << "[Main] Starting Multi-UAV System Main Loop..." << std::endl;
 
 	AppConfig app_config;
-	app_config.authority_reporter_id = 1;
 
 	// 1. 通信后端初始化
 	std::unique_ptr<ICommunication> communication;
@@ -81,8 +88,11 @@ int main(int argc, char** argv)
 		return 1;
 	}
 
-	// 2. 数据缓存与状态摄取服务初始化
-	UavStateCache state_cache;
+	// 2. 数据缓存与状态摄取服务初始化（显式对齐 1000ms 阈值）
+	UavStateCacheConfig cache_config;
+	cache_config.max_state_age_ms = app_config.uav_state_max_age_ms;
+	UavStateCache state_cache(cache_config);
+
 	SystemStatusDataCollector data_collector;
 	UavStateIngestionService ingestion_service(*communication, state_cache, data_collector);
 
@@ -112,7 +122,9 @@ int main(int argc, char** argv)
 	SystemStatusMonitoringConfig status_config;
 	status_config.reporter_id = app_config.authority_reporter_id;
 	status_config.publish_period_ms = app_config.status_publish_period_ms;
-	status_config.stale_after_ms = app_config.status_ttl_ms;
+
+	// 关键修改：监控侧对 UAV_STATE 过期判定使用与 UavStateCache 统一的 1000ms 冻结值
+	status_config.stale_after_ms = app_config.uav_state_max_age_ms;
 
 	SystemStatusMonitoringApplication monitoring_app(status_config, data_collector, status_sink);
 	SystemStatusMonitoringPipeline monitoring_pipeline(ingestion_service, statistics_forwarder, monitoring_app);
