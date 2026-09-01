@@ -33,6 +33,28 @@ namespace multi_uav
 			double lead_speed_mps = 1.0;
 		};
 
+		// 恢复场景包含任务目标，不属于仅描述初始几何的 ScenarioType。
+		struct RecoveryScenarioConfig
+		{
+			core::TimestampMs initial_timestamp_ms = 0;
+			core::Position3D center;
+			double start_distance_m = 50.0;
+			double goal_distance_m = 50.0;
+			double cruise_speed_mps = 5.0;
+		};
+
+		struct RecoveryScenarioUav
+		{
+			core::UavState initial_state;
+			core::Velocity3D preferred_velocity;
+			core::Position3D goal_position;
+		};
+
+		struct RecoveryScenario
+		{
+			std::vector<RecoveryScenarioUav> uavs;
+		};
+
 		class ScenarioFactory final
 		{
 		public:
@@ -54,6 +76,21 @@ namespace multi_uav
 				ScenarioType type,
 				const std::vector<core::UavId>& uav_ids,
 				const ScenarioConfig& config);
+
+			/**
+			 * @brief 生成双机对头、避障后继续飞向对侧目标的标准任务场景。
+			 *
+			 * 要求两个非零且互不相同的 ID。返回顺序与 uav_ids 一致；第一架
+			 * 从中心西侧向东飞，第二架从东侧向西飞，目标位于中心对侧。
+			 * 工厂只提供确定性初始状态、期望速度和目标，不运行 Planner、
+			 * 仿真时钟或任务状态机。
+			 *
+			 * @throws std::invalid_argument 配置或 ID 无效，或坐标精度导致重合。
+			 * @throws std::overflow_error 生成坐标溢出。
+			 */
+			static RecoveryScenario createPostAvoidanceRecovery(
+				const std::vector<core::UavId>& uav_ids,
+				const RecoveryScenarioConfig& config = RecoveryScenarioConfig());
 		};
 
 	} // namespace simulation
