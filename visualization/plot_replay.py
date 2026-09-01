@@ -31,25 +31,22 @@ def main():
         print("[Warning] CSV file is empty!")
         sys.exit(0)
 
-    # 2. 【队长要求的核心校验】必要字段校验，严格禁止 ENU / XYZ 坐标系混搭
+    # 2. 必要字段校验
     if 'uav_id' not in df.columns:
         print("[Error] Invalid CSV schema: Missing required field 'uav_id'.")
         sys.exit(1)
 
-    # 完整定义两套坐标系组合
     enu_cols = ['pos_east_m', 'pos_north_m', 'pos_up_m']
     xyz_cols = ['pos_x', 'pos_y', 'pos_z']
 
     has_enu = all(col in df.columns for col in enu_cols)
     has_xyz = all(col in df.columns for col in xyz_cols)
 
-    # 优先匹配标准 ENU 20 字段坐标系，其次匹配通用 XYZ 坐标系
     if has_enu:
         x_col, y_col, z_col = enu_cols
     elif has_xyz:
         x_col, y_col, z_col = xyz_cols
     else:
-        # 两套都不完整或存在混搭时，统一输出 Error 并退出
         print("[Error] Invalid CSV schema")
         sys.exit(1)
 
@@ -100,7 +97,7 @@ def main():
             ax.plot(uav_data[x_col], uav_data[y_col], uav_data[z_col], 
                     label=f'UAV-{uav_id}', color=color, linewidth=2)
             
-            # 起点 (圆点) 与 终点/当前位置 (三角)
+            # 起点与当前位置
             ax.scatter(uav_data[x_col].iloc[0], uav_data[y_col].iloc[0], uav_data[z_col].iloc[0], 
                        color=color, marker='o', s=60, label=f'UAV-{uav_id} Start' if i==0 else "")
             
@@ -115,9 +112,9 @@ def main():
             mode = curr_row.get('mode', 255)
             info_lines.append(f"UAV-{uav_id} | Plan: {planner} | Mode: {mode} | TCPA: {tcpa:.1f}s | DCPA: {dcpa:.1f}m")
 
-       # 5. 冲突高亮渲染 (按字段查找：只要 conflict != 0 即高亮)
+        # 5. 冲突高亮渲染 (核心修复：严格匹配已定义的告警等级 1: WARNING, 2: CRITICAL，防止 255 UNKNOWN 误判)
         if 'conflict' in df.columns:
-            conflict_df = current_df[current_df['conflict'] != 0]
+            conflict_df = current_df[current_df['conflict'].isin([1, 2])]
             if not conflict_df.empty:
                 ax.scatter(conflict_df[x_col], conflict_df[y_col], conflict_df[z_col], 
                            color='red', marker='X', s=100, label='Conflict / Alert Point')

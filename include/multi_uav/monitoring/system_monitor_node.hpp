@@ -3,7 +3,9 @@
 
 #include <vector>
 #include <unordered_map>
+#include <map>
 #include <cstdint>
+#include <utility>
 
 #include "multi_uav/monitoring/csv_logger.hpp"
 #include "multi_uav/monitoring/system_monitor.hpp"
@@ -32,16 +34,22 @@ namespace multi_uav {
 		private:
 			CsvLogger* logger_ptr_;
 
-			// 最新告警与指令缓存字典（Key 为 uav_id）
-			std::unordered_map<core::UavId, core::CollisionAlert> latest_alerts_;
+			// 1. 核心修复：告警以 (self_id, peer_id) 作为 Key 进行多 Pair 分离管理
+			using AlertKey = std::pair<core::UavId, core::UavId>;
+			std::map<AlertKey, core::CollisionAlert> active_alerts_;
 
+			// 2. 指令缓存增加接收时间戳，支持过期失效逻辑
 			struct CommandCache {
 				core::AvoidanceCommand command;
 				std::string planner = "UNKNOWN";
 				uint8_t mode = 255;
 				double compute_time_ms = -1.0;
+				uint64_t received_timestamp_ms = 0;
 			};
 			std::unordered_map<core::UavId, CommandCache> latest_commands_;
+
+			// 避障指令超时时间限制 (2000 ms)
+			static constexpr uint64_t COMMAND_TIMEOUT_MS = 2000;
 		};
 
 	} // namespace monitoring

@@ -155,9 +155,215 @@ void testSystemMonitorNodeFutureTimestamp() {
 	std::cout << "[PASS] Test 3: SystemMonitorNode Future Timestamp Defense Test Passed!\n";
 }
 
+// PR3 新增测试：多 Peer 冲突告警融合与单个 Pair 清除测试
+void testMultiPeerAlertsAndClear() {
+	using namespace multi_uav;
+
+	monitoring::SystemMonitorNode monitor(nullptr);
+
+	// 1. 构造 UAV 1 与 UAV 2 (WARNING) 以及 UAV 1 与 UAV 3 (CRITICAL) 的告警
+	core::CollisionAlert alert12;
+	alert12.self_id = 1;
+	alert12.peer_id = 2;
+	alert12.active = true;
+	alert12.risk_level = core::CollisionRiskLevel::WARNING; // 修正：基于真实头文件使用 core::CollisionRiskLevel::WARNING
+	alert12.tcpa_s = 5.0;
+	alert12.dcpa_3d_m = 12.0;
+
+	core::CollisionAlert alert13;
+	alert13.self_id = 1;
+	alert13.peer_id = 3;
+	alert13.active = true;
+	alert13.risk_level = core::CollisionRiskLevel::CRITICAL; // 修正：基于真实头文件使用 core::CollisionRiskLevel::CRITICAL
+	alert13.tcpa_s = 2.0;
+	alert13.dcpa_3d_m = 4.0;
+
+	monitor.processAlert(alert12);
+	monitor.processAlert(alert13);
+
+	core::UavState state1;
+	state1.uav_id = 1;
+	state1.timestamp_ms = 1000;
+
+	// 2. 验证多告警并行时保留最高的 RiskLevel (CRITICAL)
+	auto res1 = monitor.processStates({ state1 }, 1000);
+	ENSURE(res1.size() == 1);
+	ENSURE(res1[0].conflict == static_cast<uint8_t>(core::CollisionRiskLevel::CRITICAL));
+	ENSURE(res1[0].risk_level == static_cast<uint8_t>(core::CollisionRiskLevel::CRITICAL));
+	ENSURE(res1[0].tcpa_s == 2.0);
+	ENSURE(res1[0].dcpa_m == 4.0);
+
+	// 3. 清除 (Clear) UAV 1-3 的冲突，验证 UAV 1-2 的 WARNING 仍然保留，不会被整体误覆盖
+	alert13.active = false;
+	monitor.processAlert(alert13);
+
+	auto res2 = monitor.processStates({ state1 }, 1050);
+	ENSURE(res2.size() == 1);
+	ENSURE(res2[0].conflict == static_cast<uint8_t>(core::CollisionRiskLevel::WARNING));
+	ENSURE(res2[0].risk_level == static_cast<uint8_t>(core::CollisionRiskLevel::WARNING));
+	ENSURE(res2[0].tcpa_s == 5.0);
+	ENSURE(res2[0].dcpa_m == 12.0);
+
+	std::cout << "[PASS] Test 4: Multi-Peer Collision Alerts & Independent Clear Test Passed!\n";
+}
+
+// PR3 新增测试：AvoidanceCommand 接入、目标点预测与超时失效测试
+void testAvoidanceCommandAndFreshness() {
+	using namespace multi_uav;
+
+	monitoring::SystemMonitorNode monitor(nullptr);
+
+	core::UavState state1;
+	state1.uav_id = 1;
+	state1.timestamp_ms = 1000;
+	state1.position.east_m = 100.0;
+	state1.position.north_m = 200.0;
+	state1.position.up_m = 50.0;
+
+	// 1. 发送 AvoidanceCommand (在 1000ms 产生)
+	core::AvoidanceCommand cmd;
+	cmd.uav_id = 1;
+	cmd.timestamp_ms = 1000;
+	cmd.active = true;
+	cmd.desired_velocity.east_mps = 2.0;
+	cmd.desired_velocity.north_mps = 3.0;
+	cmd.desired_velocity.up_mps = 0.0;
+
+	monitor.processAvoidanceCommand(cmd, "APF_Planner", 0, 1.25);
+
+	// 2. 并在时效内 (1500ms <= 1000 + 2000) 融合该指令
+	auto res1 = monitor.processStates({ state1 }, 1500);
+	ENSURE(res1.size() == 1);
+	ENSURE(res1[0].planner == "APF_Planner");
+	ENSURE(res1[0].mode == 0);
+	ENSURE(res1[0].compute_time_ms == 1.25);
+	ENSURE(res1[0].command_timestamp_ms == 1000);
+	// 验证 1s 位置预测
+	ENSURE(res1[0].target_position.east_m == 102.0);
+	ENSURE(res1[0].target_position.north_m == 203.0);
+	ENSURE(res1[0].target_position.up_m == 50.0);
+
+	// 3. 超过 COMMAND_TIMEOUT_MS (2000ms)，系统时间在 3500ms 时，指令应失效回退
+	auto res2 = monitor.processStates({ state1 }, 3500);
+	ENSURE(res2.size() == 1);
+	ENSURE(res2[0].planner == "UNKNOWN");
+	ENSURE(res2[0].mode == 255);
+	ENSURE(res2[0].compute_time_ms == -1.0);
+	ENSURE(res2[0].target_position.east_m == -999.0);
+
+	std::cout << "[PASS] Test 5: AvoidanceCommand Ingestion & Timeout Freshness Test Passed!\n";
+}
+
+// PR3 新增测试：255 UNKNOWN 与 0 NONE 语义区分校验
+void testUnknownVersusNoneSemantics() {
+	using namespace multi_uav;
+
+	monitoring::SystemMonitorNode monitor(nullptr);
+
+	core::UavState state1;
+	state1.uav_id = 1;
+	state1.timestamp_ms = 1000;
+
+	// 1. 从未收到任何 CollisionAlert 告警时，应当保持 conflict = 255 (UNKNOWN)
+	auto res1 = monitor.processStates({ state1 }, 1000);
+	ENSURE(res1.size() == 1);
+	ENSURE(res1[0].conflict == 255);
+	ENSURE(res1[0].risk_level == 0);
+
+	std::cout << "[PASS] Test 6: UNKNOWN (255) vs NONE (0) Semantics Test Passed!\n";
+}
+
+// PR3 新增测试：全字段真实融合与 CSV 20 字段完整落盘校验
+void testFullFusionCsvLogging() {
+	using namespace multi_uav;
+
+	const std::string csv_file = "test_monitor_node_fusion.csv";
+	monitoring::CsvLogger logger;
+	ENSURE(logger.init(csv_file));
+
+	monitoring::SystemMonitorNode monitor(&logger);
+
+	// 填充飞行状态
+	core::UavState state;
+	state.uav_id = 1;
+	state.timestamp_ms = 1000;
+	state.position.east_m = 10.0;
+	state.position.north_m = 20.0;
+	state.position.up_m = 30.0;
+	state.velocity.east_mps = 1.0;
+	state.velocity.north_mps = 2.0;
+	state.velocity.up_mps = 0.0;
+
+	// 填充告警
+	core::CollisionAlert alert;
+	alert.self_id = 1;
+	alert.peer_id = 2;
+	alert.active = true;
+	alert.risk_level = core::CollisionRiskLevel::WARNING; // 修正：基于真实头文件使用 core::CollisionRiskLevel::WARNING
+	alert.tcpa_s = 3.5;
+	alert.dcpa_3d_m = 8.0;
+
+	// 填充避障指令
+	core::AvoidanceCommand cmd;
+	cmd.uav_id = 1;
+	cmd.timestamp_ms = 1000;
+	cmd.active = true;
+	cmd.desired_velocity.east_mps = 0.5;
+	cmd.desired_velocity.north_mps = 0.5;
+	cmd.desired_velocity.up_mps = 0.0;
+
+	monitor.processAlert(alert);
+	monitor.processAvoidanceCommand(cmd, "APF", 0, 2.5);
+
+	// 执行融合与 CSV 落盘
+	auto res = monitor.processStates({ state }, 1100);
+	ENSURE(res.size() == 1);
+
+	logger.close();
+
+	// 读取 CSV 文件并全面断言 20 字段
+	std::ifstream file(csv_file);
+	ENSURE(file.is_open());
+
+	std::string line;
+	ENSURE(std::getline(file, line)); // Header
+
+	ENSURE(std::getline(file, line)); // Data Row
+	std::stringstream ss(line);
+	std::string item;
+	std::vector<std::string> tokens;
+	while (std::getline(ss, item, ',')) {
+		tokens.push_back(item);
+	}
+
+	ENSURE(tokens.size() == 20);
+
+	// 校验核心融合字段
+	ENSURE(std::stoul(tokens[1]) == 1);                        // uav_id
+	ENSURE(tokens[11] == "APF");                                // planner (第11列)
+	ENSURE(std::stoul(tokens[12]) == 0);                       // mode (第12列)
+	ENSURE(std::stoul(tokens[13]) == 1);                       // conflict (WARNING=1, 第13列)
+	ENSURE(std::stod(tokens[14]) == 3.5);                      // tcpa_s (第14列)
+	ENSURE(std::stod(tokens[15]) == 8.0);                      // dcpa_m (第15列)
+	ENSURE(std::stoll(tokens[17]) == 100);                     // state_age_ms (第17列)
+	ENSURE(std::stod(tokens[19]) == 2.5);                      // compute_time_ms (第19列)
+
+	file.close();
+
+	std::cout << "[PASS] Test 7: Full Fusion CSV Logging & 20-Field Verification Test Passed!\n";
+}
+
 int main() {
 	testSystemMonitorNodeBasic();
 	testSystemMonitorNodeMultiUavBatchProcess();
 	testSystemMonitorNodeFutureTimestamp();
+	testMultiPeerAlertsAndClear();
+	testAvoidanceCommandAndFreshness();
+	testUnknownVersusNoneSemantics();
+	testFullFusionCsvLogging();
+
+	std::cout << "\n=========================================\n";
+	std::cout << " All SystemMonitorNode PR3 Tests Passed! \n";
+	std::cout << "=========================================\n";
 	return 0;
 }
