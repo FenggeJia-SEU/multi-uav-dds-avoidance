@@ -45,7 +45,8 @@ namespace multi_uav
          * now_ms 是与检测评估、MissionCommand 共用的单调业务时钟；暂停时仍递增。
          * currentObservation() 是节点唯一公开的本机状态快照接口。每个合法递增
          * tick 都用 now_ms 生成一次快照，发布链路与本机检测链路必须复用该快照。
-         * Idle/Paused/Aborted 只冻结仿真积分，不停止 10 Hz 状态观测和发布。
+         * Idle/Paused/Aborted 冻结仿真积分但不停止 10 Hz 状态发布；这些状态
+         * 对外发布的实际速度为零，Adapter 内部缓存的控制命令不会因此被改写。
          *
          * 通信对象由外部按 initial_state.uav_id 启动，其生命周期必须长于 Node。
          * 本节点独占该通信实例的 Mission/避障命令消费；不消费其他 Topic。

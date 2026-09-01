@@ -217,17 +217,23 @@ namespace
         auto state = initial();
         state.velocity.east_mps = 4.0;
         Fixture f(state);
+        require(near(f.node.currentObservation().velocity.east_mps, 0.0),
+            "Node starts in Idle and must expose zero actual velocity before the first tick");
         f.send(command(1000));
         for (core::TimestampMs now = 1000; now <= 5000; now += 100)
         {
             frozen(f.node.tick(now));
-            require(f.transport.published.timestamp_ms == now,
-                "each Idle tick must publish its business timestamp");
+            require(f.transport.published.timestamp_ms == now &&
+                near(f.transport.published.velocity.east_mps, 0.0) &&
+                near(f.transport.published.velocity.north_mps, 0.0) &&
+                near(f.transport.published.velocity.up_mps, 0.0),
+                "each Idle tick must publish its business timestamp and zero actual velocity");
         }
         require(f.transport.mission_takes == 41 && f.transport.avoidance_takes == 0 &&
             f.transport.publications == 41 && f.node.simulationTimeMs() == 1000 &&
             f.node.currentObservation().timestamp_ms == 5000 &&
-            near(f.node.currentObservation().position.east_m, 0.0),
+            near(f.node.currentObservation().position.east_m, 0.0) &&
+            near(f.node.currentObservation().velocity.east_mps, 0.0),
             "long Idle keeps 10 Hz state publication while simulation stays frozen");
     }
 
@@ -268,15 +274,20 @@ namespace
         for (core::TimestampMs now = 1100; now <= 5000; now += 100)
         {
             frozen(f.node.tick(now));
-            require(f.transport.published.timestamp_ms == now,
-                "each Paused tick must publish its business timestamp");
+            require(f.transport.published.timestamp_ms == now &&
+                near(f.transport.published.position.east_m, before.position.east_m) &&
+                near(f.transport.published.velocity.east_mps, 0.0) &&
+                near(f.transport.published.velocity.north_mps, 0.0) &&
+                near(f.transport.published.velocity.up_mps, 0.0),
+                "each Paused tick must publish a frozen position and zero actual velocity");
         }
         require(f.node.missionState() == MissionExecutionState::Paused &&
             f.transport.mission_takes == 41 && f.transport.avoidance_takes == 1 &&
             f.transport.publications == 41 &&
             f.node.simulationTimeMs() == before_simulation_time &&
             f.node.currentObservation().timestamp_ms == 5000 &&
-            near(f.node.currentObservation().position.east_m, before.position.east_m),
+            near(f.node.currentObservation().position.east_m, before.position.east_m) &&
+            near(f.node.currentObservation().velocity.east_mps, 0.0),
             "long PAUSE keeps state publication while position and simulation time stay frozen");
 
         // 仿真时间仍是 1100，而检测/任务时钟已到 5100：旧 Adapter 会误拒绝此命令。
@@ -304,6 +315,26 @@ namespace
         advanced(resumed);
         require(resumed.conservative_stop && near(f.node.currentObservation().position.east_m, 0.2) &&
             near(f.node.currentObservation().velocity.east_mps, 0.0), "long pause must not preserve expired velocity");
+    }
+
+    void shortPauseKeepsFreshAdapterCommandWithoutPublishingIt()
+    {
+        Fixture f;
+        f.start();
+        f.mission(core::MissionCommandType::PAUSE, 1100);
+        frozen(f.node.tick(1100));
+        require(near(f.node.currentObservation().position.east_m, 0.2) &&
+            near(f.node.currentObservation().velocity.east_mps, 0.0),
+            "Paused observation must hide the cached command velocity");
+
+        // 不发送新命令：1000 ms 的缓存命令在 1200 ms 仍处于 300 ms 有效期内。
+        f.mission(core::MissionCommandType::RESUME, 1200);
+        const auto resumed = f.node.tick(1200);
+        advanced(resumed);
+        require(!resumed.command_received && !resumed.conservative_stop &&
+            near(f.node.currentObservation().position.east_m, 0.4) &&
+            near(f.node.currentObservation().velocity.east_mps, 2.0),
+            "RESUME must revalidate and reuse the fresh Adapter command hidden during PAUSE");
     }
 
     void returningHomeUsesAvoidancePath()
@@ -359,7 +390,9 @@ namespace
                 f.transport.avoidance_takes == takes &&
                 f.node.simulationTimeMs() == before_simulation_time &&
                 f.node.currentObservation().timestamp_ms == 1300 &&
-                near(f.node.currentObservation().position.east_m, before.position.east_m),
+                near(f.node.currentObservation().position.east_m, before.position.east_m) &&
+                near(f.node.currentObservation().velocity.east_mps, 0.0) &&
+                near(f.transport.published.velocity.east_mps, 0.0),
                 "ABORT before take must terminate all later integration");
         }
     }
@@ -635,6 +668,50 @@ namespace
             "Pipeline must detect with the Node snapshot as Fresh after a long PAUSE and RESUME");
     }
 
+    void pausedObservationDoesNotProjectOldVelocity()
+    {
+        Fixture f;
+        f.start();
+        require(near(f.node.currentObservation().velocity.east_mps, 2.0),
+            "Running observation must expose the actual non-zero velocity");
+
+        f.mission(core::MissionCommandType::PAUSE, 1100);
+        frozen(f.node.tick(1100));
+        const core::UavState paused_observation = f.node.currentObservation();
+        require(near(paused_observation.position.east_m, 0.2) &&
+            near(paused_observation.velocity.east_mps, 0.0),
+            "Paused observation must keep position and report zero actual velocity");
+
+        // 使用 300 ms 前的暂停快照进行检测；若仍携带旧的 2 m/s，位置会被错误外推 0.6 m。
+        const core::TimestampMs detection_time_ms = 1400;
+        detection::UavStateCache state_cache;
+        monitoring::SystemStatusDataCollector monitoring_collector;
+        app::UavStateIngestionService ingestion_service(
+            f.transport, state_cache, monitoring_collector);
+        detection::ConflictDetectionService detection_service;
+        RecordingDetectionReportSource detection_source(
+            state_cache, detection_service, 7, detection_time_ms);
+        app::CommunicationCollisionAlertSink alert_sink(f.transport);
+        app::CollisionAlertApplicationConfig alert_config;
+        app::CollisionAlertApplication alert_application(
+            alert_config, detection_source, alert_sink);
+        app::DetectionCollisionAlertPipelineConfig pipeline_config;
+        pipeline_config.authoritative_reporter_id = 9000;
+        app::DetectionCollisionAlertPipeline pipeline(
+            pipeline_config, f.transport, ingestion_service, alert_application);
+
+        const app::DetectionCollisionAlertPipelineReport pipeline_report =
+            pipeline.step(paused_observation, detection_time_ms);
+        require(pipeline_report.detection_executed &&
+            detection_source.last_report.self_state_status == detection::StateReadStatus::Fresh &&
+            detection_source.last_report.has_aligned_self_state &&
+            detection_source.last_report.aligned_self_state.timestamp_ms == detection_time_ms &&
+            near(detection_source.last_report.aligned_self_state.position.east_m,
+                paused_observation.position.east_m) &&
+            near(detection_source.last_report.aligned_self_state.velocity.east_mps, 0.0),
+            "ConflictDetectionService must not project a Paused UAV with its old velocity");
+    }
+
     void adapterLegacyAndExplicitClockShareValidation()
     {
         sim::KinematicSimulator simulator(initial(), {100, 10.0});
@@ -659,6 +736,7 @@ int main()
         {"10 Running ticks = 1000 ms", tenRunningTicksAdvanceOneSecond},
         {"PAUSE and long-pause RESUME", pauseFreezesAndResumeAcceptsCurrentClock},
         {"RESUME without fresh command", resumeWithoutFreshCommandHovers},
+        {"Short PAUSE retains fresh Adapter command", shortPauseKeepsFreshAdapterCommandWithoutPublishingIt},
         {"ReturningHome control path", returningHomeUsesAvoidancePath},
         {"ABORT from all active states", abortStopsFromEveryActiveState},
         {"New mission clears old control", newMissionDoesNotReuseOldVelocity},
@@ -675,6 +753,7 @@ int main()
         {"Failed integration still publishes", failedStepStillPublishesUnchangedObservation},
         {"Frozen publish failure is reported", frozenPublishFailureIsReported},
         {"Long PAUSE RESUME Pipeline self state is Fresh", longPauseResumeKeepsLocalDetectionFresh},
+        {"Paused observation is not projected with old velocity", pausedObservationDoesNotProjectOldVelocity},
         {"Adapter clock overload compatibility", adapterLegacyAndExplicitClockShareValidation}
     };
     int failures = 0;

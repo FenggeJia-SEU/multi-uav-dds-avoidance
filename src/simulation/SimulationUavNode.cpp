@@ -15,6 +15,8 @@ namespace multi_uav
               adapter_(simulator_),
               current_observation_(initial_state)
         {
+            // Node 初始任务状态为 Idle；业务观测不得沿用初始状态中的非零速度。
+            current_observation_.velocity = core::Velocity3D();
         }
 
         core::TimestampMs SimulationUavNode::stepPeriodMs()
@@ -45,6 +47,18 @@ namespace multi_uav
         void SimulationUavNode::sampleCurrentObservation(core::TimestampMs now_ms)
         {
             current_observation_ = simulator_.state();
+
+            using application::MissionExecutionState;
+            const MissionExecutionState state = missionState();
+            if (state == MissionExecutionState::Idle ||
+                state == MissionExecutionState::Paused ||
+                state == MissionExecutionState::Aborted)
+            {
+                // 只修正对外的实际观测。不得调用 applyStop()，否则会覆盖
+                // Paused 状态下 Adapter 为 RESUME 保留并重新校验的外部命令。
+                current_observation_.velocity = core::Velocity3D();
+            }
+
             // 业务观测时间只写入快照，不反向修改累计积分时间。
             current_observation_.timestamp_ms = now_ms;
         }
