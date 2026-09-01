@@ -995,7 +995,26 @@ if(BUILD_TESTING)
     NAME scenario_factory_tests
     COMMAND scenario_factory_tests
 	)
-    # 通过 ICommunication 验证 Node 的命令消费与状态发布。
+
+	# B 模块的标准恢复任务闭环：Factory -> Planner -> Adapter -> Simulator。
+	# 仅使用纯算法和运动学实现，不启动 ZRDDS Runtime，无需部署 licence。
+	add_executable(
+		scenario_recovery_closed_loop_tests
+		tests/ScenarioRecoveryClosedLoopTests.cpp
+	)
+
+	target_link_libraries(
+		scenario_recovery_closed_loop_tests
+		PRIVATE
+		multi_uav_simulation
+		multi_uav_avoidance
+	)
+
+	add_test(
+		NAME scenario_recovery_closed_loop_tests
+		COMMAND scenario_recovery_closed_loop_tests "${CLOSED_LOOP_LOG_DIR}"
+	)
+	    # 通过 ICommunication 验证 Node 的命令消费与状态发布。
  # 仿真节点任务生命周期、状态持续发布和本机检测新鲜度测试。
 # 只使用 Mock，不启动 ZRDDS Runtime，无需部署 licence。
 	add_executable(
