@@ -27,7 +27,8 @@ namespace multi_uav {
 			// 算法与运行状态字段（默认值修正：表示未初始化/未知状态）
 			std::string planner = "UNKNOWN"; // 规划器名称 (未知/未匹配时)
 			uint8_t mode = 255;              // 模式 (255: UNKNOWN, 0: AUTO, 1: MANUAL, 2: RTL)
-			uint8_t conflict = 255;          // 冲突状态 (255: UNKNOWN, 0: 无冲突, 1: 预警, 2: 紧急规避)
+			uint8_t conflict = 0;            // 冲突状态 (0: 无冲突/None, 1: 预警/Warning, 2: 紧急/Critical)
+			uint8_t risk_level = 0;          // 风险等级 (0: NONE, 1: WARNING, 2: CRITICAL)
 
 			// 安全与算法评估指标（未评估或未知字段采用明确无效语义 -1 / -1.0）
 			double tcpa_s = -1.0;            // 预计碰撞时间 (s)
@@ -36,6 +37,7 @@ namespace multi_uav {
 			int64_t state_age_ms = 0;        // 数据新鲜度/延迟 (ms)
 			int32_t drop_count = -1;         // 丢包数/连续丢失帧数 (未计算时为 -1)
 			double compute_time_ms = -1.0;   // 算法单帧计算耗时 (ms, 未计算时为 -1.0)
+			uint64_t command_timestamp_ms = 0;// 避障指令时间戳 (ms)
 		};
 
 		// 2. 监控节点订阅表
