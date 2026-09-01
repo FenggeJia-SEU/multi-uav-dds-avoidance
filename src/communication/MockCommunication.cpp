@@ -68,6 +68,13 @@ namespace multi_uav
 				}
 			}
 
+			// A newly started communication session must not inherit health
+			// events or liveliness state from a previous/inactive session.
+			{
+				std::lock_guard<std::mutex> health_lock(health_mutex_);
+				pending_health_snapshot_ = CommunicationHealthSnapshot();
+			}
+
 			local_uav_id_ = local_uav_id;
 			running_ = true;
 			nodes_.push_back(this);
@@ -118,6 +125,13 @@ namespace multi_uav
 
 				latest_system_statuses_.clear();
 				last_system_status_sequences_.clear();
+			}
+
+			// Communication health belongs to the current transport session.
+			// Do not leak stale Deadline/Liveliness state across stop/start.
+			{
+				std::lock_guard<std::mutex> health_lock(health_mutex_);
+				pending_health_snapshot_ = CommunicationHealthSnapshot();
 			}
 
 			std::lock_guard<std::mutex> command_lock(command_mutex_);
@@ -190,8 +204,17 @@ namespace multi_uav
 			const CommunicationHealthSnapshot result =
 				pending_health_snapshot_;
 
-			pending_health_snapshot_ =
-				CommunicationHealthSnapshot();
+			// Deadline misses are incremental events and are consumed by take.
+			pending_health_snapshot_.deadline_status.clear();
+
+			// Liveliness is both an event stream and a current-state baseline.
+			// Consume only the incremental change count while preserving the
+			// latest alive state and its transition timestamp for later cycles.
+			for (auto& status :
+				pending_health_snapshot_.liveliness_status)
+			{
+				status.change_count = 0;
+			}
 
 			return result;
 		}
