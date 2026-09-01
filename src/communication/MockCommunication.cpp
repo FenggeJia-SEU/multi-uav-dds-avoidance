@@ -180,6 +180,88 @@ namespace multi_uav
 			return result;
 		}
 
+
+		CommunicationHealthSnapshot
+			MockCommunication::takeCommunicationHealth()
+		{
+			std::lock_guard<std::mutex> lock(
+				health_mutex_);
+
+			const CommunicationHealthSnapshot result =
+				pending_health_snapshot_;
+
+			pending_health_snapshot_ =
+				CommunicationHealthSnapshot();
+
+			return result;
+		}
+
+void MockCommunication::reportDeadlineMiss(
+        CommunicationTopic topic,
+        core::TimestampMs timestamp_ms)
+{
+        std::lock_guard<std::mutex> lock(
+                health_mutex_);
+
+        for (auto& status :
+                pending_health_snapshot_.deadline_status)
+        {
+                if (status.topic == topic)
+                {
+                        incrementSaturated(
+                                status.missed_count);
+
+                        status.last_missed_timestamp =
+                                timestamp_ms;
+                        return;
+                }
+        }
+
+        DeadlineStatus status;
+
+        status.topic = topic;
+        status.missed_count = 1;
+        status.last_missed_timestamp = timestamp_ms;
+
+        pending_health_snapshot_.deadline_status.push_back(
+                status);
+}
+void MockCommunication::reportLivelinessChange(
+        CommunicationTopic topic,
+        bool alive,
+        core::TimestampMs timestamp_ms)
+{
+        std::lock_guard<std::mutex> lock(
+                health_mutex_);
+
+        for (auto& status :
+                pending_health_snapshot_.liveliness_status)
+        {
+                if (status.topic == topic)
+                {
+                        status.alive = alive;
+
+                        incrementSaturated(
+                                status.change_count);
+
+                        status.last_change_timestamp =
+                                timestamp_ms;
+
+                        return;
+                }
+        }
+
+        LivelinessStatus status;
+
+        status.topic = topic;
+        status.alive = alive;
+        status.change_count = 1;
+        status.last_change_timestamp = timestamp_ms;
+
+        pending_health_snapshot_.liveliness_status.push_back(
+                status);
+}
+
 		bool MockCommunication::publishCollisionAlert(
 			const core::CollisionAlert& alert)
 		{

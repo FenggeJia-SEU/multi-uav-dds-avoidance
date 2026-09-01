@@ -312,6 +312,23 @@ if(BUILD_TESTING)
         NAME system_status_monitoring_application_tests
         COMMAND system_status_monitoring_application_tests
     )
+    # Mock 通信层健康事件统计和快照清理测试。
+    add_executable(
+        mock_communication_health_tests
+        tests/MockCommunicationHealthTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_include_directories(
+        mock_communication_health_tests
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    add_test(
+        NAME mock_communication_health_tests
+        COMMAND mock_communication_health_tests
+    )
 
     # 真实监控数据采集、窗口统计和并发安全测试。
     add_executable(
