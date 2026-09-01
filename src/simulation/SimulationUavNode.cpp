@@ -12,7 +12,8 @@ namespace multi_uav
               mission_source_(communication),
               mission_application_(mission_source_),
               simulator_(initial_state, {stepPeriodMs(), config.max_speed_mps}),
-              adapter_(simulator_)
+              adapter_(simulator_),
+              current_observation_(initial_state)
         {
         }
 
@@ -21,9 +22,14 @@ namespace multi_uav
             return 100;
         }
 
-        core::UavState SimulationUavNode::state() const
+        core::UavState SimulationUavNode::currentObservation() const
         {
-            return simulator_.state();
+            return current_observation_;
+        }
+
+        core::TimestampMs SimulationUavNode::simulationTimeMs() const
+        {
+            return simulator_.state().timestamp_ms;
         }
 
         application::MissionExecutionState SimulationUavNode::missionState() const
@@ -36,18 +42,22 @@ namespace multi_uav
             return mission_application_.missionId();
         }
 
-        bool SimulationUavNode::publishState(core::TimestampMs now_ms)
+        void SimulationUavNode::sampleCurrentObservation(core::TimestampMs now_ms)
         {
-            core::UavState observation = state();
-            // 只标记这次观测的时间，不改模拟器的累计积分时间和位置。
-            observation.timestamp_ms = now_ms;
-            return communication_.publishState(observation);
+            current_observation_ = simulator_.state();
+            // 业务观测时间只写入快照，不反向修改累计积分时间。
+            current_observation_.timestamp_ms = now_ms;
+        }
+
+        bool SimulationUavNode::publishCurrentObservation()
+        {
+            return communication_.publishState(current_observation_);
         }
 
         bool SimulationUavNode::applyStop(core::TimestampMs now_ms)
         {
             core::AvoidanceCommand stop;
-            stop.uav_id = state().uav_id;
+            stop.uav_id = simulator_.state().uav_id;
             stop.timestamp_ms = now_ms;
             stop.active = false;
             stop.desired_velocity = core::Velocity3D();
@@ -77,8 +87,11 @@ namespace multi_uav
             }
 
             using application::MissionExecutionState;
-            if (result.mission_state != MissionExecutionState::Running &&
-                result.mission_state != MissionExecutionState::ReturningHome)
+            const bool should_advance =
+                result.mission_state == MissionExecutionState::Running ||
+                result.mission_state == MissionExecutionState::ReturningHome;
+
+            if (!should_advance)
             {
                 // Paused 保留尚未过期的控制命令；恢复时仍由 Adapter 重检。
                 // Idle/Aborted 不允许下一任务沿用本任务的速度。
@@ -87,43 +100,52 @@ namespace multi_uav
                     has_external_command_ = false;
                 }
                 result.status = SimulationUavNodeStepStatus::NotAdvancing;
-                return result;
             }
-
-            core::AvoidanceCommand received;
-            // Running/ReturningHome 每周期只取一次；其他状态完全不取避障命令。
-            result.command_received = communication_.takeLatestAvoidanceCommand(received);
-            if (result.command_received)
+            else
             {
-                result.command_accepted = adapter_.applyCommand(received, now_ms);
-                if (result.command_accepted)
+                core::AvoidanceCommand received;
+                // Running/ReturningHome 每周期只取一次；其他状态完全不取避障命令。
+                result.command_received = communication_.takeLatestAvoidanceCommand(received);
+                if (result.command_received)
                 {
-                    has_external_command_ = true;
+                    result.command_accepted = adapter_.applyCommand(received, now_ms);
+                    if (result.command_accepted)
+                    {
+                        has_external_command_ = true;
+                    }
+                }
+
+                // 新鲜度计算只存在于 Adapter：缓存也沿用原始检测时刻，
+                // 晚到或无效的消息不能给旧速度续期；恰好 300 ms 仍有效。
+                if (!has_external_command_ || !adapter_.hasFreshCommand(now_ms))
+                {
+                    has_external_command_ = false;
+                    result.conservative_stop = true;
+                    if (!applyStop(now_ms))
+                    {
+                        result.status = SimulationUavNodeStepStatus::CommandApplyFailed;
+                    }
+                }
+
+                // 全部正常控制分支汇合到这一个推进点；悬停也推进时间但不移动位置。
+                if (result.status != SimulationUavNodeStepStatus::CommandApplyFailed)
+                {
+                    if (!adapter_.step())
+                    {
+                        has_external_command_ = false;
+                        result.status = SimulationUavNodeStepStatus::SimulationStepFailed;
+                    }
+                    else
+                    {
+                        result.state_advanced = true;
+                    }
                 }
             }
 
-            // 新鲜度计算只存在于 Adapter：缓存也沿用原始检测时刻，
-            // 晚到或无效的消息不能给旧速度续期；恰好 300 ms 仍有效。
-            if (!has_external_command_ || !adapter_.hasFreshCommand(now_ms))
-            {
-                has_external_command_ = false;
-                result.conservative_stop = true;
-                if (!applyStop(now_ms))
-                {
-                    result.status = SimulationUavNodeStepStatus::CommandApplyFailed;
-                    return result;
-                }
-            }
-
-            // 全部控制分支汇合到这一个推进点；悬停也推进时间，但不移动位置。
-            if (!adapter_.step())
-            {
-                has_external_command_ = false;
-                result.status = SimulationUavNodeStepStatus::SimulationStepFailed;
-                return result;
-            }
-            result.state_advanced = true;
-            result.state_published = publishState(now_ms);
+            // 每个合法递增 tick 都只生成一次快照；发布和本机检测读取同一成员。
+            // 即使任务冻结或本周期推进失败，也要持续维护 UAV_STATE 的 10 Hz 心跳。
+            sampleCurrentObservation(now_ms);
+            result.state_published = publishCurrentObservation();
             if (!result.state_published)
             {
                 has_external_command_ = false;

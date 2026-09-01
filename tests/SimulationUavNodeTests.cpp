@@ -1,5 +1,13 @@
 ﻿#include "multi_uav/simulation/SimulationUavNode.hpp"
 #include "multi_uav/communication/MockCommunication.hpp"
+#include "multi_uav/application/CollisionAlertApplication.hpp"
+#include "multi_uav/application/CommunicationCollisionAlertSink.hpp"
+#include "multi_uav/application/DetectionCollisionAlertPipeline.hpp"
+#include "multi_uav/application/DetectionReportSource.hpp"
+#include "multi_uav/application/UavStateIngestionService.hpp"
+#include "multi_uav/detection/ConflictDetectionService.hpp"
+#include "multi_uav/detection/UavStateCache.hpp"
+#include "multi_uav/monitoring/SystemStatusDataCollector.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -12,6 +20,8 @@ namespace
 {
     namespace core = multi_uav::core;
     namespace app = multi_uav::application;
+    namespace detection = multi_uav::detection;
+    namespace monitoring = multi_uav::monitoring;
     namespace sim = multi_uav::simulation;
     using multi_uav::communication::MockCommunication;
     using app::MissionExecutionState;
@@ -52,7 +62,8 @@ namespace
     void frozen(const sim::SimulationUavNodeStepResult& result)
     {
         require(result.status == SimulationUavNodeStepStatus::NotAdvancing &&
-            !result.state_advanced && !result.command_received, "inactive mission must not consume or advance");
+            !result.state_advanced && !result.command_received && result.state_published,
+            "inactive mission must publish without consuming or advancing");
     }
 
     // 正常路由、缓存、序号、Mission 有效期全部委托真实 Mock，不在测试桩重写。
@@ -68,6 +79,7 @@ namespace
         bool has_injected = false;
         core::AvoidanceCommand injected;
         core::UavState published;
+        std::vector<core::UavState> published_states;
         std::string calls;
 
         bool start(core::UavId id) override { return mock.start(id); }
@@ -77,6 +89,7 @@ namespace
             ++publications;
             calls += 'P';
             published = value;
+            published_states.push_back(value);
             return !fail_publish && mock.publishState(value);
         }
         bool takeLatestMissionCommand(core::TimestampMs now, core::MissionCommand& value) override
@@ -116,6 +129,40 @@ namespace
             injected = value;
             has_injected = true;
         }
+    };
+
+    // 记录 Pipeline 内部真正使用的检测报告，避免测试在 Pipeline 外另跑一遍检测。
+    class RecordingDetectionReportSource final : public app::IDetectionReportSource
+    {
+    public:
+        RecordingDetectionReportSource(
+            const detection::UavStateCache& state_cache,
+            detection::ConflictDetectionService& detection_service,
+            core::UavId self_id,
+            const core::TimestampMs& now_ms)
+            : state_cache_(state_cache),
+              detection_service_(detection_service),
+              self_id_(self_id),
+              now_ms_(now_ms)
+        {
+        }
+
+        detection::ConflictDetectionReport detect() override
+        {
+            ++call_count;
+            last_report = detection_service_.detectAll(
+                state_cache_, self_id_, now_ms_);
+            return last_report;
+        }
+
+        int call_count = 0;
+        detection::ConflictDetectionReport last_report;
+
+    private:
+        const detection::UavStateCache& state_cache_;
+        detection::ConflictDetectionService& detection_service_;
+        core::UavId self_id_;
+        const core::TimestampMs& now_ms_;
     };
 
     struct Fixture
@@ -165,18 +212,23 @@ namespace
         }
     };
 
-    void idleDoesNotAdvanceOrConsume()
+    void idlePublishesAtTenHertzWithoutAdvancing()
     {
         auto state = initial();
         state.velocity.east_mps = 4.0;
         Fixture f(state);
         f.send(command(1000));
-        frozen(f.node.tick(1000));
-        frozen(f.node.tick(1100));
-        require(f.transport.calls == "MM" && f.node.state().timestamp_ms == 1000 &&
-            near(f.node.state().position.east_m, 0.0), "Idle only polls mission");
-        require(f.node.publishState(1200) && f.node.state().timestamp_ms == 1000 &&
-            f.transport.published.timestamp_ms == 1200, "observation must not advance simulation");
+        for (core::TimestampMs now = 1000; now <= 5000; now += 100)
+        {
+            frozen(f.node.tick(now));
+            require(f.transport.published.timestamp_ms == now,
+                "each Idle tick must publish its business timestamp");
+        }
+        require(f.transport.mission_takes == 41 && f.transport.avoidance_takes == 0 &&
+            f.transport.publications == 41 && f.node.simulationTimeMs() == 1000 &&
+            f.node.currentObservation().timestamp_ms == 5000 &&
+            near(f.node.currentObservation().position.east_m, 0.0),
+            "long Idle keeps 10 Hz state publication while simulation stays frozen");
     }
 
     void tenRunningTicksAdvanceOneSecond()
@@ -188,15 +240,18 @@ namespace
             const core::TimestampMs now = 1000 + i * 100;
             f.send(command(now));
             f.transport.calls.clear();
-            const auto before = f.node.state();
+            const core::TimestampMs before = f.node.simulationTimeMs();
             const auto result = f.node.tick(now);
             advanced(result);
             require(result.command_accepted && f.transport.calls == "MAP",
                 "mission then one avoidance take then publication");
-            require(f.node.state().timestamp_ms == before.timestamp_ms + 100,
+            require(f.node.simulationTimeMs() == before + 100 &&
+                f.node.currentObservation().timestamp_ms == now,
                 "each tick integrates exactly 100 ms");
         }
-        require(f.node.state().timestamp_ms == 2000 && near(f.node.state().position.east_m, 2.0),
+        require(f.node.simulationTimeMs() == 2000 &&
+            f.node.currentObservation().timestamp_ms == 1900 &&
+            near(f.node.currentObservation().position.east_m, 2.0),
             "ten Running cycles integrate 1000 ms and 2 metres");
         require(f.transport.mission_takes == 10 && f.transport.avoidance_takes == 10 &&
             f.transport.publications == 10, "no duplicate consumer calls");
@@ -206,24 +261,36 @@ namespace
     {
         Fixture f;
         f.start();
-        const auto before = f.node.state();
+        const auto before = f.node.currentObservation();
+        const core::TimestampMs before_simulation_time = f.node.simulationTimeMs();
         f.mission(core::MissionCommandType::PAUSE, 1100);
         f.transport.calls.clear();
-        frozen(f.node.tick(1100));
-        frozen(f.node.tick(4000));
-        require(f.node.missionState() == MissionExecutionState::Paused && f.transport.calls == "MM" &&
-            f.node.state().timestamp_ms == before.timestamp_ms &&
-            near(f.node.state().position.east_m, before.position.east_m), "PAUSE freezes position and integration time");
+        for (core::TimestampMs now = 1100; now <= 5000; now += 100)
+        {
+            frozen(f.node.tick(now));
+            require(f.transport.published.timestamp_ms == now,
+                "each Paused tick must publish its business timestamp");
+        }
+        require(f.node.missionState() == MissionExecutionState::Paused &&
+            f.transport.mission_takes == 41 && f.transport.avoidance_takes == 1 &&
+            f.transport.publications == 41 &&
+            f.node.simulationTimeMs() == before_simulation_time &&
+            f.node.currentObservation().timestamp_ms == 5000 &&
+            near(f.node.currentObservation().position.east_m, before.position.east_m),
+            "long PAUSE keeps state publication while position and simulation time stay frozen");
 
-        // 仿真时间仍是 1100，而检测/任务时钟已到 5000：旧 Adapter 会误拒绝此命令。
-        f.mission(core::MissionCommandType::RESUME, 5000);
-        f.send(command(5000, 3.0));
-        const auto resumed = f.node.tick(5000);
+        // 仿真时间仍是 1100，而检测/任务时钟已到 5100：旧 Adapter 会误拒绝此命令。
+        f.mission(core::MissionCommandType::RESUME, 5100);
+        f.send(command(5100, 3.0));
+        const auto resumed = f.node.tick(5100);
         advanced(resumed);
         require(resumed.command_accepted && !resumed.conservative_stop &&
-            f.node.state().timestamp_ms == 1200 && near(f.node.state().position.east_m, 0.5),
+            f.node.simulationTimeMs() == 1200 &&
+            f.node.currentObservation().timestamp_ms == 5100 &&
+            near(f.node.currentObservation().position.east_m, 0.5),
             "RESUME accepts fresh evaluation timestamp without jumping simulation time");
-        require(f.transport.published.timestamp_ms == 5000, "publish new observation in business clock");
+        require(f.transport.published.timestamp_ms == 5100,
+            "publish resumed observation in business clock");
     }
 
     void resumeWithoutFreshCommandHovers()
@@ -235,8 +302,8 @@ namespace
         f.mission(core::MissionCommandType::RESUME, 5000);
         const auto resumed = f.node.tick(5000);
         advanced(resumed);
-        require(resumed.conservative_stop && near(f.node.state().position.east_m, 0.2) &&
-            near(f.node.state().velocity.east_mps, 0.0), "long pause must not preserve expired velocity");
+        require(resumed.conservative_stop && near(f.node.currentObservation().position.east_m, 0.2) &&
+            near(f.node.currentObservation().velocity.east_mps, 0.0), "long pause must not preserve expired velocity");
     }
 
     void returningHomeUsesAvoidancePath()
@@ -250,14 +317,16 @@ namespace
                 f.mission(core::MissionCommandType::PAUSE, 1100);
                 frozen(f.node.tick(1100));
             }
-            const auto before = f.node.state();
+            const auto before = f.node.currentObservation();
+            const core::TimestampMs before_simulation_time = f.node.simulationTimeMs();
             f.mission(core::MissionCommandType::RETURN_HOME, 1200);
             f.send(command(1200, -1.0));
             const auto result = f.node.tick(1200);
             advanced(result);
             require(result.mission_state == MissionExecutionState::ReturningHome && result.command_accepted &&
-                f.node.state().timestamp_ms == before.timestamp_ms + 100 &&
-                near(f.node.state().position.east_m, before.position.east_m - 0.1),
+                f.node.simulationTimeMs() == before_simulation_time + 100 &&
+                f.node.currentObservation().timestamp_ms == 1200 &&
+                near(f.node.currentObservation().position.east_m, before.position.east_m - 0.1),
                 "RETURN_HOME executes planner velocity, never teleports");
             advanced(f.node.tick(1300));
         }
@@ -279,7 +348,8 @@ namespace
                 f.mission(core::MissionCommandType::RETURN_HOME, 1100);
                 advanced(f.node.tick(1100));
             }
-            const auto before = f.node.state();
+            const auto before = f.node.currentObservation();
+            const core::TimestampMs before_simulation_time = f.node.simulationTimeMs();
             const int takes = f.transport.avoidance_takes;
             f.mission(core::MissionCommandType::ABORT, 1200);
             f.send(command(1200, 9.0));
@@ -287,8 +357,9 @@ namespace
             frozen(f.node.tick(1300));
             require(f.node.missionState() == MissionExecutionState::Aborted &&
                 f.transport.avoidance_takes == takes &&
-                f.node.state().timestamp_ms == before.timestamp_ms &&
-                near(f.node.state().position.east_m, before.position.east_m),
+                f.node.simulationTimeMs() == before_simulation_time &&
+                f.node.currentObservation().timestamp_ms == 1300 &&
+                near(f.node.currentObservation().position.east_m, before.position.east_m),
                 "ABORT before take must terminate all later integration");
         }
     }
@@ -304,7 +375,7 @@ namespace
         const auto restarted = f.node.tick(1200);
         advanced(restarted);
         require(f.node.missionId() == 2 && restarted.conservative_stop &&
-            near(f.node.state().position.east_m, 0.2), "new mission must not inherit cached old velocity");
+            near(f.node.currentObservation().position.east_m, 0.2), "new mission must not inherit cached old velocity");
     }
 
     void invalidCommandsDoNotTakeEffect()
@@ -323,7 +394,7 @@ namespace
             const auto result = f.node.tick(1000);
             advanced(result);
             require(result.command_received && !result.command_accepted && result.conservative_stop &&
-                near(f.node.state().position.east_m, 0.0), "invalid sample must never set velocity");
+                near(f.node.currentObservation().position.east_m, 0.0), "invalid sample must never set velocity");
         }
     }
 
@@ -337,7 +408,7 @@ namespace
         require(boundary.command_accepted && !boundary.conservative_stop, "age exactly 300 is accepted");
         const auto next = f.node.tick(1100);
         advanced(next);
-        require(next.conservative_stop && near(f.node.state().position.east_m, 0.2),
+        require(next.conservative_stop && near(f.node.currentObservation().position.east_m, 0.2),
             "receipt of age-300 command must not restart another 300 ms lifetime");
     }
 
@@ -354,14 +425,14 @@ namespace
         // 非均匀时刻用于准确验证 301 ms；调度器仍负责正式运行时的 10 Hz。
         const auto expired = f.node.tick(1301);
         advanced(expired);
-        require(expired.conservative_stop && near(f.node.state().position.east_m, 0.8) &&
-            near(f.node.state().velocity.east_mps, 0.0), "301 ms must hover");
+        require(expired.conservative_stop && near(f.node.currentObservation().position.east_m, 0.8) &&
+            near(f.node.currentObservation().velocity.east_mps, 0.0), "301 ms must hover");
         require(f.node.tick(1500).conservative_stop, "local zero command must not renew external freshness");
         f.send(command(1600, 3.0));
         const auto recovery = f.node.tick(1600);
         advanced(recovery);
         require(recovery.command_accepted && !recovery.conservative_stop &&
-            near(f.node.state().position.east_m, 1.1), "new external command recovers flight");
+            near(f.node.currentObservation().position.east_m, 1.1), "new external command recovers flight");
     }
 
     void rejectedTrafficDoesNotExtendCache()
@@ -378,7 +449,7 @@ namespace
             require(!result.command_accepted && result.conservative_stop == (now == 1400),
                 "invalid samples do not replace or renew accepted command");
         }
-        require(near(f.node.state().position.east_m, 0.8), "expired old speed cannot execute indefinitely");
+        require(near(f.node.currentObservation().position.east_m, 0.8), "expired old speed cannot execute indefinitely");
     }
 
     void inactiveAndThreeDimensionalLimit()
@@ -392,7 +463,7 @@ namespace
         f.send(value);
         const auto result = f.node.tick(1000);
         advanced(result);
-        const auto state = f.node.state();
+        const auto state = f.node.currentObservation();
         require(result.command_accepted && near(state.velocity.east_mps, 1.5) &&
             near(state.velocity.north_mps, 2.0) && near(state.velocity.up_mps, 6.0) &&
             near(state.position.up_m, 50.6), "inactive velocity still executes with simulator 3D speed limit");
@@ -406,8 +477,9 @@ namespace
         f.mission(core::MissionCommandType::START, 1000);
         const auto result = f.node.tick(1000);
         advanced(result);
-        require(result.conservative_stop && f.node.state().timestamp_ms == 1100 &&
-            near(f.node.state().position.east_m, 0.0), "Node owns no-command safety policy");
+        require(result.conservative_stop && f.node.simulationTimeMs() == 1100 &&
+            f.node.currentObservation().timestamp_ms == 1000 &&
+            near(f.node.currentObservation().position.east_m, 0.0), "Node owns no-command safety policy");
     }
 
     void clockJumpAndRepeatedTickNeverCatchUp()
@@ -417,13 +489,17 @@ namespace
         f.send(command(9000));
         const auto result = f.node.tick(9000);
         advanced(result);
-        require(f.node.state().timestamp_ms == 1200, "large business-clock jump still advances only once");
+        require(f.node.simulationTimeMs() == 1200 &&
+            f.node.currentObservation().timestamp_ms == 9000,
+            "large business-clock jump still advances only once");
         const int takes = f.transport.avoidance_takes;
         const int missions = f.transport.mission_takes;
         require(f.node.tick(9000).status == SimulationUavNodeStepStatus::NonIncreasingTickTime &&
             f.node.tick(8999).status == SimulationUavNodeStepStatus::NonIncreasingTickTime &&
             f.transport.avoidance_takes == takes && f.transport.mission_takes == missions &&
-            f.node.state().timestamp_ms == 1200, "duplicate/backward tick never reconsumes or integrates");
+            f.node.simulationTimeMs() == 1200 &&
+            f.node.currentObservation().timestamp_ms == 9000,
+            "duplicate/backward tick never reconsumes, integrates, or replaces the snapshot");
     }
 
     void missionValidationStaysInExistingLayers()
@@ -452,12 +528,12 @@ namespace
         f.send(command(1000, 2.0));
         const auto first = f.node.tick(1000);
         advanced(first);
-        require(f.transport.avoidance_takes == 1 && near(f.node.state().velocity.east_mps, 2.0),
+        require(f.transport.avoidance_takes == 1 && near(f.node.currentObservation().velocity.east_mps, 2.0),
             "Node consumes latest once, without draining transport");
         f.send(command(1000, 9.0));
         const auto duplicate = f.node.tick(1100);
         advanced(duplicate);
-        require(!duplicate.command_received && near(f.node.state().velocity.east_mps, 2.0),
+        require(!duplicate.command_received && near(f.node.currentObservation().velocity.east_mps, 2.0),
             "duplicate suppression is delegated to Mock");
     }
 
@@ -471,24 +547,92 @@ namespace
         require(result.status == SimulationUavNodeStepStatus::StatePublishFailed &&
             result.state_advanced && !result.state_published, "publication failure reports completed integration");
         f.transport.fail_publish = false;
-        require(f.node.publishState(1001) && f.node.state().timestamp_ms == 1100 &&
-            near(f.node.state().position.east_m, 0.2), "retry publication alone, without another integration");
+        require(f.node.publishCurrentObservation() &&
+            f.node.currentObservation().timestamp_ms == 1000 &&
+            f.node.simulationTimeMs() == 1100 &&
+            near(f.node.currentObservation().position.east_m, 0.2),
+            "retry republishes the exact same snapshot without another integration or retimestamp");
         const auto next = f.node.tick(1100);
         advanced(next);
         require(next.conservative_stop, "publication failure invalidates continued old control");
     }
 
-    void failedStepDoesNotPublishOrPartiallyMove()
+    void failedStepStillPublishesUnchangedObservation()
     {
         Fixture f(initial(std::numeric_limits<core::TimestampMs>::max() - 50));
         f.mission(core::MissionCommandType::START, 1000);
         f.send(command(1000));
-        const auto before = f.node.state();
+        const auto before = f.node.currentObservation();
         const auto result = f.node.tick(1000);
         require(result.status == SimulationUavNodeStepStatus::SimulationStepFailed &&
-            !result.state_advanced && !result.state_published && f.transport.publications == 0 &&
-            f.node.state().timestamp_ms == before.timestamp_ms && near(f.node.state().position.east_m, 0.0),
-            "overflow must preserve atomic simulator state and skip publication");
+            !result.state_advanced && result.state_published && f.transport.publications == 1 &&
+            f.node.simulationTimeMs() == before.timestamp_ms &&
+            f.node.currentObservation().timestamp_ms == 1000 &&
+            near(f.node.currentObservation().position.east_m, 0.0),
+            "overflow preserves atomic simulator state but a legal tick still publishes its observation");
+    }
+
+    void frozenPublishFailureIsReported()
+    {
+        Fixture f;
+        f.transport.fail_publish = true;
+        const auto result = f.node.tick(1000);
+        require(result.status == SimulationUavNodeStepStatus::StatePublishFailed &&
+            !result.state_advanced && !result.state_published &&
+            f.transport.publications == 1 && f.node.simulationTimeMs() == 1000 &&
+            f.node.currentObservation().timestamp_ms == 1000,
+            "Idle publication failure must be visible without advancing simulation");
+    }
+
+    void longPauseResumeKeepsLocalDetectionFresh()
+    {
+        Fixture f;
+        f.start();
+        f.mission(core::MissionCommandType::PAUSE, 1100);
+        for (core::TimestampMs now = 1100; now <= 5000; now += 100)
+        {
+            frozen(f.node.tick(now));
+        }
+
+        f.mission(core::MissionCommandType::RESUME, 5100);
+        f.send(command(5100, 3.0));
+        advanced(f.node.tick(5100));
+
+        // 发布与本机检测必须使用 Node 的同一份业务时刻快照。
+        const core::UavState observation = f.node.currentObservation();
+        require(observation.timestamp_ms == 5100 &&
+            f.transport.published.timestamp_ms == observation.timestamp_ms &&
+            near(f.transport.published.position.east_m, observation.position.east_m) &&
+            near(f.transport.published.velocity.east_mps, observation.velocity.east_mps),
+            "published state and local detection input must be the same snapshot");
+
+        const core::TimestampMs now_ms = 5100;
+        detection::UavStateCache state_cache;
+        monitoring::SystemStatusDataCollector monitoring_collector;
+        app::UavStateIngestionService ingestion_service(
+            f.transport, state_cache, monitoring_collector);
+        detection::ConflictDetectionService detection_service;
+        RecordingDetectionReportSource detection_source(
+            state_cache, detection_service, 7, now_ms);
+        app::CommunicationCollisionAlertSink alert_sink(f.transport);
+        app::CollisionAlertApplicationConfig alert_config;
+        app::CollisionAlertApplication alert_application(
+            alert_config, detection_source, alert_sink);
+        app::DetectionCollisionAlertPipelineConfig pipeline_config;
+        pipeline_config.authoritative_reporter_id = 9000;
+        app::DetectionCollisionAlertPipeline pipeline(
+            pipeline_config, f.transport, ingestion_service, alert_application);
+
+        // Mock 的本机 UAV_STATE 不回环；Pipeline 必须显式摄取 Node 的同一快照。
+        const app::DetectionCollisionAlertPipelineReport pipeline_report =
+            pipeline.step(observation, now_ms);
+        require(pipeline_report.self_ingestion.inserted_count == 1 &&
+            pipeline_report.remote_ingestion.received_count == 0 &&
+            pipeline_report.detection_executed && detection_source.call_count == 1 &&
+            detection_source.last_report.self_state_status == detection::StateReadStatus::Fresh &&
+            detection_source.last_report.has_aligned_self_state &&
+            detection_source.last_report.self_source_timestamp_ms == now_ms,
+            "Pipeline must detect with the Node snapshot as Fresh after a long PAUSE and RESUME");
     }
 
     void adapterLegacyAndExplicitClockShareValidation()
@@ -511,7 +655,7 @@ int main()
 {
     struct Test { const char* name; void (*run)(); };
     const Test tests[] = {
-        {"Idle freezes and does not consume", idleDoesNotAdvanceOrConsume},
+        {"Idle publishes 10 Hz without advancing", idlePublishesAtTenHertzWithoutAdvancing},
         {"10 Running ticks = 1000 ms", tenRunningTicksAdvanceOneSecond},
         {"PAUSE and long-pause RESUME", pauseFreezesAndResumeAcceptsCurrentClock},
         {"RESUME without fresh command", resumeWithoutFreshCommandHovers},
@@ -528,7 +672,9 @@ int main()
         {"Reuse mission validation", missionValidationStaysInExistingLayers},
         {"Reuse communication latest/duplicate policy", communicationOwnsLatestAndDuplicateFiltering},
         {"Publication retry does not integrate", publishFailureDoesNotDuplicateIntegration},
-        {"Failed integration is atomic", failedStepDoesNotPublishOrPartiallyMove},
+        {"Failed integration still publishes", failedStepStillPublishesUnchangedObservation},
+        {"Frozen publish failure is reported", frozenPublishFailureIsReported},
+        {"Long PAUSE RESUME Pipeline self state is Fresh", longPauseResumeKeepsLocalDetectionFresh},
         {"Adapter clock overload compatibility", adapterLegacyAndExplicitClockShareValidation}
     };
     int failures = 0;

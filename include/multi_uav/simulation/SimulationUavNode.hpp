@@ -43,8 +43,9 @@ namespace multi_uav
          *
          * 外部 composition root 以 10 Hz 串行调用 tick(now_ms)，本类不创建线程。
          * now_ms 是与检测评估、MissionCommand 共用的单调业务时钟；暂停时仍递增。
-         * state().timestamp_ms 是累计积分的仿真时间，只在有效控制周期增加 100 ms。
-         * 发布的 UAV_STATE 使用采样时刻 now_ms，避免暂停后把新观测标成陈旧数据。
+         * currentObservation() 是节点唯一公开的本机状态快照接口。每个合法递增
+         * tick 都用 now_ms 生成一次快照，发布链路与本机检测链路必须复用该快照。
+         * Idle/Paused/Aborted 只冻结仿真积分，不停止 10 Hz 状态观测和发布。
          *
          * 通信对象由外部按 initial_state.uav_id 启动，其生命周期必须长于 Node。
          * 本节点独占该通信实例的 Mission/避障命令消费；不消费其他 Topic。
@@ -66,25 +67,33 @@ namespace multi_uav
             SimulationUavNode& operator=(SimulationUavNode&&) = delete;
 
             static core::TimestampMs stepPeriodMs();
-            core::UavState state() const;
+
+            // 返回最近一个合法 tick 生成的业务时刻本机观测快照。
+            // composition root 应把该快照同时交给本机检测链路；不得改用 Adapter::readState()。
+            core::UavState currentObservation() const;
+
+            // 仅用于仿真监控和确定性测试；它不是可送入检测链路的 UavState。
+            core::TimestampMs simulationTimeMs() const;
             application::MissionExecutionState missionState() const;
             std::uint64_t missionId() const;
 
-            // 发布当前状态的独立观测；不消费命令、不积分，可用于初始发布和发布重试。
-            bool publishState(core::TimestampMs now_ms);
+            // 重新发布最近一次不可变观测；不重新采样、不消费命令、不推进仿真。
+            bool publishCurrentObservation();
 
             // 同一或倒退的 now_ms 不重复消费/推进。时间跳跃也不补跑多个周期。
-            // 发布失败时 state_advanced 仍为 true，应重试 publishState 而不是重跑 tick。
+            // 发布失败时不要重跑 tick；可调用 publishCurrentObservation() 重发同一快照。
             SimulationUavNodeStepResult tick(core::TimestampMs now_ms);
 
         private:
             bool applyStop(core::TimestampMs now_ms);
+            void sampleCurrentObservation(core::TimestampMs now_ms);
 
             communication::ICommunication& communication_;
             application::CommunicationMissionCommandSource mission_source_;
             application::MissionCommandApplication mission_application_;
             KinematicSimulator simulator_;
             SimulationUavAdapter adapter_;
+            core::UavState current_observation_;
             // 仅记录是否接受过外部命令；完整速度命令只在 Adapter 中缓存。
             bool has_external_command_ = false;
             bool has_tick_time_ = false;
