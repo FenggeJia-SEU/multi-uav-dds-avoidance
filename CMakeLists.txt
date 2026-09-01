@@ -6,6 +6,7 @@ project(multi_uav_dds LANGUAGES CXX)
 # 如果是 MSVC 编译器，在编译所有文件前强制预包含指令集头文件
 if (MSVC)
     # 针对 MSVC 强制在所有编译单元前包含 <intrin.h> 和 <immintrin.h>
+    # 注意：移除全局 /bigobj，避免误用于不需要的目标
     add_compile_options(/FI"intrin.h" /FI"immintrin.h")
     
     # 确保使能 SSE2 及以上指令集
@@ -41,6 +42,12 @@ target_include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+target_link_libraries(
+    multi_uav_dds
+    PRIVATE
+    multi_uav_application
+)
+
 # Pure avoidance algorithm library. It has no DDS/ZRDDS dependency.
 add_library(
     multi_uav_avoidance
@@ -69,6 +76,7 @@ add_library(
     src/application/CommunicationCommandSink.cpp
     src/application/CommunicationMissionCommandSink.cpp
     src/application/CommunicationMissionCommandSource.cpp
+    src/application/DetectionCollisionAlertPipeline.cpp
     src/application/DetectionReportSource.cpp
     src/application/MissionCommandApplication.cpp
     src/application/PreferredVelocitySource.cpp
@@ -228,6 +236,12 @@ if(ENABLE_ZRDDS)
         _ZRDDSCPPINTERFACE
         _ZRDDSDLLIMPORT
     )
+
+    # LNK1163 / COFF 段过大仅在 MSVC 编译生成了海量 DDS 桩代码的目标时触发
+    # 精确将 /bigobj 作用于 multi_uav_dds target，防止影响全局 MSVC 编译
+    if (MSVC)
+        target_compile_options(multi_uav_dds PRIVATE /bigobj)
+    endif()
 
     target_link_libraries(
         multi_uav_dds
@@ -574,6 +588,26 @@ if(BUILD_TESTING)
     add_test(
         NAME test_detection_collision_alert_mock_integration
         COMMAND test_detection_collision_alert_mock_integration
+    )
+
+    # One-cycle local/remote state ingestion, authoritative SYSTEM_STATUS
+    # policy and conservative COLLISION_ALERT lifecycle tests.
+    add_executable(
+        detection_collision_alert_pipeline_tests
+        tests/DetectionCollisionAlertPipelineTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        detection_collision_alert_pipeline_tests
+        PRIVATE
+        multi_uav_application
+        Threads::Threads
+    )
+
+    add_test(
+        NAME detection_collision_alert_pipeline_tests
+        COMMAND detection_collision_alert_pipeline_tests
     )
 
     # State time-alignment tests.
