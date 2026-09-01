@@ -142,6 +142,8 @@ add_library(
     multi_uav_simulation
     STATIC
     src/simulation/KinematicSimulator.cpp
+    src/simulation/FaultInjectingCommunication.cpp
+    src/simulation/SimulationFleet.cpp
     src/simulation/SimulationUavAdapter.cpp
     src/simulation/SimulationUavNode.cpp
     src/simulation/ScenarioFactory.cpp
@@ -158,6 +160,20 @@ target_link_libraries(
     PUBLIC
     multi_uav_application
 )
+
+# Mock-only multi-node simulation demo. It remains buildable without ZRDDS.
+add_executable(
+    simulation_dds_demo
+    examples/simulation_dds_demo.cpp
+    src/communication/MockCommunication.cpp
+)
+
+target_link_libraries(
+    simulation_dds_demo
+    PRIVATE
+    multi_uav_simulation
+)
+
 # ------------------------------------------------------------
 # ZRDDS 2.5.0 configuration
 # ------------------------------------------------------------
@@ -1089,6 +1105,45 @@ if(BUILD_TESTING)
     NAME test_avoidance_simulation_integration
     COMMAND test_avoidance_simulation_integration
 	)
+
+    # Deterministic simulation-only communication fault decorator tests.
+    add_executable(
+        fault_injecting_communication_tests
+        tests/FaultInjectingCommunicationTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        fault_injecting_communication_tests
+        PRIVATE
+        multi_uav_simulation
+        Threads::Threads
+    )
+
+    add_test(
+        NAME fault_injecting_communication_tests
+        COMMAND fault_injecting_communication_tests
+    )
+
+    # Two/three-node deterministic Mock Pub/Sub integration tests.
+    add_executable(
+        simulation_multi_node_integration_tests
+        tests/SimulationMultiNodeIntegrationTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        simulation_multi_node_integration_tests
+        PRIVATE
+        multi_uav_simulation
+        Threads::Threads
+    )
+
+    add_test(
+        NAME simulation_multi_node_integration_tests
+        COMMAND simulation_multi_node_integration_tests
+    )
+
     add_executable(
         mock_communication_command_tests
         tests/MockCommunicationCommandTests.cpp
