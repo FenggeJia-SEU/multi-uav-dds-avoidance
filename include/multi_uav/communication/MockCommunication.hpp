@@ -4,10 +4,12 @@
 #include <vector>
 #include <cstdint>
 #include <map>
+#include <utility>
 
 #include "multi_uav/communication/ICommunication.hpp"
 #include "multi_uav/communication/IStateReceiveStatisticsSource.hpp"
 #include "multi_uav/communication/ICommunicationHealthSource.hpp"
+#include "multi_uav/communication/IMonitoringEventSource.hpp"
 
 namespace multi_uav
 {
@@ -26,7 +28,8 @@ namespace multi_uav
 		class MockCommunication final :
 			public ICommunication,
 			public IStateReceiveStatisticsSource,
-			public ICommunicationHealthSource
+			public ICommunicationHealthSource,
+			public IMonitoringEventSource
 		{
 		public:
 			MockCommunication();
@@ -96,6 +99,12 @@ namespace multi_uav
 				core::AvoidanceCommand& output_command
 			) override;
 
+			std::vector<core::CollisionAlert>
+				takeObservedCollisionAlerts() override;
+
+			std::vector<core::AvoidanceCommand>
+				takeObservedAvoidanceCommands() override;
+
 		private:
 			/**
 			 * @brief 将其他节点发布的状态放入本节点接收队列。
@@ -115,6 +124,12 @@ namespace multi_uav
 				const core::SystemStatus& status);
 
 			void enqueueAvoidanceCommand(
+				const core::AvoidanceCommand& command);
+
+			void observeCollisionAlert(
+				const core::CollisionAlert& alert);
+
+			void observeAvoidanceCommand(
 				const core::AvoidanceCommand& command);
 
 			// 当前节点对应的无人机编号。
@@ -142,6 +157,14 @@ namespace multi_uav
 			// 每个告警实例最后接受的序号；take 后仍然保留。
 			std::map<core::UavId, std::uint64_t>
 				last_collision_alert_sequences_;
+
+			using AlertKey = std::pair<core::UavId, core::UavId>;
+
+			std::map<AlertKey, core::CollisionAlert>
+				latest_observed_collision_alerts_;
+
+			std::map<AlertKey, std::uint64_t>
+				last_observed_collision_alert_sequences_;
 
 			// 任务指令接收缓存。
 			std::mutex mission_command_mutex_;
@@ -180,6 +203,12 @@ namespace multi_uav
 			core::TimestampMs last_avoidance_command_timestamp_;
 
 			bool has_avoidance_command_timestamp_;
+
+			std::map<core::UavId, core::AvoidanceCommand>
+				latest_observed_avoidance_commands_;
+
+			std::map<core::UavId, core::TimestampMs>
+				last_observed_avoidance_command_timestamps_;
 
 			// 保护进程内模拟通信总线。
 			static std::mutex bus_mutex_;

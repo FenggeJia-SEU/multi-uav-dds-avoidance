@@ -5,6 +5,7 @@
 
 #include "multi_uav/communication/ICommunication.hpp"
 #include "multi_uav/communication/ICommunicationHealthSource.hpp"
+#include "multi_uav/communication/IMonitoringEventSource.hpp"
 #include "multi_uav/communication/IStateReceiveStatisticsSource.hpp"
 
 namespace multi_uav
@@ -24,7 +25,8 @@ namespace multi_uav
 		class ZrddsCommunication final :
 			public ICommunication,
 			public IStateReceiveStatisticsSource,
-			public ICommunicationHealthSource
+			public ICommunicationHealthSource,
+			public IMonitoringEventSource
 		{
 		public:
 			ZrddsCommunication();
@@ -116,6 +118,12 @@ namespace multi_uav
 
 			bool takeLatestAvoidanceCommand(
 				core::AvoidanceCommand& output_command) override;
+
+			std::vector<core::CollisionAlert>
+				takeObservedCollisionAlerts() override;
+
+			std::vector<core::AvoidanceCommand>
+				takeObservedAvoidanceCommands() override;
 
 		private:
 			/**

@@ -494,6 +494,7 @@ if(BUILD_TESTING)
     # 监控模块 System Monitor Node 测试
     add_executable(test_system_monitor_node
         tests/test_system_monitor_node.cpp
+        src/communication/MockCommunication.cpp
         src/monitoring/system_monitor_node.cpp
         src/monitoring/csv_logger.cpp
     )
