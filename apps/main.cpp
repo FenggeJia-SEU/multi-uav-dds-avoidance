@@ -123,9 +123,8 @@ int main(int argc, char** argv)
 	std::cout << "[Main] Entering main spin loop..." << std::endl;
 
 	int loop_counter = 0;
-	std::uint64_t alert_seq = 1;
 
-	// 6. 主循环：打通业务与监控数据接入
+	// 6. 主循环：全真实 DDS 链路，不无条件注入假状态与假告警
 	while (loop_counter < 500)
 	{
 		auto loop_start_steady = std::chrono::steady_clock::now();
@@ -134,70 +133,24 @@ int main(int argc, char** argv)
 		auto now_ms = static_cast<multi_uav::core::TimestampMs>(
 			std::chrono::duration_cast<std::chrono::milliseconds>(now_wall.time_since_epoch()).count());
 
-		// ------------------ Mock 模式生成模拟数据 ------------------
-		std::vector<multi_uav::core::UavState> current_batch;
-
-		multi_uav::core::UavState uav1;
-		uav1.uav_id = 1;
-		uav1.timestamp_ms = now_ms;
-		uav1.position.east_m = static_cast<double>(loop_counter) * 0.2;
-		uav1.position.north_m = static_cast<double>(loop_counter) * 0.2;
-		uav1.position.up_m = 10.0;
-		uav1.velocity.east_mps = 2.0;
-		uav1.velocity.north_mps = 2.0;
-		uav1.velocity.up_mps = 0.0;
-		communication->publishState(uav1);
-		current_batch.push_back(uav1);
-
-		multi_uav::core::UavState uav2;
-		uav2.uav_id = 2;
-		uav2.timestamp_ms = now_ms;
-		uav2.position.east_m = 100.0 - static_cast<double>(loop_counter) * 0.2;
-		uav2.position.north_m = 100.0 - static_cast<double>(loop_counter) * 0.2;
-		uav2.position.up_m = 10.0;
-		uav2.velocity.east_mps = -2.0;
-		uav2.velocity.north_mps = -2.0;
-		uav2.velocity.up_mps = 0.0;
-		communication->publishState(uav2);
-		current_batch.push_back(uav2);
-
-		if (loop_counter >= 200 && loop_counter <= 300) {
-			multi_uav::core::CollisionAlert alert;
-			alert.self_id = 1;
-			alert.peer_id = 2;
-			alert.sequence_number = alert_seq++;
-			alert.alert_timestamp_ms = now_ms;
-			alert.self_state_timestamp_ms = now_ms;
-			alert.peer_state_timestamp_ms = now_ms;
-			alert.active = true;
-			alert.tcpa_s = 5.0 - (loop_counter - 200) * 0.04;
-			alert.dcpa_3d_m = 1.2;
-			alert.horizontal_separation_m = 1.0;
-			alert.vertical_separation_m = 0.6;
-			alert.risk_level = multi_uav::core::CollisionRiskLevel::WARNING;
-			communication->publishCollisionAlert(alert);
-			monitor_node.processAlert(alert);
-		}
-		// -----------------------------------------------------------
-
 		// A. 接入来自通信的外部碰撞告警
 		std::vector<multi_uav::core::CollisionAlert> alerts = communication->takeReceivedCollisionAlerts();
 		for (const auto& alert : alerts) {
 			monitor_node.processAlert(alert);
 		}
 
-		// B. 接入避障指令数据
+		// B. 接入避障指令数据（未承载元信息时采用默认规范参数，严禁写死伪造）
 		multi_uav::core::AvoidanceCommand cmd;
 		if (communication->takeLatestAvoidanceCommand(cmd)) {
-			monitor_node.processAvoidanceCommand(cmd, "APF_Planner", 0, 1.25);
+			monitor_node.processAvoidanceCommand(cmd);
 		}
 
-		// C. 混合接入从通信取到的数据和本地 Batch
+		// C. 从通信层统一获取真实状态消息
 		std::vector<multi_uav::core::UavState> comm_states = communication->takeReceivedStates();
-		current_batch.insert(current_batch.end(), comm_states.begin(), comm_states.end());
 
-		ingestion_service.ingestBatch(current_batch);
-		monitor_node.processStates(current_batch, now_ms);
+		// 分发给缓存服务与监控节点
+		ingestion_service.ingestBatch(comm_states);
+		monitor_node.processStates(comm_states, now_ms);
 
 		// D. 统计转发与监控应用步进
 		statistics_forwarder.forward();

@@ -3,6 +3,7 @@
 
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <map>
 #include <cstdint>
 #include <utility>
@@ -26,7 +27,7 @@ namespace multi_uav {
 			void processAlert(const core::CollisionAlert& alert);
 
 			// 接收避障控制指令及算法元信息并缓存
-			void processAvoidanceCommand(const core::AvoidanceCommand& command, const std::string& planner_name, uint8_t mode, double compute_time_ms);
+			void processAvoidanceCommand(const core::AvoidanceCommand& command, const std::string& planner_name = "UNKNOWN", uint8_t mode = 255, double compute_time_ms = -1.0);
 
 			// 接收外部分发的 UavState 批次数据，计算 State Age，融合告警与避障数据，并记录 CSV
 			std::vector<UAVStatus> processStates(const std::vector<core::UavState>& states, uint64_t current_time_ms);
@@ -34,11 +35,14 @@ namespace multi_uav {
 		private:
 			CsvLogger* logger_ptr_;
 
-			// 1. 核心修复：告警以 (self_id, peer_id) 作为 Key 进行多 Pair 分离管理
+			// 1. 告警以 (self_id, peer_id) 作为 Key 进行多 Pair 分离管理
 			using AlertKey = std::pair<core::UavId, core::UavId>;
 			std::map<AlertKey, core::CollisionAlert> active_alerts_;
 
-			// 2. 指令缓存增加接收时间戳，支持过期失效逻辑
+			// 2. 记录是否为该 UAV 接收过碰撞告警/检测结果
+			std::unordered_set<core::UavId> uavs_with_received_alerts_;
+
+			// 3. 指令缓存增加接收时间戳，支持过期失效逻辑
 			struct CommandCache {
 				core::AvoidanceCommand command;
 				std::string planner = "UNKNOWN";
@@ -48,8 +52,11 @@ namespace multi_uav {
 			};
 			std::unordered_map<core::UavId, CommandCache> latest_commands_;
 
-			// 避障指令超时时间限制 (2000 ms)
+			// 避障指令新鲜度超时阈值 (2000 ms)
 			static constexpr uint64_t COMMAND_TIMEOUT_MS = 2000;
+
+			// 显式定义的预测时域 (1.0 秒)
+			static constexpr double PREDICTION_HORIZON_S = 1.0;
 		};
 
 	} // namespace monitoring

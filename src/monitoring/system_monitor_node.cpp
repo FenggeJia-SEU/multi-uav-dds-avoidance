@@ -9,7 +9,10 @@ namespace multi_uav {
 
 		void SystemMonitorNode::processAlert(const core::CollisionAlert& alert) {
 			AlertKey key = { alert.self_id, alert.peer_id };
-			// 仅在告警 active 且风险等级不为 0 (NONE) 时保存，否则移除该 pair
+			// 标记该 self_id 已经明确收到过检测/告警推送
+			uavs_with_received_alerts_.insert(alert.self_id);
+
+			// 仅在告警 active 且风险等级不为 NONE (0) 时保留在活跃表中；clear 时从中移除
 			if (alert.active && static_cast<uint8_t>(alert.risk_level) != 0) {
 				active_alerts_[key] = alert;
 			}
@@ -45,7 +48,7 @@ namespace multi_uav {
 					status.state_age_ms = 0;
 				}
 
-				// 3. 多 Peer 告警聚合逻辑：筛选以当前 uav_id 为 self_id 的告警，保留最高 RiskLevel
+				// 3. 多 Peer 告警聚合与状态转换逻辑
 				core::CollisionAlert best_alert;
 				bool has_active_alert = false;
 
@@ -72,9 +75,17 @@ namespace multi_uav {
 					status.dcpa_m = best_alert.dcpa_3d_m;
 				}
 				else {
-					// 严格遵循规范：无 active 告警时保持 UNKNOWN 语义 (255)，避免将未接收到检测结果的数据误记为 0 (NONE)
-					status.conflict = 255;
-					status.risk_level = 0;
+					// 判断是否曾经收到过关于此 UAV 的检测/告警事件
+					if (uavs_with_received_alerts_.find(state.uav_id) != uavs_with_received_alerts_.end()) {
+						// 已经收到过检测/告警，且当前所有 active pair 均已清除 -> 输出 0 (NONE)
+						status.conflict = 0;
+						status.risk_level = 0;
+					}
+					else {
+						// 从未收到过任何检测结果 -> 保持 255 (UNKNOWN)
+						status.conflict = 255;
+						status.risk_level = 0;
+					}
 				}
 
 				// 4. 融合最新的避障指令数据并校验时效
@@ -91,17 +102,17 @@ namespace multi_uav {
 						status.command_timestamp_ms = cmd_cache.command.timestamp_ms;
 
 						if (cmd_cache.command.active) {
-							// 预测一秒后的目标点位置
-							status.target_position.east_m = state.position.east_m + cmd_cache.command.desired_velocity.east_mps;
-							status.target_position.north_m = state.position.north_m + cmd_cache.command.desired_velocity.north_mps;
-							status.target_position.up_m = state.position.up_m + cmd_cache.command.desired_velocity.up_mps;
+							// 基于显式定义的预测时域 (PREDICTION_HORIZON_S) 推算目标点
+							status.target_position.east_m = state.position.east_m + cmd_cache.command.desired_velocity.east_mps * PREDICTION_HORIZON_S;
+							status.target_position.north_m = state.position.north_m + cmd_cache.command.desired_velocity.north_mps * PREDICTION_HORIZON_S;
+							status.target_position.up_m = state.position.up_m + cmd_cache.command.desired_velocity.up_mps * PREDICTION_HORIZON_S;
 						}
 					}
 				}
 
 				status_list.push_back(status);
 
-				// 5. 若日志对象已初始化，则调用 logStatus 写入 CSV
+				// 5. 若日志对象已初始化，写入 CSV
 				if (logger_ptr_) {
 					logger_ptr_->logStatus(status);
 				}
