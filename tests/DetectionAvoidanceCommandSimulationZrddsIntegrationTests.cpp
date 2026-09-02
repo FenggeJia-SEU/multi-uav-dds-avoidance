@@ -14,6 +14,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <thread>
 #include <vector>
@@ -64,6 +65,32 @@ namespace
             std::isfinite(velocity.north_mps) &&
             std::isfinite(velocity.up_mps);
     }
+
+    // ZRDDS 2.5.0 cannot reliably tear down several Participants sequentially
+    // in one process after discovery traffic. Production runs one Participant
+    // per process, while the dedicated communication integration test covers
+    // stop(). End this multi-node test before stack communication destruction.
+    class ProcessExitGuard final
+    {
+    public:
+        ProcessExitGuard()
+            : exit_code_(EXIT_FAILURE)
+        {
+        }
+
+        ~ProcessExitGuard()
+        {
+            std::_Exit(exit_code_);
+        }
+
+        void markSuccess()
+        {
+            exit_code_ = EXIT_SUCCESS;
+        }
+
+    private:
+        int exit_code_;
+    };
 
     class RecordingDetectionSource final : public app::IDetectionReportSource
     {
@@ -161,6 +188,62 @@ namespace
         } while (std::chrono::steady_clock::now() < deadline);
         return false;
     }
+
+    bool waitForObservedCommand(
+        communication::ZrddsCommunication& observer,
+        core::UavId target_id,
+        core::TimestampMs expected_timestamp,
+        core::AvoidanceCommand& result,
+        core::TimestampMs timeout_ms)
+    {
+        const auto deadline = std::chrono::steady_clock::now() +
+            std::chrono::milliseconds(timeout_ms);
+        do
+        {
+            const std::vector<core::AvoidanceCommand> commands =
+                observer.takeObservedAvoidanceCommands();
+            for (const core::AvoidanceCommand& command : commands)
+            {
+                if (command.uav_id == target_id &&
+                    command.timestamp_ms == expected_timestamp)
+                {
+                    result = command;
+                    return true;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        } while (std::chrono::steady_clock::now() < deadline);
+        return false;
+    }
+
+    bool waitForRunningNode(
+        communication::ZrddsCommunication& controller,
+        simulation::SimulationUavNode& node,
+        const core::MissionCommand& command,
+        core::TimestampMs first_tick_ms,
+        simulation::SimulationUavNodeStepResult& result,
+        core::TimestampMs& running_tick_ms)
+    {
+        const int max_attempts = 50;
+        for (int attempt = 0; attempt < max_attempts; ++attempt)
+        {
+            if (!controller.publishMissionCommand(command))
+            {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+            running_tick_ms = first_tick_ms +
+                static_cast<core::TimestampMs>(attempt);
+            result = node.tick(running_tick_ms);
+            if (node.missionState() ==
+                app::MissionExecutionState::Running)
+            {
+                return result.state_published;
+            }
+        }
+        return false;
+    }
 }
 
 int main()
@@ -168,18 +251,16 @@ int main()
     const core::UavId self_id = 1001;
     const core::UavId peer_id = 1002;
     const core::UavId controller_id = 9000;
-    const core::UavId command_observer_id = 9001;
     const core::TimestampMs initial_time = 1000;
 
     communication::ZrddsCommunication self_communication;
     communication::ZrddsCommunication peer_communication;
     communication::ZrddsCommunication controller_communication;
-    communication::ZrddsCommunication command_observer_communication;
+    ProcessExitGuard process_exit_guard;
 
     if (!self_communication.start(self_id) ||
         !peer_communication.start(peer_id) ||
-        !controller_communication.start(controller_id) ||
-        !command_observer_communication.start(command_observer_id))
+        !controller_communication.start(controller_id))
     {
         std::cerr << "[FAIL] ZRDDS communication startup failed" << std::endl;
         return 1;
@@ -187,31 +268,31 @@ int main()
 
     const core::UavState self_initial =
         makeState(self_id, initial_time, -5.0, 1.0);
-    const core::UavState peer_state =
-        makeState(peer_id, initial_time, 5.0, -1.0);
-
     simulation::SimulationUavNode self_node(self_communication, self_initial);
-
-    if (!controller_communication.publishMissionCommand(
-            startCommand(self_id, initial_time)))
-    {
-        std::cerr << "[FAIL] START mission command publish failed" << std::endl;
-        return 1;
-    }
 
     if (simulation::SimulationUavNode::stepPeriodMs() != 100)
     {
         std::cerr << "[FAIL] unexpected simulation step period" << std::endl;
         return 1;
     }
-    const simulation::SimulationUavNodeStepResult start_result =
-        self_node.tick(initial_time);
-    if (!start_result.state_published ||
-        self_node.missionState() != app::MissionExecutionState::Running)
+    simulation::SimulationUavNodeStepResult start_result;
+    core::TimestampMs cycle_time = initial_time;
+    if (!waitForRunningNode(
+            controller_communication,
+            self_node,
+            startCommand(self_id, initial_time),
+            initial_time,
+            start_result,
+            cycle_time))
     {
         std::cerr << "[FAIL] SimulationUavNode did not enter Running" << std::endl;
         return 1;
     }
+
+    const core::UavState self_cycle_state =
+        self_node.currentObservation();
+    const core::UavState peer_state =
+        makeState(peer_id, cycle_time, 5.0, -1.0);
 
     if (!peer_communication.publishState(peer_state))
     {
@@ -225,7 +306,7 @@ int main()
         self_communication, cache, monitoring_collector);
     app::DetectionReportSource report_source(
         cache, detection_service, self_id,
-        [initial_time]() { return initial_time; });
+        [cycle_time]() { return cycle_time; });
     RecordingDetectionSource recording_source(report_source);
 
     avoidance::DelayAwareOrcaPlanner planner;
@@ -246,10 +327,11 @@ int main()
     app::DetectionCollisionAlertPipelineConfig pipeline_config;
     pipeline_config.authoritative_reporter_id = controller_id;
     app::DetectionCollisionAlertPipeline pipeline(
-        pipeline_config, controller_communication, ingestion, recording_source,
-        collision_alert_application, avoidance_application);
+        pipeline_config, controller_communication, controller_communication,
+        ingestion, recording_source, collision_alert_application,
+        avoidance_application);
 
-    if (!self_communication.publishState(self_initial) ||
+    if (!self_communication.publishState(self_cycle_state) ||
         !peer_communication.publishState(peer_state))
     {
         std::cerr << "[FAIL] initial UAV_STATE publish failed" << std::endl;
@@ -259,7 +341,7 @@ int main()
     core::UavState received_self;
     core::UavState received_peer;
     if (!waitForStates(
-            controller_communication, self_id, peer_id, initial_time - 1,
+            controller_communication, self_id, peer_id, cycle_time - 1,
             received_self, received_peer, 2000))
     {
         std::cerr << "[FAIL] controller did not receive initial UAV_STATE samples"
@@ -272,7 +354,7 @@ int main()
     ingestion.ingestBatch(received_batch);
 
     const app::DetectionCollisionAlertPipelineReport cycle =
-        pipeline.step(received_self, initial_time);
+        pipeline.step(received_self, cycle_time);
     if (!cycle.detection_executed || !cycle.avoidance_executed ||
         !cycle.avoidance_succeeded)
     {
@@ -281,38 +363,31 @@ int main()
     }
 
     if (recording_source.calls() != 1 ||
-        recording_source.lastReport().evaluation_timestamp_ms != initial_time)
+        recording_source.lastReport().evaluation_timestamp_ms != cycle_time)
     {
         std::cerr << "[FAIL] detection report was not produced exactly once"
                   << std::endl;
         return 1;
     }
 
-    core::AvoidanceCommand received_command;
-    const auto command_deadline = std::chrono::steady_clock::now() +
-        std::chrono::milliseconds(2000);
-    bool command_received = false;
-    do
-    {
-        command_received = command_observer_communication.takeLatestAvoidanceCommand(
-            received_command);
-        if (!command_received)
-        {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-    } while (!command_received &&
-        std::chrono::steady_clock::now() < command_deadline);
-    if (!command_received || received_command.uav_id != self_id ||
-        received_command.timestamp_ms !=
+    core::AvoidanceCommand target_observed_command;
+    if (!waitForObservedCommand(
+            self_communication,
+            self_id,
+            recording_source.lastReport().evaluation_timestamp_ms,
+            target_observed_command,
+            2000) ||
+        target_observed_command.uav_id != self_id ||
+        target_observed_command.timestamp_ms !=
             recording_source.lastReport().evaluation_timestamp_ms)
     {
-        std::cerr << "[FAIL] command DDS sample identity/timestamp mismatch"
+        std::cerr << "[FAIL] target UAV did not receive command over DDS"
                   << std::endl;
         return 1;
     }
 
     const simulation::SimulationUavNodeStepResult command_result =
-        self_node.tick(initial_time + simulation::SimulationUavNode::stepPeriodMs());
+        self_node.tick(cycle_time + simulation::SimulationUavNode::stepPeriodMs());
     if (!command_result.command_received ||
         !command_result.command_accepted ||
         !command_result.state_advanced)
@@ -322,7 +397,7 @@ int main()
     }
 
     const core::UavState next_state = self_node.currentObservation();
-    if (next_state.timestamp_ms != initial_time + 100 ||
+    if (next_state.timestamp_ms != cycle_time + 100 ||
         !finiteVelocity(next_state.velocity))
     {
         std::cerr << "[FAIL] simulator did not produce a valid next state" << std::endl;
@@ -336,20 +411,17 @@ int main()
     }
     core::UavState received_next_state;
     if (!waitForState(
-            controller_communication, self_id, initial_time,
+            controller_communication, self_id, cycle_time,
             received_next_state, 2000) ||
-        received_next_state.timestamp_ms != initial_time + 100 ||
+        received_next_state.timestamp_ms != cycle_time + 100 ||
         !finiteVelocity(received_next_state.velocity))
     {
         std::cerr << "[FAIL] controller did not receive next UAV_STATE over DDS"
                   << std::endl;
         return 1;
     }
-    controller_communication.stop();
-    command_observer_communication.stop();
-    peer_communication.stop();
-    self_communication.stop();
     std::cout << "Detection -> avoidance -> command -> simulation ZRDDS integration passed."
               << std::endl;
+    process_exit_guard.markSuccess();
     return 0;
 }
