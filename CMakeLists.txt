@@ -167,6 +167,7 @@ add_library(
     multi_uav_real_platform
     STATIC
     src/platform/RealUavUdpStateIngress.cpp
+    src/platform/RealUavUdpCommandEgress.cpp
 )
 
 target_include_directories(
@@ -442,6 +443,22 @@ if(BUILD_TESTING)
     add_test(
         NAME real_uav_udp_state_ingress_tests
         COMMAND real_uav_udp_state_ingress_tests
+    )
+
+    add_executable(
+        real_uav_udp_command_egress_tests
+        tests/RealUavUdpCommandEgressTests.cpp
+    )
+
+    target_link_libraries(
+        real_uav_udp_command_egress_tests
+        PRIVATE
+        multi_uav_real_platform
+    )
+
+    add_test(
+        NAME real_uav_udp_command_egress_tests
+        COMMAND real_uav_udp_command_egress_tests
     )
 
     # 系统健康指标汇总、等级策略和 1 Hz 发布周期的纯逻辑测试。
