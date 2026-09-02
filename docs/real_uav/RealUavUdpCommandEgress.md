@@ -48,6 +48,10 @@ Contract:
 
 ## Raspberry Pi receiver requirements for the later socket PR
 
+The transport-neutral parser and fail-closed watchdog for these requirements
+are implemented by `RealUavUdpCommandIngress`; see
+[`RealUavUdpCommandReceiverCore.md`](RealUavUdpCommandReceiverCore.md).
+
 The receiver must independently verify the configured Windows source address,
 target UAV ID, protocol version, strictly increasing timestamp, validity window,
 finite ENU velocity and aircraft-specific limits. Missing or expired datagrams

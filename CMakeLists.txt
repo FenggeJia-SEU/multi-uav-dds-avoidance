@@ -161,13 +161,14 @@ target_link_libraries(
     multi_uav_application
 )
 
-# Transport-neutral validation and publication for real-UAV UDP state input.
-# Socket I/O remains in the Windows bridge executable below.
+# Transport-neutral validation and safety policy for real-UAV UDP protocols.
+# Platform-specific socket and ROS 2 I/O remain outside this library.
 add_library(
     multi_uav_real_platform
     STATIC
     src/platform/RealUavUdpStateIngress.cpp
     src/platform/RealUavUdpCommandEgress.cpp
+    src/platform/RealUavUdpCommandIngress.cpp
 )
 
 target_include_directories(
@@ -459,6 +460,22 @@ if(BUILD_TESTING)
     add_test(
         NAME real_uav_udp_command_egress_tests
         COMMAND real_uav_udp_command_egress_tests
+    )
+
+    add_executable(
+        real_uav_udp_command_ingress_tests
+        tests/RealUavUdpCommandIngressTests.cpp
+    )
+
+    target_link_libraries(
+        real_uav_udp_command_ingress_tests
+        PRIVATE
+        multi_uav_real_platform
+    )
+
+    add_test(
+        NAME real_uav_udp_command_ingress_tests
+        COMMAND real_uav_udp_command_ingress_tests
     )
 
     # 系统健康指标汇总、等级策略和 1 Hz 发布周期的纯逻辑测试。
