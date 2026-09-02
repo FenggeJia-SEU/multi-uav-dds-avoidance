@@ -161,6 +161,20 @@ target_link_libraries(
     multi_uav_application
 )
 
+# Transport-neutral validation and publication for real-UAV UDP state input.
+# Socket I/O remains in the Windows bridge executable below.
+add_library(
+    multi_uav_real_platform
+    STATIC
+    src/platform/RealUavUdpStateIngress.cpp
+)
+
+target_include_directories(
+    multi_uav_real_platform
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
 # Mock-only multi-node simulation demo. It remains buildable without ZRDDS.
 add_executable(
     simulation_dds_demo
@@ -334,6 +348,71 @@ if(ENABLE_ZRDDS)
 
     configure_zrdds_license(multi_uav_dds)
 
+    # Read-only real UAV UDP state ingress. One process represents one UAV and
+    # republishes only validated state through the existing ZRDDS adapter.
+    add_executable(
+        real_uav_udp_zrdds_bridge
+        apps/real_uav_udp_zrdds_bridge.cpp
+        src/communication/ZrddsCommunication.cpp
+        dds/generated/UavState.cpp
+        dds/generated/UavStateTypeSupport.cpp
+        dds/generated/AvoidanceCommand.cpp
+        dds/generated/AvoidanceCommandTypeSupport.cpp
+        dds/generated/CollisionAlert.cpp
+        dds/generated/CollisionAlertTypeSupport.cpp
+        dds/generated/MissionCommand.cpp
+        dds/generated/MissionCommandTypeSupport.cpp
+        dds/generated/SystemStatus.cpp
+        dds/generated/SystemStatusTypeSupport.cpp
+    )
+
+    target_include_directories(
+        real_uav_udp_zrdds_bridge
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+        "${ZRDDS_CORE_INCLUDE_DIR}"
+        "${ZRDDS_CPP_INCLUDE_DIR}"
+    )
+
+    target_compile_definitions(
+        real_uav_udp_zrdds_bridge
+        PRIVATE
+        _ZRDDSCPPINTERFACE
+        _ZRDDSDLLIMPORT
+    )
+
+    if(MSVC)
+        target_compile_options(real_uav_udp_zrdds_bridge PRIVATE /bigobj)
+    endif()
+
+    target_link_libraries(
+        real_uav_udp_zrdds_bridge
+        PRIVATE
+        multi_uav_real_platform
+        ws2_32
+        debug
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+        optimized
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+    )
+
+    add_custom_command(
+        TARGET real_uav_udp_zrdds_bridge
+        POST_BUILD
+        COMMAND
+            ${CMAKE_COMMAND} -E copy_if_different
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
+            "$<TARGET_FILE_DIR:real_uav_udp_zrdds_bridge>"
+        COMMENT
+            "Copying ZRDDS runtime DLLs for real UAV UDP bridge"
+    )
+
+    configure_zrdds_license(real_uav_udp_zrdds_bridge)
+
     message(STATUS "ZRDDS support enabled")
     message(STATUS "ZRDDS_HOME: ${ZRDDS_HOME_DIR}")
 
@@ -346,6 +425,24 @@ include(CTest)
 
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
+
+    add_executable(
+        real_uav_udp_state_ingress_tests
+        tests/RealUavUdpStateIngressTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        real_uav_udp_state_ingress_tests
+        PRIVATE
+        multi_uav_real_platform
+        Threads::Threads
+    )
+
+    add_test(
+        NAME real_uav_udp_state_ingress_tests
+        COMMAND real_uav_udp_state_ingress_tests
+    )
 
     # 系统健康指标汇总、等级策略和 1 Hz 发布周期的纯逻辑测试。
     add_executable(
@@ -494,6 +591,7 @@ if(BUILD_TESTING)
     # 监控模块 System Monitor Node 测试
     add_executable(test_system_monitor_node
         tests/test_system_monitor_node.cpp
+        src/communication/MockCommunication.cpp
         src/monitoring/system_monitor_node.cpp
         src/monitoring/csv_logger.cpp
     )

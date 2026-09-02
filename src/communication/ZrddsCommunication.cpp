@@ -476,9 +476,7 @@ namespace multi_uav
 							const ::CollisionAlert& dds_alert =
 								data_values[i];
 
-							// 每个节点只接收以本机为 self_id 的告警。
-							if (dds_alert.self_id !=
-								owner->local_uav_id ||
+							if (dds_alert.self_id == 0 ||
 								dds_alert.peer_id == 0 ||
 								dds_alert.self_id ==
 								dds_alert.peer_id)
@@ -520,18 +518,6 @@ namespace multi_uav
 								continue;
 							}
 
-							auto last_sequence =
-								owner->last_collision_alert_sequences.find(
-									dds_alert.peer_id);
-
-							if (last_sequence !=
-								owner->last_collision_alert_sequences.end() &&
-								dds_alert.sequence_number <=
-								last_sequence->second)
-							{
-								continue;
-							}
-
 							core::CollisionAlert alert;
 
 							alert.self_id = dds_alert.self_id;
@@ -554,6 +540,44 @@ namespace multi_uav
 								dds_alert.horizontal_separation_m;
 							alert.vertical_separation_m =
 								dds_alert.vertical_separation_m;
+
+							const std::pair<core::UavId, core::UavId>
+								observed_key(
+								alert.self_id,
+								alert.peer_id);
+
+							auto observed_sequence =
+								owner->last_observed_collision_alert_sequences.find(
+									observed_key);
+
+							if (observed_sequence ==
+								owner->last_observed_collision_alert_sequences.end() ||
+								alert.sequence_number >
+								observed_sequence->second)
+							{
+								owner->last_observed_collision_alert_sequences[
+									observed_key] = alert.sequence_number;
+								owner->latest_observed_collision_alerts[
+									observed_key] = alert;
+							}
+
+							// 普通飞行节点仍只消费以本机为 self_id 的告警。
+							if (alert.self_id != owner->local_uav_id)
+							{
+								continue;
+							}
+
+							auto last_sequence =
+								owner->last_collision_alert_sequences.find(
+									alert.peer_id);
+
+							if (last_sequence !=
+								owner->last_collision_alert_sequences.end() &&
+								alert.sequence_number <=
+								last_sequence->second)
+							{
+								continue;
+							}
 
 							owner->last_collision_alert_sequences[
 								alert.peer_id] =
@@ -999,18 +1023,7 @@ namespace multi_uav
 							const ::AvoidanceCommand& dds_command =
 								data_values[i];
 
-							// 每个节点只接收发给本机 UAV 的指令。
-							if (dds_command.uav_id !=
-								owner->local_uav_id)
-							{
-								continue;
-							}
-
-							// 已消费后的时间戳上界仍然保留，
-							// 防止延迟旧指令重新成为有效指令。
-							if (owner->has_avoidance_command_timestamp &&
-								dds_command.timestamp_ms <=
-								owner->last_avoidance_command_timestamp)
+							if (dds_command.uav_id == 0)
 							{
 								continue;
 							}
@@ -1035,6 +1048,36 @@ namespace multi_uav
 
 							command.desired_velocity.up_mps =
 								dds_command.desired_velocity.up_mps;
+
+							auto observed_timestamp =
+								owner->last_observed_avoidance_command_timestamps.find(
+									command.uav_id);
+
+							if (observed_timestamp ==
+								owner->last_observed_avoidance_command_timestamps.end() ||
+								command.timestamp_ms >
+								observed_timestamp->second)
+							{
+								owner->last_observed_avoidance_command_timestamps[
+									command.uav_id] = command.timestamp_ms;
+								owner->latest_observed_avoidance_commands[
+									command.uav_id] = command;
+							}
+
+							// 普通飞行节点仍只消费发给本机 UAV 的指令。
+							if (command.uav_id != owner->local_uav_id)
+							{
+								continue;
+							}
+
+							// 已消费后的时间戳上界仍然保留，
+							// 防止延迟旧指令重新成为有效指令。
+							if (owner->has_avoidance_command_timestamp &&
+								command.timestamp_ms <=
+								owner->last_avoidance_command_timestamp)
+							{
+								continue;
+							}
 
 							owner->latest_avoidance_command =
 								command;
@@ -1178,6 +1221,14 @@ namespace multi_uav
 			std::map<core::UavId, std::uint64_t>
 				last_collision_alert_sequences;
 
+			using AlertKey = std::pair<core::UavId, core::UavId>;
+
+			std::map<AlertKey, core::CollisionAlert>
+				latest_observed_collision_alerts;
+
+			std::map<AlertKey, std::uint64_t>
+				last_observed_collision_alert_sequences;
+
 			// 保证 MISSION_COMMAND 回调结束后才能销毁 DataReader。
 			std::mutex mission_command_callback_mutex;
 
@@ -1234,6 +1285,12 @@ namespace multi_uav
 
 			// 区分“尚未收到指令”和“时间戳恰好为 0”。
 			bool has_avoidance_command_timestamp = false;
+
+			std::map<core::UavId, core::AvoidanceCommand>
+				latest_observed_avoidance_commands;
+
+			std::map<core::UavId, core::TimestampMs>
+				last_observed_avoidance_command_timestamps;
 
 			// Listener 必须在 DataReader 生命周期内保持有效。
 			Listener listener;
@@ -1574,6 +1631,8 @@ namespace multi_uav
 
 					latest_collision_alerts.clear();
 					last_collision_alert_sequences.clear();
+					latest_observed_collision_alerts.clear();
+					last_observed_collision_alert_sequences.clear();
 				}
 
 				// 清空 MISSION_COMMAND 接收缓存和序列号基线。
@@ -1614,6 +1673,8 @@ namespace multi_uav
 					has_pending_avoidance_command = false;
 					last_avoidance_command_timestamp = 0;
 					has_avoidance_command_timestamp = false;
+					latest_observed_avoidance_commands.clear();
+					last_observed_avoidance_command_timestamps.clear();
 				}
 			}
 		};
@@ -2785,6 +2846,32 @@ namespace multi_uav
 			return result;
 		}
 
+		std::vector<core::CollisionAlert>
+			ZrddsCommunication::takeObservedCollisionAlerts()
+		{
+			std::vector<core::CollisionAlert> result;
+
+			if (impl_ == nullptr)
+			{
+				return result;
+			}
+
+			std::lock_guard<std::mutex> lock(
+				impl_->collision_alert_mutex);
+
+			result.reserve(
+				impl_->latest_observed_collision_alerts.size());
+
+			for (const auto& entry :
+				impl_->latest_observed_collision_alerts)
+			{
+				result.push_back(entry.second);
+			}
+
+			impl_->latest_observed_collision_alerts.clear();
+			return result;
+		}
+
 		/**
  * @brief 通过 ZRDDS 发布任务生命周期控制指令。
  */
@@ -3090,6 +3177,32 @@ namespace multi_uav
 				false;
 
 			return true;
+		}
+
+		std::vector<core::AvoidanceCommand>
+			ZrddsCommunication::takeObservedAvoidanceCommands()
+		{
+			std::vector<core::AvoidanceCommand> result;
+
+			if (impl_ == nullptr)
+			{
+				return result;
+			}
+
+			std::lock_guard<std::mutex> lock(
+				impl_->avoidance_command_mutex);
+
+			result.reserve(
+				impl_->latest_observed_avoidance_commands.size());
+
+			for (const auto& entry :
+				impl_->latest_observed_avoidance_commands)
+			{
+				result.push_back(entry.second);
+			}
+
+			impl_->latest_observed_avoidance_commands.clear();
+			return result;
 		}
 	} // namespace communication
 } // namespace multi_uav

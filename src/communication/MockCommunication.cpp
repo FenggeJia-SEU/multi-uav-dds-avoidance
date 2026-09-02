@@ -109,6 +109,8 @@ namespace multi_uav
 
 			latest_collision_alerts_.clear();
 			last_collision_alert_sequences_.clear();
+			latest_observed_collision_alerts_.clear();
+			last_observed_collision_alert_sequences_.clear();
 
 			std::lock_guard<std::mutex> mission_lock(
 				mission_command_mutex_);
@@ -140,6 +142,8 @@ namespace multi_uav
 			has_pending_avoidance_command_ = false;
 			last_avoidance_command_timestamp_ = 0;
 			has_avoidance_command_timestamp_ = false;
+			latest_observed_avoidance_commands_.clear();
+			last_observed_avoidance_command_timestamps_.clear();
 		}
 
 		bool MockCommunication::publishState(
@@ -317,9 +321,14 @@ void MockCommunication::reportLivelinessChange(
 
 			for (MockCommunication* node : nodes_)
 			{
-				if (node != nullptr &&
-					node->running_ &&
-					node->local_uav_id_ == alert.self_id)
+				if (node == nullptr || !node->running_)
+				{
+					continue;
+				}
+
+				node->observeCollisionAlert(alert);
+
+				if (node->local_uav_id_ == alert.self_id)
 				{
 					node->enqueueCollisionAlert(alert);
 				}
@@ -347,6 +356,27 @@ void MockCommunication::reportLivelinessChange(
 			// 清空待处理告警，但保留序号基准以拒绝延迟旧消息。
 			latest_collision_alerts_.clear();
 
+			return result;
+		}
+
+		std::vector<core::CollisionAlert>
+			MockCommunication::takeObservedCollisionAlerts()
+		{
+			std::vector<core::CollisionAlert> result;
+
+			std::lock_guard<std::mutex> lock(
+				collision_alert_mutex_);
+
+			result.reserve(
+				latest_observed_collision_alerts_.size());
+
+			for (const auto& entry :
+				latest_observed_collision_alerts_)
+			{
+				result.push_back(entry.second);
+			}
+
+			latest_observed_collision_alerts_.clear();
 			return result;
 		}
 
@@ -496,9 +526,14 @@ void MockCommunication::reportLivelinessChange(
 
 			for (MockCommunication* node : nodes_)
 			{
-				if (node != nullptr &&
-					node->running_ &&
-					node->local_uav_id_ == command.uav_id)
+				if (node == nullptr || !node->running_)
+				{
+					continue;
+				}
+
+				node->observeAvoidanceCommand(command);
+
+				if (node->local_uav_id_ == command.uav_id)
 				{
 					node->enqueueAvoidanceCommand(command);
 				}
@@ -522,6 +557,25 @@ void MockCommunication::reportLivelinessChange(
 			has_pending_avoidance_command_ = false;
 
 			return true;
+		}
+
+		std::vector<core::AvoidanceCommand>
+			MockCommunication::takeObservedAvoidanceCommands()
+		{
+			std::vector<core::AvoidanceCommand> result;
+
+			std::lock_guard<std::mutex> lock(command_mutex_);
+			result.reserve(
+				latest_observed_avoidance_commands_.size());
+
+			for (const auto& entry :
+				latest_observed_avoidance_commands_)
+			{
+				result.push_back(entry.second);
+			}
+
+			latest_observed_avoidance_commands_.clear();
+			return result;
 		}
 
 		void MockCommunication::enqueueState(
@@ -552,6 +606,26 @@ void MockCommunication::reportLivelinessChange(
 
 				latest_collision_alerts_[alert.peer_id] =
 					alert;
+			}
+		}
+
+		void MockCommunication::observeCollisionAlert(
+			const core::CollisionAlert& alert)
+		{
+			std::lock_guard<std::mutex> lock(
+				collision_alert_mutex_);
+
+			const AlertKey key(alert.self_id, alert.peer_id);
+			auto last_sequence =
+				last_observed_collision_alert_sequences_.find(key);
+
+			if (last_sequence ==
+				last_observed_collision_alert_sequences_.end() ||
+				alert.sequence_number > last_sequence->second)
+			{
+				last_observed_collision_alert_sequences_[key] =
+					alert.sequence_number;
+				latest_observed_collision_alerts_[key] = alert;
 			}
 		}
 
@@ -608,6 +682,26 @@ void MockCommunication::reportLivelinessChange(
 				last_avoidance_command_timestamp_ = command.timestamp_ms;
 				has_avoidance_command_timestamp_ = true;
 				has_pending_avoidance_command_ = true;
+			}
+		}
+
+		void MockCommunication::observeAvoidanceCommand(
+			const core::AvoidanceCommand& command)
+		{
+			std::lock_guard<std::mutex> lock(command_mutex_);
+
+			auto last_timestamp =
+				last_observed_avoidance_command_timestamps_.find(
+					command.uav_id);
+
+			if (last_timestamp ==
+				last_observed_avoidance_command_timestamps_.end() ||
+				command.timestamp_ms > last_timestamp->second)
+			{
+				last_observed_avoidance_command_timestamps_[
+					command.uav_id] = command.timestamp_ms;
+				latest_observed_avoidance_commands_[
+					command.uav_id] = command;
 			}
 		}
 
