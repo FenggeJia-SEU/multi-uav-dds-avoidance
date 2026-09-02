@@ -130,6 +130,7 @@ int main()
 	application::DetectionCollisionAlertPipeline pipeline(
 		pipeline_config,
 		detection_node,
+		detection_node,
 		ingestion,
 		alert_application);
 
@@ -139,6 +140,7 @@ int main()
 		application::DetectionCollisionAlertPipelineConfig invalid_config;
 		application::DetectionCollisionAlertPipeline invalid_pipeline(
 			invalid_config,
+			detection_node,
 			detection_node,
 			ingestion,
 			alert_application);

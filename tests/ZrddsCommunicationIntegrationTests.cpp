@@ -1,11 +1,16 @@
 #include <chrono>
+#include <cstring>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
-#include <thread>
-#include <vector>
 #include <atomic>
 #include <limits>
+#include <string>
+#include <thread>
+#include <vector>
+
+#define NOMINMAX
+#include <windows.h>
 
 #include "multi_uav/communication/ZrddsCommunication.hpp"
 #include "multi_uav/communication/ICommunicationHealthSource.hpp"
@@ -158,6 +163,33 @@ namespace
 	{
 		return snapshot.deadline_status.empty() &&
 			snapshot.liveliness_status.empty();
+	}
+
+	bool healthDeltasDrainedAndBaselineRetained(
+		const CommunicationHealthSnapshot& snapshot)
+	{
+		if (!snapshot.deadline_status.empty())
+		{
+			return false;
+		}
+
+		bool saw_uav_state = false;
+		bool saw_system_status = false;
+
+		for (const auto& status : snapshot.liveliness_status)
+		{
+			if (!status.alive || status.change_count != 0)
+			{
+				continue;
+			}
+
+			saw_uav_state = saw_uav_state ||
+				status.topic == CommunicationTopic::UAV_STATE;
+			saw_system_status = saw_system_status ||
+				status.topic == CommunicationTopic::SYSTEM_STATUS;
+		}
+
+		return saw_uav_state && saw_system_status;
 	}
 
 	bool waitForState(
@@ -1206,6 +1238,316 @@ namespace
 		return !receiver.takeLatestAvoidanceCommand(received);
 	}
 
+	const multi_uav::core::UavId kHealthObserverId = 1091;
+	const multi_uav::core::UavId kHealthPublisherId = 1092;
+
+	class ForcedPublisherProcess
+	{
+	public:
+		ForcedPublisherProcess() = default;
+
+		~ForcedPublisherProcess()
+		{
+			forceStop();
+		}
+
+		ForcedPublisherProcess(const ForcedPublisherProcess&) = delete;
+		ForcedPublisherProcess& operator=(
+			const ForcedPublisherProcess&) = delete;
+
+		bool start()
+		{
+			if (process_ != nullptr)
+			{
+				std::cerr << "[ABN] publisher process is already running"
+					<< std::endl;
+				return false;
+			}
+
+			char executable[MAX_PATH] = {};
+			const DWORD length = GetModuleFileNameA(
+				nullptr, executable, MAX_PATH);
+
+			if (length == 0 || length >= MAX_PATH)
+			{
+				std::cerr << "[ABN] GetModuleFileNameA failed: "
+					<< GetLastError() << std::endl;
+				return false;
+			}
+
+			std::string command_line = "\"";
+			command_line += executable;
+			command_line += "\" --health-publisher";
+
+			std::vector<char> mutable_command(
+				command_line.begin(), command_line.end());
+			mutable_command.push_back('\0');
+
+			STARTUPINFOA startup_info = {};
+			startup_info.cb = sizeof(startup_info);
+			PROCESS_INFORMATION process_info = {};
+
+			if (!CreateProcessA(
+				executable,
+				mutable_command.data(),
+				nullptr,
+				nullptr,
+				FALSE,
+				CREATE_NO_WINDOW,
+				nullptr,
+				nullptr,
+				&startup_info,
+				&process_info))
+			{
+				std::cerr << "[ABN] CreateProcessA failed: "
+					<< GetLastError() << std::endl;
+				return false;
+			}
+
+			process_ = process_info.hProcess;
+			thread_ = process_info.hThread;
+			return true;
+		}
+
+		bool isRunning(DWORD& exit_code) const
+		{
+			exit_code = 0;
+			return process_ != nullptr &&
+				GetExitCodeProcess(process_, &exit_code) != FALSE &&
+				exit_code == STILL_ACTIVE;
+		}
+
+		bool forceStop()
+		{
+			if (process_ == nullptr)
+			{
+				return true;
+			}
+
+			DWORD exit_code = 0;
+			const bool queried =
+				GetExitCodeProcess(process_, &exit_code) != FALSE;
+			bool stopped = false;
+
+			if (queried && exit_code == STILL_ACTIVE)
+			{
+				stopped = TerminateProcess(process_, 86) != FALSE &&
+					WaitForSingleObject(process_, 10000) == WAIT_OBJECT_0;
+			}
+
+			if (!stopped)
+			{
+				std::cerr << "[ABN] publisher force-stop failed; exit_code="
+					<< exit_code << ", win32_error=" << GetLastError()
+					<< std::endl;
+			}
+
+			CloseHandle(thread_);
+			CloseHandle(process_);
+			thread_ = nullptr;
+			process_ = nullptr;
+			return stopped;
+		}
+
+	private:
+		HANDLE process_ = nullptr;
+		HANDLE thread_ = nullptr;
+	};
+
+	multi_uav::core::TimestampMs currentWallClockMs()
+	{
+		return static_cast<multi_uav::core::TimestampMs>(
+			std::chrono::duration_cast<std::chrono::milliseconds>(
+				std::chrono::system_clock::now().time_since_epoch()).count());
+	}
+
+	int runHealthPublisher()
+	{
+		ZrddsCommunication publisher;
+
+		if (!publisher.start(kHealthPublisherId))
+		{
+			return EXIT_FAILURE;
+		}
+
+		std::uint64_t sequence_number = 1;
+
+		for (;;)
+		{
+			const multi_uav::core::TimestampMs now_ms =
+				currentWallClockMs();
+
+			UavState state;
+			state.uav_id = kHealthPublisherId;
+			state.timestamp_ms = now_ms;
+			state.position.east_m =
+				static_cast<double>(sequence_number);
+
+			SystemStatus status = makeSystemStatus(
+				kHealthPublisherId,
+				sequence_number,
+				SystemHealthLevel::HEALTHY);
+			status.timestamp_ms = now_ms;
+
+			if (!publisher.publishState(state) ||
+				!publisher.publishSystemStatus(status))
+			{
+				publisher.stop();
+				return EXIT_FAILURE;
+			}
+
+			++sequence_number;
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+		}
+	}
+
+	bool waitForHealthPublisherSamples(
+		ZrddsCommunication& observer,
+		const ForcedPublisherProcess& publisher,
+		const char* phase)
+	{
+		bool received_state = false;
+		bool received_status = false;
+
+		for (int attempt = 0; attempt < 100; ++attempt)
+		{
+			DWORD exit_code = 0;
+			if (!publisher.isRunning(exit_code))
+			{
+				std::cerr << "[ABN] " << phase
+					<< " publisher exited before samples; exit_code="
+					<< exit_code << std::endl;
+				return false;
+			}
+
+			const std::vector<UavState> states =
+				observer.takeReceivedStates();
+			const std::vector<SystemStatus> statuses =
+				observer.takeReceivedSystemStatuses();
+
+			received_state = received_state ||
+				containsUavId(states, kHealthPublisherId);
+
+			for (const SystemStatus& status : statuses)
+			{
+				if (status.reporter_id == kHealthPublisherId)
+				{
+					received_status = true;
+				}
+			}
+
+			if (received_state && received_status)
+			{
+				return true;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+		}
+
+		std::cerr << "[ABN] " << phase
+			<< " sample timeout; UAV_STATE=" << received_state
+			<< ", SYSTEM_STATUS=" << received_status << std::endl;
+		return false;
+	}
+
+	bool waitForLivelinessTransition(
+		ICommunicationHealthSource& source,
+		bool expected_alive,
+		const char* phase)
+	{
+		bool saw_uav_state = false;
+		bool saw_system_status = false;
+
+		for (int attempt = 0; attempt < 100; ++attempt)
+		{
+			const CommunicationHealthSnapshot snapshot =
+				source.takeCommunicationHealth();
+
+			for (const auto& status : snapshot.liveliness_status)
+			{
+				if (status.alive != expected_alive ||
+					status.change_count == 0)
+				{
+					continue;
+				}
+
+				if (status.topic == CommunicationTopic::UAV_STATE)
+				{
+					saw_uav_state = true;
+				}
+				else if (status.topic ==
+					CommunicationTopic::SYSTEM_STATUS)
+				{
+					saw_system_status = true;
+				}
+			}
+
+			if (saw_uav_state && saw_system_status)
+			{
+				return true;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+		}
+
+		std::cerr << "[ABN] " << phase
+			<< " liveliness timeout; expected_alive=" << expected_alive
+			<< ", UAV_STATE=" << saw_uav_state
+			<< ", SYSTEM_STATUS=" << saw_system_status << std::endl;
+		return false;
+	}
+
+	bool forcedPublisherLossAndRecoveryIsReported()
+	{
+		ZrddsCommunication observer;
+		ICommunicationHealthSource& health_source = observer;
+
+		if (!observer.start(kHealthObserverId))
+		{
+			std::cerr << "[ABN] fresh observer failed to start"
+				<< std::endl;
+			return false;
+		}
+
+		ForcedPublisherProcess publisher;
+
+		if (!publisher.start() ||
+			!waitForHealthPublisherSamples(
+				observer, publisher, "initial"))
+		{
+			observer.stop();
+			return false;
+		}
+
+		// Drain discovery deltas so the next observation belongs to the crash.
+		health_source.takeCommunicationHealth();
+
+		if (!publisher.forceStop() ||
+			!waitForLivelinessTransition(
+				health_source, false, "publisher-loss"))
+		{
+			observer.stop();
+			return false;
+		}
+
+		if (!publisher.start() ||
+			!waitForHealthPublisherSamples(
+				observer, publisher, "publisher-restart") ||
+			!waitForLivelinessTransition(
+				health_source, true, "publisher-recovery"))
+		{
+			observer.stop();
+			return false;
+		}
+
+		const bool child_stopped = publisher.forceStop();
+		observer.stop();
+		return child_stopped;
+	}
+
 	int fail(const char* message)
 	{
 		std::cerr << "[FAIL] " << message << std::endl;
@@ -1214,8 +1556,14 @@ namespace
 
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
+	if (argc == 2 &&
+		std::strcmp(argv[1], "--health-publisher") == 0)
+	{
+		return runHealthPublisher();
+	}
+
 	ZrddsCommunication uav1;
 	ZrddsCommunication uav2;
 
@@ -1885,6 +2233,15 @@ int main()
 			"UAV_STATE/SYSTEM_STATUS deadline callbacks were not observed");
 	}
 
+	if (!healthDeltasDrainedAndBaselineRetained(
+		uav1_health.takeCommunicationHealth()))
+	{
+		uav1.stop();
+		uav2.stop();
+		return fail(
+			"health take semantics did not retain a clean liveliness baseline");
+	}
+
 	uav1.stop();
 	uav2.stop();
 
@@ -1924,6 +2281,12 @@ int main()
 	{
 		return fail(
 			"SYSTEM_STATUS was published after stop");
+	}
+
+	if (!forcedPublisherLossAndRecoveryIsReported())
+	{
+		return fail(
+			"forced publisher loss/recovery was not reported");
 	}
 
 	if (!concurrentPublishAndStopIsSafe())

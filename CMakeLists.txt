@@ -142,6 +142,8 @@ add_library(
     multi_uav_simulation
     STATIC
     src/simulation/KinematicSimulator.cpp
+    src/simulation/FaultInjectingCommunication.cpp
+    src/simulation/SimulationFleet.cpp
     src/simulation/SimulationUavAdapter.cpp
     src/simulation/SimulationUavNode.cpp
     src/simulation/ScenarioFactory.cpp
@@ -158,6 +160,20 @@ target_link_libraries(
     PUBLIC
     multi_uav_application
 )
+
+# Mock-only multi-node simulation demo. It remains buildable without ZRDDS.
+add_executable(
+    simulation_dds_demo
+    examples/simulation_dds_demo.cpp
+    src/communication/MockCommunication.cpp
+)
+
+target_link_libraries(
+    simulation_dds_demo
+    PRIVATE
+    multi_uav_simulation
+)
+
 # ------------------------------------------------------------
 # ZRDDS 2.5.0 configuration
 # ------------------------------------------------------------
@@ -611,6 +627,25 @@ if(BUILD_TESTING)
         COMMAND test_detection_collision_alert_mock_integration
     )
 
+    # Real detection-to-DelayAwareORCA command flow over MockCommunication.
+    add_executable(
+        test_detection_avoidance_command_mock_integration
+        tests/test_detection_avoidance_command_mock_integration.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        test_detection_avoidance_command_mock_integration
+        PRIVATE
+        multi_uav_application
+        Threads::Threads
+    )
+
+    add_test(
+        NAME test_detection_avoidance_command_mock_integration
+        COMMAND test_detection_avoidance_command_mock_integration
+    )
+
     # One-cycle local/remote state ingestion, authoritative SYSTEM_STATUS
     # policy and conservative COLLISION_ALERT lifecycle tests.
     add_executable(
@@ -629,6 +664,26 @@ if(BUILD_TESTING)
     add_test(
         NAME detection_collision_alert_pipeline_tests
         COMMAND detection_collision_alert_pipeline_tests
+    )
+
+    # DDS Deadline/Liveliness events are merged into the detection policy
+    # without exposing transport SDK types to the application layer.
+    add_executable(
+        detection_communication_health_policy_tests
+        tests/DetectionCommunicationHealthPolicyTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        detection_communication_health_policy_tests
+        PRIVATE
+        multi_uav_application
+        Threads::Threads
+    )
+
+    add_test(
+        NAME detection_communication_health_policy_tests
+        COMMAND detection_communication_health_policy_tests
     )
 
     # State time-alignment tests.
@@ -1070,6 +1125,45 @@ if(BUILD_TESTING)
     NAME test_avoidance_simulation_integration
     COMMAND test_avoidance_simulation_integration
 	)
+
+    # Deterministic simulation-only communication fault decorator tests.
+    add_executable(
+        fault_injecting_communication_tests
+        tests/FaultInjectingCommunicationTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        fault_injecting_communication_tests
+        PRIVATE
+        multi_uav_simulation
+        Threads::Threads
+    )
+
+    add_test(
+        NAME fault_injecting_communication_tests
+        COMMAND fault_injecting_communication_tests
+    )
+
+    # Two/three-node deterministic Mock Pub/Sub integration tests.
+    add_executable(
+        simulation_multi_node_integration_tests
+        tests/SimulationMultiNodeIntegrationTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        simulation_multi_node_integration_tests
+        PRIVATE
+        multi_uav_simulation
+        Threads::Threads
+    )
+
+    add_test(
+        NAME simulation_multi_node_integration_tests
+        COMMAND simulation_multi_node_integration_tests
+    )
+
     add_executable(
         mock_communication_command_tests
         tests/MockCommunicationCommandTests.cpp
@@ -1189,6 +1283,53 @@ if(BUILD_TESTING)
             COMMAND zrdds_communication_integration_tests
         )
 
+        add_executable(
+            zrdds_communication_health_pressure_tests
+            tests/ZrddsCommunicationHealthPressureTests.cpp
+            src/communication/ZrddsCommunication.cpp
+            dds/generated/UavState.cpp
+            dds/generated/UavStateTypeSupport.cpp
+            dds/generated/AvoidanceCommand.cpp
+            dds/generated/AvoidanceCommandTypeSupport.cpp
+            dds/generated/CollisionAlert.cpp
+            dds/generated/CollisionAlertTypeSupport.cpp
+            dds/generated/MissionCommand.cpp
+            dds/generated/MissionCommandTypeSupport.cpp
+            dds/generated/SystemStatus.cpp
+            dds/generated/SystemStatusTypeSupport.cpp
+        )
+
+        target_include_directories(
+            zrdds_communication_health_pressure_tests
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+            "${ZRDDS_CORE_INCLUDE_DIR}"
+            "${ZRDDS_CPP_INCLUDE_DIR}"
+        )
+
+        target_compile_definitions(
+            zrdds_communication_health_pressure_tests
+            PRIVATE
+            _ZRDDSCPPINTERFACE
+            _ZRDDSDLLIMPORT
+        )
+
+        target_link_libraries(
+            zrdds_communication_health_pressure_tests
+            PRIVATE
+            Threads::Threads
+            debug
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+            optimized
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+        )
+
+        add_test(
+            NAME zrdds_communication_health_pressure_tests
+            COMMAND zrdds_communication_health_pressure_tests
+        )
+
         # 真实 ZRDDS 下的 UAV_STATE 摄取、统计转发和 SYSTEM_STATUS 发布链路。
         add_executable(
             test_system_status_monitoring_zrdds_integration
@@ -1290,17 +1431,28 @@ if(BUILD_TESTING)
             COMMAND test_avoidance_zrdds_input_integration
         )
 
-        # Both tests share the adapter's fixed DDS domain and UAV_STATE topic.
+        # These tests share the adapter's fixed DDS domain and UAV_STATE topic.
         # Serial execution prevents cross-test discovery and sample interference.
         set_tests_properties(
             zrdds_communication_integration_tests
+            zrdds_communication_health_pressure_tests
             test_system_status_monitoring_zrdds_integration
             test_avoidance_zrdds_input_integration
             PROPERTIES
             RUN_SERIAL TRUE
         )
 
+        # The communication integration test deliberately waits for the
+        # five-second Liveliness lease after force-terminating a child writer.
+        set_tests_properties(
+            zrdds_communication_integration_tests
+            zrdds_communication_health_pressure_tests
+            PROPERTIES
+            TIMEOUT 120
+        )
+
         configure_zrdds_license(zrdds_communication_integration_tests)
+        configure_zrdds_license(zrdds_communication_health_pressure_tests)
         configure_zrdds_license(test_system_status_monitoring_zrdds_integration)
         configure_zrdds_license(test_avoidance_zrdds_input_integration)
 

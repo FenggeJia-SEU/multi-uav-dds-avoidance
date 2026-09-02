@@ -85,6 +85,11 @@ namespace multi_uav
 				ICommandSink& command_sink);
 
 			bool step(const core::Velocity3D& preferred_velocity);
+			bool step(
+				const detection::ConflictDetectionReport& report,
+				const core::Velocity3D& preferred_velocity);
+			bool step(
+				const detection::ConflictDetectionReport& report);
 			bool step();
 
 		private:
