@@ -16,6 +16,7 @@
 - Deterministic kinematic simulation supports standard two/three-UAV scenarios, conservative command expiry, reproducible communication faults and a Mock Pub/Sub demo.
 - A Windows read-only UDP ingress can validate Raspberry Pi state and republish it as ZRDDS `UAV_STATE`.
 - A transport-neutral real-UAV command egress core validates velocity, identity and freshness and serializes a versioned UDP record; no command socket or flight-control output is active yet.
+- A matching transport-neutral Raspberry Pi receiver core independently validates command records and resolves missing or expired input to a conservative zero velocity.
 - Automated CTest coverage includes unit, closed-loop, communication and multi-node simulation integration tests.
 
 Real-UAV state bridge protocol and bring-up notes:
@@ -23,3 +24,6 @@ Real-UAV state bridge protocol and bring-up notes:
 
 Safety-gated command egress protocol core:
 [`docs/real_uav/RealUavUdpCommandEgress.md`](docs/real_uav/RealUavUdpCommandEgress.md).
+
+Raspberry Pi command receiver validation and watchdog core:
+[`docs/real_uav/RealUavUdpCommandReceiverCore.md`](docs/real_uav/RealUavUdpCommandReceiverCore.md).
