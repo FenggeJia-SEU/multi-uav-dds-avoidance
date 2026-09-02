@@ -52,6 +52,10 @@ The transport-neutral parser and fail-closed watchdog for these requirements
 are implemented by `RealUavUdpCommandIngress`; see
 [`RealUavUdpCommandReceiverCore.md`](RealUavUdpCommandReceiverCore.md).
 
+The transport-neutral DDS consumption and send-retry composition is
+implemented by `RealUavCommandForwarder`; see
+[`RealUavCommandForwarder.md`](RealUavCommandForwarder.md).
+
 The receiver must independently verify the configured Windows source address,
 target UAV ID, protocol version, strictly increasing timestamp, validity window,
 finite ENU velocity and aircraft-specific limits. Missing or expired datagrams
