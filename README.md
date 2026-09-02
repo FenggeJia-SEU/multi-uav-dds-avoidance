@@ -14,8 +14,12 @@
 - Transport-neutral detection, avoidance, mission orchestration and monitoring layers are implemented.
 - Mock and optional ZRDDS communication backends share the public `ICommunication` contract.
 - Deterministic kinematic simulation supports standard two/three-UAV scenarios, conservative command expiry, reproducible communication faults and a Mock Pub/Sub demo.
-- A Windows read-only UDP ingress can validate Raspberry Pi state and republish it as ZRDDS `UAV_STATE`; it has no flight-control output.
+- A Windows read-only UDP ingress can validate Raspberry Pi state and republish it as ZRDDS `UAV_STATE`.
+- A transport-neutral real-UAV command egress core validates velocity, identity and freshness and serializes a versioned UDP record; no command socket or flight-control output is active yet.
 - Automated CTest coverage includes unit, closed-loop, communication and multi-node simulation integration tests.
 
 Real-UAV state bridge protocol and bring-up notes:
 [`docs/real_uav/RealUavUdpStateBridge.md`](docs/real_uav/RealUavUdpStateBridge.md).
+
+Safety-gated command egress protocol core:
+[`docs/real_uav/RealUavUdpCommandEgress.md`](docs/real_uav/RealUavUdpCommandEgress.md).
