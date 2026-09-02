@@ -1845,16 +1845,40 @@ reader_sample_rejected=0
 
 ---
 
-## 6. 异常通信与稳定性回归
+## 6. 正式通信层异常回归
 
-本节为后续“通信异常与稳定性测试”独立 PR 的回归计划。
+`zrdds_communication_integration_tests` 现在直接通过正式
+`ZrddsCommunication` 和 `ICommunicationHealthSource` 执行下列自动回归，
+不再以原始 DDS probe 的 Listener 结果代替正式适配器结果：
 
-本 PR 已通过 zrdds_qos_probe 完成 UAV_STATE QoS 语义及相关 DDS
-状态事件的专项验证；项目正式通信层上的异常通信和长时间稳定性回归
-将在当前 QoS PR 合并 main 后，以最新 main 为基线单独执行并提交。
+| ID | 场景 | 自动检查 |
+| --- | --- | --- |
+| ABN-01 | 停止发布但进程仍存活 | `UAV_STATE`、`SYSTEM_STATUS` 的 Deadline 增量均可通过 `takeCommunicationHealth()` 取得 |
+| ABN-02 | Publisher 进程强制终止 | 测试先确认两个 Topic 的真实样本到达，再强制终止子进程；Liveliness Lease 到期后两个 Topic 均报告 `alive=false` 的状态变更 |
+| ABN-03 | Publisher 崩溃后重启 | Subscriber 和健康源保持运行，重启同一 Publisher 后重新收到两个 Topic 的样本，且两个 Topic 均报告 `alive=true` 的恢复变更 |
+| ABN-04 | 增量和生命周期清理 | `take` 清除事件增量但保留 Liveliness 当前状态；`stop` 清除完整健康快照 |
 
-因此，本节不将 QOS-01～QOS-10 的独立 probe 结果重复记为正式业务
-通信层 ABN 测试结果。
+Liveliness loss 采用事件锁存语义：`not_alive_count_change > 0` 进入
+异常状态；只有 `alive_count_change > 0` 所表示的 Writer 恢复或新 Writer
+会话才能恢复。ZRDDS 可能暂时保留旧 Writer 的 `not_alive_count`，因此
+该聚合计数不阻止已确认的新会话恢复；仅清理旧 `not_alive` 记录也不会
+被误判为恢复。
+
+测试可执行文件使用自身的 `--health-publisher` 内部角色创建独立 Publisher
+进程。该角色仅由父测试进程启动；父进程通过 Windows
+`TerminateProcess` 模拟非正常退出，并负责回收进程句柄。测试设置
+`TIMEOUT 120`，且继续与其他共享固定 Domain/Topic 的 ZRDDS 测试串行运行。
+
+单独执行：
+
+```bat
+ctest --test-dir build-zrdds -C Debug ^
+  -R "^zrdds_communication_integration_tests$" ^
+  --output-on-failure
+```
+
+QOS-01～QOS-10 仍记录原始 DDS QoS 的专项实机结果；ABN-01～ABN-04
+覆盖正式业务通信适配器，两组结果的验证层级不同，不互相替代。
 
 ---
 

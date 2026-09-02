@@ -141,6 +141,7 @@ namespace
 			application::DetectionCollisionAlertPipeline(
 				pipeline_config,
 				controller_node,
+				controller_node,
 				ingestion,
 				counting_source,
 				alert_application,

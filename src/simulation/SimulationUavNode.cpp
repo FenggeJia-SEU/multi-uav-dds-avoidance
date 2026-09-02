@@ -1,5 +1,7 @@
 ﻿#include "multi_uav/simulation/SimulationUavNode.hpp"
 
+#include "multi_uav/simulation/SimulationTiming.hpp"
+
 namespace multi_uav
 {
     namespace simulation
@@ -21,7 +23,7 @@ namespace multi_uav
 
         core::TimestampMs SimulationUavNode::stepPeriodMs()
         {
-            return 100;
+            return SimulationTiming::stepPeriodMs();
         }
 
         core::UavState SimulationUavNode::currentObservation() const

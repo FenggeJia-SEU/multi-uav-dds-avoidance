@@ -1,6 +1,6 @@
 # Multi-UAV DDS Collision Avoidance System
 
-»ùÓÚ C++¡¢ZRDDS¡¢CPA/TCPA/DCPA ºÍ ORCA µÄ¶àÎŞÈË»ú·Ö²¼Ê½³åÍ»¼ì²âÓë±ÜÕÏÏµÍ³¡£
+åŸºäº C++ã€ZRDDSã€CPA/TCPA/DCPA å’Œ ORCA çš„å¤šæ— äººæœºåˆ†å¸ƒå¼å†²çªæ£€æµ‹ä¸é¿éšœç³»ç»Ÿã€‚
 
 ## Development Environment
 
@@ -11,4 +11,7 @@
 
 ## Current Status
 
-C++ and CMake project skeleton initialized.
+- Transport-neutral detection, avoidance, mission orchestration and monitoring layers are implemented.
+- Mock and optional ZRDDS communication backends share the public `ICommunication` contract.
+- Deterministic kinematic simulation supports standard two/three-UAV scenarios, conservative command expiry, reproducible communication faults and a Mock Pub/Sub demo.
+- Automated CTest coverage includes unit, closed-loop, communication and multi-node simulation integration tests.

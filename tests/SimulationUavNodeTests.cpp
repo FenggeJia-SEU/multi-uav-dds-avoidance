@@ -654,7 +654,11 @@ namespace
         app::DetectionCollisionAlertPipelineConfig pipeline_config;
         pipeline_config.authoritative_reporter_id = 9000;
         app::DetectionCollisionAlertPipeline pipeline(
-            pipeline_config, f.transport, ingestion_service, alert_application);
+            pipeline_config,
+            f.transport,
+            f.transport.mock,
+            ingestion_service,
+            alert_application);
 
         // Mock 的本机 UAV_STATE 不回环；Pipeline 必须显式摄取 Node 的同一快照。
         const app::DetectionCollisionAlertPipelineReport pipeline_report =
@@ -698,7 +702,11 @@ namespace
         app::DetectionCollisionAlertPipelineConfig pipeline_config;
         pipeline_config.authoritative_reporter_id = 9000;
         app::DetectionCollisionAlertPipeline pipeline(
-            pipeline_config, f.transport, ingestion_service, alert_application);
+            pipeline_config,
+            f.transport,
+            f.transport.mock,
+            ingestion_service,
+            alert_application);
 
         const app::DetectionCollisionAlertPipelineReport pipeline_report =
             pipeline.step(paused_observation, detection_time_ms);

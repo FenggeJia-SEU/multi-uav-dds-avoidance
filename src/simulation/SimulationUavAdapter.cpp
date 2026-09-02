@@ -1,5 +1,7 @@
 ﻿#include "multi_uav/simulation/SimulationUavAdapter.hpp"
 
+#include "multi_uav/simulation/SimulationTiming.hpp"
+
 #include <cmath>
 #include <exception>
 
@@ -10,9 +12,6 @@ namespace multi_uav
 
 		namespace
 		{
-			// 必须与 AVOIDANCE_COMMAND 的 DDS Lifespan 保持一致。
-			const core::TimestampMs kMaxAvoidanceCommandAgeMs = 300;
-
 			bool isFiniteVelocity(const core::Velocity3D& velocity)
 			{
 				return std::isfinite(velocity.east_mps) &&
@@ -86,7 +85,8 @@ namespace multi_uav
             {
                 return false;
             }
-            return now_ms - command.timestamp_ms <= kMaxAvoidanceCommandAgeMs;
+            return now_ms - command.timestamp_ms <=
+                SimulationTiming::maxAvoidanceCommandAgeMs();
         }
 
 		bool SimulationUavAdapter::reset(const core::UavState& state)
