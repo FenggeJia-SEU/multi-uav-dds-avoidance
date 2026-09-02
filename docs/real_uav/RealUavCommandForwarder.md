@@ -47,3 +47,7 @@ flight-control output.
 A later Windows adapter may inject a real unicast UDP sink only after the
 Raspberry Pi socket receiver, source-address validation and vendor ROS 2
 control interface have been verified with propellers removed.
+
+Before that adapter is enabled, the production ZRDDS path can be observed with
+the console-only
+[`real_uav_zrdds_command_dry_run`](RealUavCommandDryRun.md) executable.

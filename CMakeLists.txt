@@ -416,6 +416,74 @@ if(ENABLE_ZRDDS)
 
     configure_zrdds_license(real_uav_udp_zrdds_bridge)
 
+    # Command-path observation with production ZRDDS input and a console-only
+    # sink. This target deliberately contains no UDP socket implementation.
+    add_executable(
+        real_uav_zrdds_command_dry_run
+        apps/real_uav_zrdds_command_dry_run.cpp
+        src/communication/ZrddsCommunication.cpp
+        dds/generated/UavState.cpp
+        dds/generated/UavStateTypeSupport.cpp
+        dds/generated/AvoidanceCommand.cpp
+        dds/generated/AvoidanceCommandTypeSupport.cpp
+        dds/generated/CollisionAlert.cpp
+        dds/generated/CollisionAlertTypeSupport.cpp
+        dds/generated/MissionCommand.cpp
+        dds/generated/MissionCommandTypeSupport.cpp
+        dds/generated/SystemStatus.cpp
+        dds/generated/SystemStatusTypeSupport.cpp
+    )
+
+    target_include_directories(
+        real_uav_zrdds_command_dry_run
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+        "${ZRDDS_CORE_INCLUDE_DIR}"
+        "${ZRDDS_CPP_INCLUDE_DIR}"
+    )
+
+    target_compile_definitions(
+        real_uav_zrdds_command_dry_run
+        PRIVATE
+        _ZRDDSCPPINTERFACE
+        _ZRDDSDLLIMPORT
+    )
+
+    if(MSVC)
+        target_compile_options(
+            real_uav_zrdds_command_dry_run
+            PRIVATE
+            /bigobj
+        )
+    endif()
+
+    target_link_libraries(
+        real_uav_zrdds_command_dry_run
+        PRIVATE
+        multi_uav_real_platform
+        debug
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+        optimized
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+    )
+
+    add_custom_command(
+        TARGET real_uav_zrdds_command_dry_run
+        POST_BUILD
+        COMMAND
+            ${CMAKE_COMMAND} -E copy_if_different
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
+            "$<TARGET_FILE_DIR:real_uav_zrdds_command_dry_run>"
+        COMMENT
+            "Copying ZRDDS runtime DLLs for command dry run"
+    )
+
+    configure_zrdds_license(real_uav_zrdds_command_dry_run)
+
     message(STATUS "ZRDDS support enabled")
     message(STATUS "ZRDDS_HOME: ${ZRDDS_HOME_DIR}")
 
@@ -428,6 +496,60 @@ include(CTest)
 
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
+
+    if(ENABLE_ZRDDS)
+        add_test(
+            NAME real_uav_zrdds_command_dry_run_help
+            COMMAND real_uav_zrdds_command_dry_run --help
+        )
+        set_tests_properties(
+            real_uav_zrdds_command_dry_run_help
+            PROPERTIES
+            PASS_REGULAR_EXPRESSION "DRY RUN ONLY"
+            TIMEOUT 10
+        )
+
+        add_test(
+            NAME real_uav_zrdds_command_dry_run_smoke
+            COMMAND real_uav_zrdds_command_dry_run
+                --uav-id 4242001
+                --max-horizontal-speed-mps 1.0
+                --max-vertical-speed-mps 1.0
+                --duration-ms 200
+        )
+        set_tests_properties(
+            real_uav_zrdds_command_dry_run_smoke
+            PROPERTIES
+            PASS_REGULAR_EXPRESSION "Dry run stopped"
+            TIMEOUT 30
+        )
+
+        add_test(
+            NAME real_uav_zrdds_command_dry_run_rejects_missing_limits
+            COMMAND real_uav_zrdds_command_dry_run --uav-id 3
+        )
+        set_tests_properties(
+            real_uav_zrdds_command_dry_run_rejects_missing_limits
+            PROPERTIES
+            WILL_FAIL TRUE
+            TIMEOUT 10
+        )
+
+        add_test(
+            NAME real_uav_zrdds_command_dry_run_rejects_unsafe_timing
+            COMMAND real_uav_zrdds_command_dry_run
+                --uav-id 3
+                --max-horizontal-speed-mps 1.0
+                --max-vertical-speed-mps 1.0
+                --max-age-ms 301
+        )
+        set_tests_properties(
+            real_uav_zrdds_command_dry_run_rejects_unsafe_timing
+            PROPERTIES
+            WILL_FAIL TRUE
+            TIMEOUT 10
+        )
+    endif()
 
     add_executable(
         real_uav_udp_state_ingress_tests
