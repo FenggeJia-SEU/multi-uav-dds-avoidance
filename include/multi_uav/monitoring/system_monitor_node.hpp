@@ -38,6 +38,7 @@ namespace multi_uav {
 			// 1. 告警以 (self_id, peer_id) 作为 Key 进行多 Pair 分离管理
 			using AlertKey = std::pair<core::UavId, core::UavId>;
 			std::map<AlertKey, core::CollisionAlert> active_alerts_;
+			std::map<AlertKey, std::uint64_t> last_alert_sequences_;
 
 			// 2. 记录是否为该 UAV 接收过碰撞告警/检测结果
 			std::unordered_set<core::UavId> uavs_with_received_alerts_;
@@ -52,8 +53,8 @@ namespace multi_uav {
 			};
 			std::unordered_map<core::UavId, CommandCache> latest_commands_;
 
-			// 避障指令新鲜度超时阈值 (2000 ms)
-			static constexpr uint64_t COMMAND_TIMEOUT_MS = 2000;
+			// 与执行链冻结语义一致：300 ms 有效，301 ms 起失效。
+			static constexpr uint64_t COMMAND_TIMEOUT_MS = 300;
 
 			// 显式定义的预测时域 (1.0 秒)
 			static constexpr double PREDICTION_HORIZON_S = 1.0;

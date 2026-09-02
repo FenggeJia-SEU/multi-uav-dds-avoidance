@@ -7,6 +7,7 @@
 
 #include "multi_uav/monitoring/system_monitor_node.hpp"
 #include "multi_uav/communication/MockCommunication.hpp"
+#include "multi_uav/communication/IMonitoringEventSource.hpp"
 
 // 定义全模式（Debug/Release）生效的断言宏
 #define ENSURE(cond) \
@@ -171,6 +172,7 @@ void testUnknownToWarningToClearToNone() {
 	core::CollisionAlert alert;
 	alert.self_id = 1;
 	alert.peer_id = 2;
+	alert.sequence_number = 1;
 	alert.active = true;
 	alert.risk_level = core::CollisionRiskLevel::WARNING;
 	alert.tcpa_s = 5.0;
@@ -184,11 +186,20 @@ void testUnknownToWarningToClearToNone() {
 	// 3. 收到 clear 告警 -> 转为 0 (NONE)
 	alert.active = false;
 	alert.risk_level = core::CollisionRiskLevel::NONE;
+	alert.sequence_number = 2;
 	monitor.processAlert(alert);
 
 	auto res3 = monitor.processStates({ state1 }, 1100);
 	ENSURE(res3.size() == 1);
 	ENSURE(res3[0].conflict == 0);
+
+	// 乱序旧告警不能在 clear 后重新激活。
+	alert.active = true;
+	alert.risk_level = core::CollisionRiskLevel::WARNING;
+	alert.sequence_number = 1;
+	monitor.processAlert(alert);
+	auto res4 = monitor.processStates({ state1 }, 1150);
+	ENSURE(res4[0].conflict == 0);
 
 	std::cout << "[PASS] Test 4: State Transition (UNKNOWN -> WARNING -> Clear -> NONE) Test Passed!\n";
 }
@@ -197,21 +208,33 @@ void testUnknownToWarningToClearToNone() {
 void testReporterCompositionLoop() {
 	using namespace multi_uav;
 
-	// 纯逻辑测试，直接测试 SystemMonitorNode，无需启动 MockCommunication 链接
+	communication::MockCommunication uav1;
+	communication::MockCommunication uav2;
+	communication::MockCommunication uav3;
+	communication::MockCommunication reporter;
+
+	ENSURE(uav1.start(1));
+	ENSURE(uav2.start(2));
+	ENSURE(uav3.start(3));
+	ENSURE(reporter.start(9000));
+
+	auto* event_source =
+		dynamic_cast<communication::IMonitoringEventSource*>(&reporter);
+	ENSURE(event_source != nullptr);
+
 	monitoring::SystemMonitorNode monitor(nullptr);
 
-	// 1. 验证告警处理
 	core::CollisionAlert alert1;
 	alert1.self_id = 1;
 	alert1.peer_id = 2;
+	alert1.sequence_number = 1;
 	alert1.active = true;
 	alert1.risk_level = core::CollisionRiskLevel::WARNING;
 	alert1.tcpa_s = 3.5;
 	alert1.dcpa_3d_m = 8.0;
 
-	monitor.processAlert(alert1);
+	ENSURE(uav1.publishCollisionAlert(alert1));
 
-	// 2. 验证指令处理与 1s 预测时域目标点推算
 	core::AvoidanceCommand cmd2;
 	cmd2.uav_id = 2;
 	cmd2.timestamp_ms = 2000;
@@ -220,16 +243,43 @@ void testReporterCompositionLoop() {
 	cmd2.desired_velocity.north_mps = 2.0;
 	cmd2.desired_velocity.up_mps = 0.0;
 
-	monitor.processAvoidanceCommand(cmd2);
+	ENSURE(uav1.publishAvoidanceCommand(cmd2));
 
-	// 3. 构造无人机状态进行融合处理
+	// Reporter 9000 不冒充目标 UAV，普通定向消费接口必须保持为空。
+	ENSURE(reporter.takeReceivedCollisionAlerts().empty());
+	core::AvoidanceCommand unexpected_command;
+	ENSURE(!reporter.takeLatestAvoidanceCommand(unexpected_command));
+
+	// 旁路观察接口必须能取得 UAV 1/2/3 的业务事件。
+	const auto observed_alerts =
+		event_source->takeObservedCollisionAlerts();
+	const auto observed_commands =
+		event_source->takeObservedAvoidanceCommands();
+	ENSURE(observed_alerts.size() == 1);
+	ENSURE(observed_alerts.front().self_id == 1);
+	ENSURE(observed_alerts.front().peer_id == 2);
+	ENSURE(observed_commands.size() == 1);
+	ENSURE(observed_commands.front().uav_id == 2);
+
+	for (const auto& alert : observed_alerts) {
+		monitor.processAlert(alert);
+	}
+	for (const auto& command : observed_commands) {
+		monitor.processAvoidanceCommand(command);
+	}
+
 	core::UavState state1, state2, state3;
 	state1.uav_id = 1; state1.timestamp_ms = 2000;
 	state2.uav_id = 2; state2.timestamp_ms = 2000;
 	state2.position.east_m = 10.0; state2.position.north_m = 10.0; state2.position.up_m = 5.0;
 	state3.uav_id = 3; state3.timestamp_ms = 2000;
+	ENSURE(uav1.publishState(state1));
+	ENSURE(uav2.publishState(state2));
+	ENSURE(uav3.publishState(state3));
 
-	auto results = monitor.processStates({ state1, state2, state3 }, 2000);
+	const auto received_states = reporter.takeReceivedStates();
+	ENSURE(received_states.size() == 3);
+	auto results = monitor.processStates(received_states, 2000);
 
 	ENSURE(results.size() == 3);
 
@@ -245,6 +295,17 @@ void testReporterCompositionLoop() {
 	// UAV 3 未收到过任何告警，保持 UNKNOWN
 	ENSURE(results[2].state.uav_id == 3);
 	ENSURE(results[2].conflict == 255);
+
+	// 与执行链一致：300 ms 仍有效，301 ms 起恢复 UNKNOWN。
+	auto at_boundary = monitor.processStates({ state2 }, 2300);
+	ENSURE(at_boundary[0].target_position.east_m == 11.0);
+	auto after_boundary = monitor.processStates({ state2 }, 2301);
+	ENSURE(after_boundary[0].target_position.east_m == -999.0);
+
+	reporter.stop();
+	uav3.stop();
+	uav2.stop();
+	uav1.stop();
 
 	std::cout << "[PASS] Test 5: Reporter Composition Loop Test Passed!\n";
 }

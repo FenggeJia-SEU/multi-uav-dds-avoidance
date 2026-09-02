@@ -9,6 +9,7 @@
 #include "multi_uav/application/SystemStatusMonitoringPipeline.hpp"
 #include "multi_uav/application/UavStateIngestionService.hpp"
 #include "multi_uav/communication/ICommunication.hpp"
+#include "multi_uav/communication/IMonitoringEventSource.hpp"
 #include "multi_uav/communication/IStateReceiveStatisticsSource.hpp"
 #include "multi_uav/communication/MockCommunication.hpp"
 
@@ -32,6 +33,7 @@ using multi_uav::application::StateReceiveStatisticsForwarder;
 using multi_uav::application::SystemStatusMonitoringPipeline;
 using multi_uav::application::UavStateIngestionService;
 using multi_uav::communication::ICommunication;
+using multi_uav::communication::IMonitoringEventSource;
 using multi_uav::communication::IStateReceiveStatisticsSource;
 using multi_uav::communication::MockCommunication;
 using multi_uav::detection::UavStateCache;
@@ -103,6 +105,15 @@ int main(int argc, char** argv)
 	}
 	StateReceiveStatisticsForwarder statistics_forwarder(*stats_source, data_collector);
 
+	auto* monitoring_event_source =
+		dynamic_cast<IMonitoringEventSource*>(communication.get());
+	if (!monitoring_event_source)
+	{
+		std::cerr << "[Main] Error: Communication backend does not implement IMonitoringEventSource." << std::endl;
+		communication->stop();
+		return 1;
+	}
+
 	// 4. 初始化 CsvLogger 与 SystemMonitorNode
 	CsvLogger csv_logger;
 	if (!csv_logger.init("system_monitoring_run.csv"))
@@ -134,14 +145,16 @@ int main(int argc, char** argv)
 			std::chrono::duration_cast<std::chrono::milliseconds>(now_wall.time_since_epoch()).count());
 
 		// A. 接入来自通信的外部碰撞告警
-		std::vector<multi_uav::core::CollisionAlert> alerts = communication->takeReceivedCollisionAlerts();
+		std::vector<multi_uav::core::CollisionAlert> alerts =
+			monitoring_event_source->takeObservedCollisionAlerts();
 		for (const auto& alert : alerts) {
 			monitor_node.processAlert(alert);
 		}
 
 		// B. 接入避障指令数据（未承载元信息时采用默认规范参数，严禁写死伪造）
-		multi_uav::core::AvoidanceCommand cmd;
-		if (communication->takeLatestAvoidanceCommand(cmd)) {
+		std::vector<multi_uav::core::AvoidanceCommand> commands =
+			monitoring_event_source->takeObservedAvoidanceCommands();
+		for (const auto& cmd : commands) {
 			monitor_node.processAvoidanceCommand(cmd);
 		}
 

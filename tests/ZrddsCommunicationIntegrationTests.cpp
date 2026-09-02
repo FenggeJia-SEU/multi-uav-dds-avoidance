@@ -14,6 +14,7 @@
 
 #include "multi_uav/communication/ZrddsCommunication.hpp"
 #include "multi_uav/communication/ICommunicationHealthSource.hpp"
+#include "multi_uav/communication/IMonitoringEventSource.hpp"
 #include "multi_uav/core/Types.hpp"
 
 namespace
@@ -24,6 +25,7 @@ namespace
 	using multi_uav::communication::CommunicationHealthSnapshot;
 	using multi_uav::communication::CommunicationTopic;
 	using multi_uav::communication::ICommunicationHealthSource;
+	using multi_uav::communication::IMonitoringEventSource;
 	using multi_uav::core::UavState;
 	using multi_uav::core::AvoidanceCommand;
 	using multi_uav::core::CollisionAlert;
@@ -424,6 +426,51 @@ namespace
 			{
 				return true;
 			}
+		}
+
+		return false;
+	}
+
+	bool waitForObservedCollisionAlert(
+		IMonitoringEventSource& source,
+		const CollisionAlert& expected)
+	{
+		for (int attempt = 0; attempt < 50; ++attempt)
+		{
+			const std::vector<CollisionAlert> observed =
+				source.takeObservedCollisionAlerts();
+
+			if (containsCollisionAlert(observed, expected))
+			{
+				return true;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+		}
+
+		return false;
+	}
+
+	bool waitForObservedAvoidanceCommand(
+		IMonitoringEventSource& source,
+		const AvoidanceCommand& expected)
+	{
+		for (int attempt = 0; attempt < 50; ++attempt)
+		{
+			const std::vector<AvoidanceCommand> observed =
+				source.takeObservedAvoidanceCommands();
+
+			for (const AvoidanceCommand& command : observed)
+			{
+				if (sameAvoidanceCommand(command, expected))
+				{
+					return true;
+				}
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
 		}
 
 		return false;
@@ -2035,6 +2082,14 @@ int main(int argc, char** argv)
 			"UAV 1001 did not receive COLLISION_ALERT");
 	}
 
+	if (!waitForObservedCollisionAlert(uav2, collision_alert))
+	{
+		uav1.stop();
+		uav2.stop();
+		return fail(
+			"monitoring path did not observe COLLISION_ALERT for UAV 1001");
+	}
+
 	// UAV 1002 不是该告警的 self_id，不应将其加入本地缓存。
 	if (!uav2.takeReceivedCollisionAlerts().empty())
 	{
@@ -2133,6 +2188,14 @@ int main(int argc, char** argv)
 		uav2.stop();
 		return fail(
 			"UAV 1002 did not receive AVOIDANCE_COMMAND");
+	}
+
+	if (!waitForObservedAvoidanceCommand(uav1, command_to_uav2))
+	{
+		uav1.stop();
+		uav2.stop();
+		return fail(
+			"monitoring path did not observe AVOIDANCE_COMMAND for UAV 1002");
 	}
 
 	// UAV 1001 不是目标节点，不应接收到发给 UAV 1002 的指令。

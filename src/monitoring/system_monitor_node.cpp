@@ -9,6 +9,27 @@ namespace multi_uav {
 
 		void SystemMonitorNode::processAlert(const core::CollisionAlert& alert) {
 			AlertKey key = { alert.self_id, alert.peer_id };
+			const bool valid_risk_level =
+				alert.risk_level == core::CollisionRiskLevel::NONE ||
+				alert.risk_level == core::CollisionRiskLevel::WARNING ||
+				alert.risk_level == core::CollisionRiskLevel::CRITICAL;
+
+			if (alert.self_id == 0 || alert.peer_id == 0 ||
+				alert.self_id == alert.peer_id || !valid_risk_level ||
+				(alert.active &&
+					alert.risk_level == core::CollisionRiskLevel::NONE) ||
+				(!alert.active &&
+					alert.risk_level != core::CollisionRiskLevel::NONE)) {
+				return;
+			}
+
+			auto last_sequence = last_alert_sequences_.find(key);
+			if (last_sequence != last_alert_sequences_.end() &&
+				alert.sequence_number <= last_sequence->second) {
+				return;
+			}
+			last_alert_sequences_[key] = alert.sequence_number;
+
 			// 标记该 self_id 已经明确收到过检测/告警推送
 			uavs_with_received_alerts_.insert(alert.self_id);
 
@@ -22,6 +43,16 @@ namespace multi_uav {
 		}
 
 		void SystemMonitorNode::processAvoidanceCommand(const core::AvoidanceCommand& command, const std::string& planner_name, uint8_t mode, double compute_time_ms) {
+			if (command.uav_id == 0) {
+				return;
+			}
+
+			auto existing = latest_commands_.find(command.uav_id);
+			if (existing != latest_commands_.end() &&
+				command.timestamp_ms <= existing->second.command.timestamp_ms) {
+				return;
+			}
+
 			CommandCache cache;
 			cache.command = command;
 			cache.planner = planner_name;

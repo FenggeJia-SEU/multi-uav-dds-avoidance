@@ -71,7 +71,10 @@ def main():
     btn_speed = Button(ax_speed, 'Speed 2x')
 
     ax_slider = plt.axes([0.3, 0.05, 0.55, 0.03])
-    slider = Slider(ax_slider, 'Time', 0, len(timestamps) - 1, valinit=0, valfmt='%d')
+    slider_max = max(len(timestamps) - 1, 1)
+    slider = Slider(ax_slider, 'Time', 0, slider_max, valinit=0, valfmt='%d')
+    if len(timestamps) == 1:
+        slider.set_active(False)
 
     ax_check = plt.axes([0.02, 0.4, 0.12, 0.25])
     labels = [f'UAV-{uid}' for uid in uav_ids]
@@ -86,23 +89,23 @@ def main():
         for i, uav_id in enumerate(uav_ids):
             if not uav_visible[uav_id]:
                 continue
-                
+
             uav_data = current_df[current_df['uav_id'] == uav_id]
             if uav_data.empty:
                 continue
 
             color = colors[i % len(colors)]
-            
+
             # 轨迹绘制
-            ax.plot(uav_data[x_col], uav_data[y_col], uav_data[z_col], 
+            ax.plot(uav_data[x_col], uav_data[y_col], uav_data[z_col],
                     label=f'UAV-{uav_id}', color=color, linewidth=2)
-            
+
             # 起点与当前位置
-            ax.scatter(uav_data[x_col].iloc[0], uav_data[y_col].iloc[0], uav_data[z_col].iloc[0], 
+            ax.scatter(uav_data[x_col].iloc[0], uav_data[y_col].iloc[0], uav_data[z_col].iloc[0],
                        color=color, marker='o', s=60, label=f'UAV-{uav_id} Start' if i==0 else "")
-            
+
             curr_row = uav_data.iloc[-1]
-            ax.scatter(curr_row[x_col], curr_row[y_col], curr_row[z_col], 
+            ax.scatter(curr_row[x_col], curr_row[y_col], curr_row[z_col],
                        color=color, marker='^', s=80)
 
             # 收集状态指标
@@ -114,9 +117,13 @@ def main():
 
         # 5. 冲突高亮渲染 (核心修复：严格匹配已定义的告警等级 1: WARNING, 2: CRITICAL，防止 255 UNKNOWN 误判)
         if 'conflict' in df.columns:
-            conflict_df = current_df[current_df['conflict'].isin([1, 2])]
+            visible_ids = [uid for uid in uav_ids if uav_visible[uid]]
+            conflict_df = current_df[
+                current_df['uav_id'].isin(visible_ids) &
+                current_df['conflict'].isin([1, 2])
+            ]
             if not conflict_df.empty:
-                ax.scatter(conflict_df[x_col], conflict_df[y_col], conflict_df[z_col], 
+                ax.scatter(conflict_df[x_col], conflict_df[y_col], conflict_df[z_col],
                            color='red', marker='X', s=100, label='Conflict / Alert Point')
 
         ax.set_title(f"Multi-UAV 3D Flight Trajectory & Conflict Replay (Time: {current_time} ms)")
@@ -126,8 +133,7 @@ def main():
         ax.legend(loc='upper right')
         plt.grid(True)
 
-        if info_lines:
-            fig.suptitle("\n".join(info_lines), fontsize=9, x=0.5, y=0.96)
+        fig.suptitle("\n".join(info_lines), fontsize=9, x=0.5, y=0.96)
 
         fig.canvas.draw_idle()
 
@@ -148,7 +154,7 @@ def main():
             btn_speed.label.set_text('Speed 2x')
 
     def on_slider_change(val):
-        state['current_idx'] = int(val)
+        state['current_idx'] = min(int(val), len(timestamps) - 1)
         update_plot(state['current_idx'])
 
     def on_checkbox_click(label):
