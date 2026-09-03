@@ -29,13 +29,17 @@
   airspace view with fleet health, conflict alerts, metrics and local history.
 
 Visualization data gateway and browser-facing contract:
-[`docs/visualization/VisualizationGateway.md`](docs/visualization/VisualizationGateway.md).
+[docs/visualization/VisualizationGateway.md](docs/visualization/VisualizationGateway.md).
 
 3D visualization dashboard setup and operator guide:
-[`docs/visualization/VisualizationDashboard.md`](docs/visualization/VisualizationDashboard.md).
+[docs/visualization/VisualizationDashboard.md](docs/visualization/VisualizationDashboard.md).
+
 
 Real-UAV state bridge protocol and bring-up notes:
 [`docs/real_uav/RealUavUdpStateBridge.md`](docs/real_uav/RealUavUdpStateBridge.md).
+
+PR7 Raspberry Pi ROS 2 state uplink:
+[`docs/real_uav/Ros2UdpStateUplink.md`](docs/real_uav/Ros2UdpStateUplink.md).
 
 Safety-gated command egress protocol core:
 [`docs/real_uav/RealUavUdpCommandEgress.md`](docs/real_uav/RealUavUdpCommandEgress.md).
