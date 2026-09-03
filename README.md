@@ -21,6 +21,12 @@
 - A Windows ZRDDS dry-run observer exercises the real command path and prints would-be UDP records without opening a socket.
 - A Raspberry Pi/POSIX dry-run receiver validates real UDP source addresses, command records and watchdog expiry without producing flight-control output.
 - Automated CTest coverage includes unit, closed-loop, communication and multi-node simulation integration tests.
+- A loopback-only, read-only visualization gateway exposes one frozen JSON
+  schema over HTTP/WebSocket and supports live ZRDDS, CSV replay and a
+  deterministic demo source.
+
+Visualization data gateway and browser-facing contract:
+[`docs/visualization/VisualizationGateway.md`](docs/visualization/VisualizationGateway.md).
 
 Real-UAV state bridge protocol and bring-up notes:
 [`docs/real_uav/RealUavUdpStateBridge.md`](docs/real_uav/RealUavUdpStateBridge.md).

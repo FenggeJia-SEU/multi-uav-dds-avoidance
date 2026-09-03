@@ -1,0 +1,68 @@
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "multi_uav/core/Types.hpp"
+
+namespace multi_uav
+{
+namespace visualization
+{
+
+enum class VisualizationDataMode
+{
+    LIVE,
+    REPLAY,
+    DEMO
+};
+
+struct SafetyEnvelope
+{
+    bool configured = false;
+    double horizontal_m = 0.0;
+    double vertical_m = 0.0;
+    std::string source = "NOT_CONFIGURED";
+};
+
+/**
+ * Read-only projection of DDS monitoring data for the browser gateway.
+ *
+ * The store owns no DDS writer and exposes no control operation. Updates are
+ * keyed so each snapshot contains at most one current record per entity.
+ */
+class VisualizationSnapshotStore
+{
+public:
+    void updateStates(const std::vector<core::UavState>& states);
+    void updateAlerts(const std::vector<core::CollisionAlert>& alerts);
+    void updateCommands(const std::vector<core::AvoidanceCommand>& commands);
+    void updateSystemStatuses(const std::vector<core::SystemStatus>& statuses);
+
+    void setSafetyEnvelope(const SafetyEnvelope& envelope);
+
+    std::string toJson(
+        core::TimestampMs now_ms,
+        VisualizationDataMode mode,
+        core::TimestampMs stale_after_ms) const;
+
+private:
+    using AlertKey = std::pair<core::UavId, core::UavId>;
+
+    mutable std::mutex mutex_;
+    std::map<core::UavId, core::UavState> states_;
+    std::map<AlertKey, core::CollisionAlert> alerts_;
+    std::map<AlertKey, std::uint64_t> alert_sequences_;
+    std::map<core::UavId, core::AvoidanceCommand> commands_;
+    std::map<std::uint32_t, core::SystemStatus> system_statuses_;
+    SafetyEnvelope safety_envelope_;
+};
+
+const char* visualizationDataModeName(VisualizationDataMode mode);
+
+} // namespace visualization
+} // namespace multi_uav

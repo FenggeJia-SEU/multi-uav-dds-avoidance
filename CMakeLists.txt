@@ -125,6 +125,20 @@ add_library(
     src/monitoring/system_monitor_node.cpp
 )
 
+# Transport-neutral, read-only JSON projection used by the visualization
+# gateway. The library has no HTTP, Python or DDS SDK dependency.
+add_library(
+    multi_uav_visualization
+    STATIC
+    src/visualization/VisualizationSnapshot.cpp
+)
+
+target_include_directories(
+    multi_uav_visualization
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
 target_include_directories(
     multi_uav_monitoring
     PUBLIC
@@ -385,6 +399,70 @@ if(ENABLE_ZRDDS)
 
     configure_zrdds_license(multi_uav_dds)
 
+    # Read-only DDS-to-NDJSON feed consumed by visualization/gateway.py.
+    # It observes the four display topics and owns no control writer path.
+    add_executable(
+        visualization_dds_feed
+        apps/visualization_dds_feed.cpp
+        src/communication/ZrddsCommunication.cpp
+        dds/generated/UavState.cpp
+        dds/generated/UavStateTypeSupport.cpp
+        dds/generated/AvoidanceCommand.cpp
+        dds/generated/AvoidanceCommandTypeSupport.cpp
+        dds/generated/CollisionAlert.cpp
+        dds/generated/CollisionAlertTypeSupport.cpp
+        dds/generated/MissionCommand.cpp
+        dds/generated/MissionCommandTypeSupport.cpp
+        dds/generated/SystemStatus.cpp
+        dds/generated/SystemStatusTypeSupport.cpp
+    )
+
+    target_include_directories(
+        visualization_dds_feed
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+        "${ZRDDS_CORE_INCLUDE_DIR}"
+        "${ZRDDS_CPP_INCLUDE_DIR}"
+    )
+
+    target_compile_definitions(
+        visualization_dds_feed
+        PRIVATE
+        _ZRDDSCPPINTERFACE
+        _ZRDDSDLLIMPORT
+    )
+
+    if(MSVC)
+        target_compile_options(visualization_dds_feed PRIVATE /bigobj)
+    endif()
+
+    target_link_libraries(
+        visualization_dds_feed
+        PRIVATE
+        multi_uav_visualization
+        debug
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+        optimized
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+    )
+
+    add_custom_command(
+        TARGET visualization_dds_feed
+        POST_BUILD
+        COMMAND
+            ${CMAKE_COMMAND} -E copy_if_different
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
+            "$<TARGET_FILE_DIR:visualization_dds_feed>"
+        COMMENT
+            "Copying ZRDDS runtime DLLs for visualization feed"
+    )
+
+    configure_zrdds_license(visualization_dds_feed)
+
     # Read-only real UAV UDP state ingress. One process represents one UAV and
     # republishes only validated state through the existing ZRDDS adapter.
     add_executable(
@@ -594,6 +672,51 @@ include(CTest)
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
 
+    add_executable(
+        visualization_snapshot_tests
+        tests/VisualizationSnapshotTests.cpp
+    )
+
+    target_link_libraries(
+        visualization_snapshot_tests
+        PRIVATE
+        multi_uav_visualization
+    )
+
+    add_test(
+        NAME visualization_snapshot_tests
+        COMMAND visualization_snapshot_tests
+    )
+
+    find_package(PythonInterp 3 QUIET)
+    if(PYTHONINTERP_FOUND)
+        add_test(
+            NAME visualization_gateway_tests
+            COMMAND
+                "${PYTHON_EXECUTABLE}" -m unittest discover
+                -s "${CMAKE_CURRENT_SOURCE_DIR}/visualization/tests"
+                -p "test_gateway.py"
+        )
+
+        add_test(
+            NAME visualization_gateway_demo_smoke
+            COMMAND
+                "${PYTHON_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/visualization/gateway.py"
+                --once
+                demo
+        )
+        set_tests_properties(
+            visualization_gateway_demo_smoke
+            PROPERTIES
+            PASS_REGULAR_EXPRESSION
+                "\\\"schema_version\\\":\\\"1.0\\\".*\\\"data_mode\\\":\\\"DEMO\\\""
+        )
+    else()
+        message(WARNING
+            "Python 3 was not found; visualization gateway tests are skipped.")
+    endif()
+
     if(ENABLE_ZRDDS)
         add_test(
             NAME real_uav_avoidance_node_help
@@ -629,6 +752,17 @@ if(BUILD_TESTING)
             real_uav_avoidance_node_rejects_planning_below_floor
             PROPERTIES
             WILL_FAIL TRUE
+            TIMEOUT 10
+        )
+
+        add_test(
+            NAME visualization_dds_feed_help
+            COMMAND visualization_dds_feed --help
+        )
+        set_tests_properties(
+            visualization_dds_feed_help
+            PROPERTIES
+            PASS_REGULAR_EXPRESSION "Read-only ZRDDS feed"
             TIMEOUT 10
         )
 
