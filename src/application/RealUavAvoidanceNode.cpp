@@ -199,6 +199,25 @@ namespace multi_uav
 				return result;
 			}
 
+			// Once a peer has been observed, losing a usable state for that peer
+			// must not be hidden by a stream of newly timestamped pass-through
+			// commands. Such commands would continuously refresh the downstream
+			// watchdog while planning without the missing aircraft. Publish an
+			// explicit zero-velocity command instead. The active flag remains
+			// semantic metadata; the velocity vector is authoritative end to end.
+			if (!result.detection.stale_peer_ids.empty() ||
+				!result.detection.future_peer_ids.empty())
+			{
+				result.command.uav_id = config_.target_uav_id;
+				result.command.timestamp_ms = now_ms;
+				result.command.active = false;
+				result.command_published =
+					communication_.publishAvoidanceCommand(result.command);
+				result.conservative_stop_published =
+					result.command_published;
+				return result;
+			}
+
 			std::vector<avoidance::NeighborAvoidanceInput> neighbors;
 			neighbors.reserve(result.detection.peer_evaluations.size());
 			for (const detection::PeerConflictEvaluation& evaluation :

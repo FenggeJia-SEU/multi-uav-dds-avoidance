@@ -290,6 +290,15 @@ int main(int argc, char** argv)
 					<< report.largest_effective_planning_distance_m
 					<< std::endl;
 			}
+			else if (report.command_published &&
+				report.conservative_stop_published)
+			{
+				std::cout << "[COMMAND] uav_id=" << report.command.uav_id
+					<< " timestamp_ms=" << report.command.timestamp_ms
+					<< " active=0 velocity_enu_mps=(0,0,0)"
+					<< " reason=unusable_peer_state"
+					<< std::endl;
+			}
 
 			const std::chrono::milliseconds elapsed =
 				std::chrono::duration_cast<std::chrono::milliseconds>(

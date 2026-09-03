@@ -45,6 +45,7 @@ namespace multi_uav
 			bool state_deadline_degraded = false;
 			bool state_liveliness_lost = false;
 			bool planning_succeeded = false;
+			bool conservative_stop_published = false;
 			bool command_published = false;
 			core::AvoidanceCommand command;
 			double largest_effective_planning_distance_m = 0.0;

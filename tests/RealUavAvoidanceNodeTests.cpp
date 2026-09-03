@@ -278,6 +278,38 @@ namespace
 			"state older than 300 ms cannot produce a command") && ok;
 		return ok;
 	}
+
+	bool testExpiredPeerPublishesConservativeStop()
+	{
+		Fixture fixture;
+		bool ok = check(fixture.start(), "start stale-peer fixture");
+		ok = check(fixture.publishPair(50000, 0.0),
+			"publish initial peer state") && ok;
+		ok = check(fixture.self.publishState(makeState(
+			kSelfId, 50301, -4.698, 0.0, 1.0)),
+			"keep only self state fresh") && ok;
+
+		const application::RealUavAvoidanceStepReport report =
+			fixture.node.step(50301);
+		core::AvoidanceCommand received;
+		ok = check(report.detection.has_aligned_self_state &&
+			report.detection.stale_peer_ids.size() == 1 &&
+			report.detection.stale_peer_ids[0] == kPeerId,
+			"stale peer is retained in the safety decision") && ok;
+		ok = check(!report.planning_succeeded &&
+			report.conservative_stop_published && report.command_published &&
+			!report.command.active && report.command.uav_id == kSelfId &&
+			nearlyEqual(report.command.desired_velocity.east_mps, 0.0) &&
+			nearlyEqual(report.command.desired_velocity.north_mps, 0.0) &&
+			nearlyEqual(report.command.desired_velocity.up_mps, 0.0) &&
+			fixture.self.takeLatestAvoidanceCommand(received) &&
+			!received.active &&
+			nearlyEqual(received.desired_velocity.east_mps, 0.0) &&
+			nearlyEqual(received.desired_velocity.north_mps, 0.0) &&
+			nearlyEqual(received.desired_velocity.up_mps, 0.0),
+			"stale peer produces an explicit DDS zero-velocity command") && ok;
+		return ok;
+	}
 }
 
 int main()
@@ -288,6 +320,7 @@ int main()
 	ok = testCpaWarningBoundaryAndDdsCommand() && ok;
 	ok = testFreshnessAndCommunicationExpansion() && ok;
 	ok = testExpiredSelfSuppressesCommand() && ok;
+	ok = testExpiredPeerPublishesConservativeStop() && ok;
 	if (!ok)
 	{
 		return EXIT_FAILURE;

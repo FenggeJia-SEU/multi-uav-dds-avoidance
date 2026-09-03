@@ -39,6 +39,10 @@ State age increases the Delay-aware ORCA radius continuously. A DDS
 Liveliness loss applies the configured stale margin while usable states remain
 inside the 300 ms cache boundary. These signals can only increase the effective
 distance; the result is clamped to the configured `[minimum, maximum]` range.
+If an already observed peer state becomes stale or has a future timestamp while
+the target UAV state remains usable, the node publishes an explicit inactive
+zero-velocity command. It never refreshes the downstream watchdog with a
+pass-through flight velocity while planning without that peer.
 
 These values are applied only by `RealUavAvoidanceNode`. The existing
 `CpaConflictConfig` and `DelayAwareOrcaConfig` experiment defaults are not
@@ -86,8 +90,8 @@ ZRDDS starts.
 ## Tests
 
 The Mock test covers the exact 1.5 m CPA boundary, the 1.0 m floor, unsafe
-configuration rejection, state expiration, Deadline/Liveliness expansion and
-`AVOIDANCE_COMMAND` publication.
+configuration rejection, self-state expiration, stale-peer conservative stop,
+Deadline/Liveliness expansion and `AVOIDANCE_COMMAND` publication.
 
 The ZRDDS integration test uses production readers and writers for the complete
 state-to-command path:
