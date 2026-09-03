@@ -80,6 +80,7 @@ add_library(
     src/application/DetectionReportSource.cpp
     src/application/MissionCommandApplication.cpp
     src/application/PreferredVelocitySource.cpp
+    src/application/RealUavAvoidanceNode.cpp
     src/application/StateReceiveStatisticsForwarder.cpp
     src/application/SystemStatusMonitoringPipeline.cpp
     src/application/UavStateIngestionService.cpp
@@ -595,6 +596,69 @@ if(ENABLE_ZRDDS)
 
     configure_zrdds_license(real_uav_zrdds_command_dry_run)
 
+    # PR8 Windows real-UAV detection and avoidance node. It consumes UAV_STATE
+    # and publishes DDS AVOIDANCE_COMMAND only; it contains no UDP or ROS 2 I/O.
+    add_executable(
+        real_uav_avoidance_node
+        apps/real_uav_avoidance_node.cpp
+        src/communication/ZrddsCommunication.cpp
+        dds/generated/UavState.cpp
+        dds/generated/UavStateTypeSupport.cpp
+        dds/generated/AvoidanceCommand.cpp
+        dds/generated/AvoidanceCommandTypeSupport.cpp
+        dds/generated/CollisionAlert.cpp
+        dds/generated/CollisionAlertTypeSupport.cpp
+        dds/generated/MissionCommand.cpp
+        dds/generated/MissionCommandTypeSupport.cpp
+        dds/generated/SystemStatus.cpp
+        dds/generated/SystemStatusTypeSupport.cpp
+    )
+
+    target_include_directories(
+        real_uav_avoidance_node
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+        "${ZRDDS_CORE_INCLUDE_DIR}"
+        "${ZRDDS_CPP_INCLUDE_DIR}"
+    )
+
+    target_compile_definitions(
+        real_uav_avoidance_node
+        PRIVATE
+        _ZRDDSCPPINTERFACE
+        _ZRDDSDLLIMPORT
+    )
+
+    if(MSVC)
+        target_compile_options(real_uav_avoidance_node PRIVATE /bigobj)
+    endif()
+
+    target_link_libraries(
+        real_uav_avoidance_node
+        PRIVATE
+        multi_uav_application
+        debug
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+        optimized
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+    )
+
+    add_custom_command(
+        TARGET real_uav_avoidance_node
+        POST_BUILD
+        COMMAND
+            ${CMAKE_COMMAND} -E copy_if_different
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
+            "$<TARGET_FILE_DIR:real_uav_avoidance_node>"
+        COMMENT "Copying ZRDDS runtime DLLs for real-UAV avoidance node"
+    )
+
+    configure_zrdds_license(real_uav_avoidance_node)
+
     message(STATUS "ZRDDS support enabled")
     message(STATUS "ZRDDS_HOME: ${ZRDDS_HOME_DIR}")
 
@@ -654,6 +718,43 @@ if(BUILD_TESTING)
     endif()
 
     if(ENABLE_ZRDDS)
+        add_test(
+            NAME real_uav_avoidance_node_help
+            COMMAND real_uav_avoidance_node --help
+        )
+        set_tests_properties(
+            real_uav_avoidance_node_help
+            PROPERTIES
+            PASS_REGULAR_EXPRESSION "DDS AVOIDANCE_COMMAND output only"
+            TIMEOUT 10
+        )
+
+        add_test(
+            NAME real_uav_avoidance_node_rejects_warning_below_floor
+            COMMAND real_uav_avoidance_node
+                --uav-id 3
+                --horizontal-warning-m 1.499
+        )
+        set_tests_properties(
+            real_uav_avoidance_node_rejects_warning_below_floor
+            PROPERTIES
+            WILL_FAIL TRUE
+            TIMEOUT 10
+        )
+
+        add_test(
+            NAME real_uav_avoidance_node_rejects_planning_below_floor
+            COMMAND real_uav_avoidance_node
+                --uav-id 3
+                --minimum-planning-distance-m 0.999
+        )
+        set_tests_properties(
+            real_uav_avoidance_node_rejects_planning_below_floor
+            PROPERTIES
+            WILL_FAIL TRUE
+            TIMEOUT 10
+        )
+
         add_test(
             NAME visualization_dds_feed_help
             COMMAND visualization_dds_feed --help
@@ -842,6 +943,24 @@ if(BUILD_TESTING)
             TIMEOUT 10
         )
     endif()
+
+    add_executable(
+        real_uav_avoidance_node_tests
+        tests/RealUavAvoidanceNodeTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        real_uav_avoidance_node_tests
+        PRIVATE
+        multi_uav_application
+        Threads::Threads
+    )
+
+    add_test(
+        NAME real_uav_avoidance_node_tests
+        COMMAND real_uav_avoidance_node_tests
+    )
 
     # 系统健康指标汇总、等级策略和 1 Hz 发布周期的纯逻辑测试。
     add_executable(
@@ -1980,6 +2099,69 @@ if(BUILD_TESTING)
             COMMAND detection_avoidance_command_simulation_zrdds_integration_tests
         )
 
+        add_executable(
+            real_uav_avoidance_node_zrdds_integration_tests
+            tests/RealUavAvoidanceNodeZrddsIntegrationTests.cpp
+            src/communication/ZrddsCommunication.cpp
+            dds/generated/UavState.cpp
+            dds/generated/UavStateTypeSupport.cpp
+            dds/generated/AvoidanceCommand.cpp
+            dds/generated/AvoidanceCommandTypeSupport.cpp
+            dds/generated/CollisionAlert.cpp
+            dds/generated/CollisionAlertTypeSupport.cpp
+            dds/generated/MissionCommand.cpp
+            dds/generated/MissionCommandTypeSupport.cpp
+            dds/generated/SystemStatus.cpp
+            dds/generated/SystemStatusTypeSupport.cpp
+        )
+
+        target_include_directories(
+            real_uav_avoidance_node_zrdds_integration_tests
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+            "${ZRDDS_CORE_INCLUDE_DIR}"
+            "${ZRDDS_CPP_INCLUDE_DIR}"
+        )
+
+        target_compile_definitions(
+            real_uav_avoidance_node_zrdds_integration_tests
+            PRIVATE
+            _ZRDDSCPPINTERFACE
+            _ZRDDSDLLIMPORT
+        )
+
+        if(MSVC)
+            target_compile_options(
+                real_uav_avoidance_node_zrdds_integration_tests
+                PRIVATE
+                /bigobj
+            )
+        endif()
+
+        target_link_libraries(
+            real_uav_avoidance_node_zrdds_integration_tests
+            PRIVATE
+            multi_uav_application
+            Threads::Threads
+            debug
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+            optimized
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+        )
+
+        add_test(
+            NAME real_uav_avoidance_node_zrdds_integration_tests
+            COMMAND real_uav_avoidance_node_zrdds_integration_tests
+        )
+        set_tests_properties(
+            real_uav_avoidance_node_zrdds_integration_tests
+            PROPERTIES
+            WORKING_DIRECTORY
+                "$<TARGET_FILE_DIR:real_uav_avoidance_node_zrdds_integration_tests>"
+            TIMEOUT 60
+        )
+
         # These tests share the adapter's fixed DDS domain and UAV_STATE topic.
         # Serial execution prevents cross-test discovery and sample interference.
         set_tests_properties(
@@ -1988,6 +2170,7 @@ if(BUILD_TESTING)
             test_system_status_monitoring_zrdds_integration
             test_avoidance_zrdds_input_integration
             detection_avoidance_command_simulation_zrdds_integration_tests
+            real_uav_avoidance_node_zrdds_integration_tests
             PROPERTIES
             RUN_SERIAL TRUE
         )
@@ -2007,6 +2190,8 @@ if(BUILD_TESTING)
         configure_zrdds_license(test_avoidance_zrdds_input_integration)
         configure_zrdds_license(
             detection_avoidance_command_simulation_zrdds_integration_tests)
+        configure_zrdds_license(
+            real_uav_avoidance_node_zrdds_integration_tests)
 
     endif()
 

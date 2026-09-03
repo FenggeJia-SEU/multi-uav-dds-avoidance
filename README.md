@@ -45,3 +45,6 @@ Windows ZRDDS command dry-run procedure:
 
 Raspberry Pi UDP command receiver dry-run procedure:
 [`docs/real_uav/RealUavUdpCommandReceiverDryRun.md`](docs/real_uav/RealUavUdpCommandReceiverDryRun.md).
+
+Windows PR8 real-UAV CPA and Delay-aware ORCA node:
+[`docs/real_uav/RealUavAvoidanceNode.md`](docs/real_uav/RealUavAvoidanceNode.md).
