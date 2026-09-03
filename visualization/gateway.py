@@ -201,10 +201,24 @@ class DemoSource(SourceThread):
     def make_snapshot(self, tick):
         elapsed_s = tick * self.interval_s
         timestamp = self.started_ms + int(elapsed_s * 1000)
+        # Keep the service-discovery demo bounded and continuous. It approaches
+        # conflict, separates, and repeats every 20 seconds instead of flying
+        # indefinitely out of any useful visualization volume.
+        cycle_s = 20.0
+        angle = 2.0 * math.pi * (elapsed_s / cycle_s)
+        progress = 0.5 - 0.5 * math.cos(angle)
+        progress_rate = (math.pi / cycle_s) * math.sin(angle)
+        horizontal_travel = 7.6 * progress
+        horizontal_speed = 7.6 * progress_rate
+        north_travel = 3.0 * progress
+        north_speed = 3.0 * progress_rate
         positions = (
-            (1, -8.0 + 1.2 * elapsed_s, 0.0, 5.0, 1.2, 0.0, 0.0),
-            (2, 8.0 - 1.2 * elapsed_s, 0.0, 5.0, -1.2, 0.0, 0.0),
-            (3, 0.0, -6.0 + 0.6 * elapsed_s, 7.0, 0.0, 0.6, 0.0),
+            (1, -8.0 + horizontal_travel, 0.0, 5.0,
+             horizontal_speed, 0.0, 0.0),
+            (2, 8.0 - horizontal_travel, 0.0, 5.0,
+             -horizontal_speed, 0.0, 0.0),
+            (3, 0.0, -6.0 + north_travel, 7.0,
+             0.0, north_speed, 0.0),
         )
         uavs = []
         for uav_id, east, north, up, ve, vn, vu in positions:

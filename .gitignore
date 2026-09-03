@@ -25,6 +25,11 @@ __pycache__/
 *.pyc
 .venv/
 
+# Visualization dashboard
+visualization/dashboard/node_modules/
+visualization/dashboard/dist/
+visualization/dashboard/*.tsbuildinfo
+
 /out/
 
 # ZRDDS Licence File
