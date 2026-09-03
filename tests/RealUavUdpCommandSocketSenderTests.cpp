@@ -152,6 +152,18 @@ AvoidanceCommand commandAt(UavId uav_id, TimestampMs timestamp_ms)
 	return command;
 }
 
+void testSenderOwnsWinsockLifecycle()
+{
+	RealUavUdpCommandSocketSender sender(validConfig(9));
+	require(sender.start(),
+		"sender starts without an externally initialized Winsock session");
+	require(sender.isStarted(), "sender owns a live socket");
+	require(sender.sendDatagram("x", 1),
+		"connected UDP send succeeds without an external Winsock session");
+	sender.stop();
+	require(!sender.isStarted(), "owned Winsock session stops cleanly");
+}
+
 void testRejectsUnsafeConfiguration()
 {
 	const RealUavUdpCommandSocketSenderConfig base = validConfig(16003);
@@ -267,6 +279,7 @@ void testEgressValidationAndRetryWithRealSocket()
 
 int main()
 {
+	testSenderOwnsWinsockLifecycle();
 	WinsockSession winsock;
 	testRejectsUnsafeConfiguration();
 	testFixedDestinationAndLifecycle();

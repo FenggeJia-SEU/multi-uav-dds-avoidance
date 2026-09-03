@@ -71,6 +71,15 @@ bool RealUavUdpCommandSocketSender::start()
 		return false;
 	}
 
+	WSADATA winsock_data = {};
+	const int startup_result = WSAStartup(MAKEWORD(2, 2), &winsock_data);
+	if (startup_result != 0)
+	{
+		impl_->last_socket_error = startup_result;
+		return false;
+	}
+	impl_->winsock_started = true;
+
 	in_addr source_address = {};
 	in_addr destination_address = {};
 	if (InetPtonA(AF_INET, config_.source_ipv4.c_str(), &source_address) != 1 ||
@@ -82,17 +91,9 @@ bool RealUavUdpCommandSocketSender::start()
 		!isAllowedUnicastAddress(destination_address))
 	{
 		impl_->last_socket_error = WSAEINVAL;
+		closeSocket();
 		return false;
 	}
-
-	WSADATA winsock_data = {};
-	const int startup_result = WSAStartup(MAKEWORD(2, 2), &winsock_data);
-	if (startup_result != 0)
-	{
-		impl_->last_socket_error = startup_result;
-		return false;
-	}
-	impl_->winsock_started = true;
 
 	const SOCKET socket_handle = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
 	if (socket_handle == INVALID_SOCKET)

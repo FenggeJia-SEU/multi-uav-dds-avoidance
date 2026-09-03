@@ -2403,6 +2403,14 @@ if(BUILD_TESTING)
                 NAME real_uav_zrdds_udp_command_sender_integration_tests
                 COMMAND real_uav_zrdds_udp_command_sender_integration_tests
             )
+            set_tests_properties(
+                real_uav_zrdds_udp_command_sender_integration_tests
+                PROPERTIES
+                WORKING_DIRECTORY
+                    "$<TARGET_FILE_DIR:real_uav_zrdds_udp_command_sender_integration_tests>"
+                TIMEOUT 60
+                RUN_SERIAL TRUE
+            )
             configure_zrdds_license(
                 real_uav_zrdds_udp_command_sender_integration_tests)
         endif()
@@ -2416,7 +2424,6 @@ if(BUILD_TESTING)
             test_avoidance_zrdds_input_integration
             detection_avoidance_command_simulation_zrdds_integration_tests
             real_uav_avoidance_node_zrdds_integration_tests
-            real_uav_zrdds_udp_command_sender_integration_tests
             PROPERTIES
             RUN_SERIAL TRUE
         )
