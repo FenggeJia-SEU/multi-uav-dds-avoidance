@@ -24,9 +24,14 @@
 - A loopback-only, read-only visualization gateway exposes one frozen JSON
   schema over HTTP/WebSocket and supports live ZRDDS, CSV replay and a
   deterministic demo source.
+- A read-only React/TypeScript dashboard renders the gateway stream as a 3D ENU
+  airspace view with fleet health, conflict alerts, metrics and local history.
 
 Visualization data gateway and browser-facing contract:
 [`docs/visualization/VisualizationGateway.md`](docs/visualization/VisualizationGateway.md).
+
+3D visualization dashboard setup and operator guide:
+[`docs/visualization/VisualizationDashboard.md`](docs/visualization/VisualizationDashboard.md).
 
 Real-UAV state bridge protocol and bring-up notes:
 [`docs/real_uav/RealUavUdpStateBridge.md`](docs/real_uav/RealUavUdpStateBridge.md).

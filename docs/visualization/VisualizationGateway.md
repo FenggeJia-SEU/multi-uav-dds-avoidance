@@ -18,6 +18,11 @@ flight-control output.
 The HTTP server accepts only `127.0.0.1` or `localhost`. This PR intentionally
 does not provide a LAN listener option.
 
+Gateway `demo` positions follow a bounded continuous 20-second cycle, so a
+generic client cannot lose the vehicles to unbounded synthetic motion. The PR2
+dashboard treats incoming `DEMO` as permission to run its richer local scenario
+laboratory; `LIVE` and `REPLAY` snapshots are always rendered as received.
+
 ## Browser contract
 
 All snapshots contain these top-level fields:
@@ -99,13 +104,17 @@ frontend PR can consume `ws://127.0.0.1:8765/ws` directly.
 Run only the gateway tests:
 
 ```powershell
-& $ctest --test-dir $build -C Debug `
+Push-Location $build
+& $ctest -C Debug `
   -R "visualization_snapshot_tests|visualization_gateway_tests|visualization_gateway_demo_smoke|visualization_dds_feed_help" `
   --output-on-failure
+Pop-Location
 ```
 
 Then run the complete suite:
 
 ```powershell
-& $ctest --test-dir $build -C Debug --output-on-failure
+Push-Location $build
+& $ctest -C Debug --output-on-failure
+Pop-Location
 ```
