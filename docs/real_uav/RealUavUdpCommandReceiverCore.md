@@ -11,6 +11,11 @@ This stage does **not** open a UDP socket, publish a ROS 2 message, write a
 serial port, arm an aircraft, change flight mode or send flight-control output.
 It is safe to unit-test without aircraft hardware.
 
+The next safety-gated socket layer is available as a console-only
+[`Raspberry Pi UDP command receiver dry run`](RealUavUdpCommandReceiverDryRun.md).
+It verifies a configured Windows source IPv4 address but still produces no
+ROS 2 or flight-control output.
+
 ## Independent receiver validation
 
 The receiver core rejects:
