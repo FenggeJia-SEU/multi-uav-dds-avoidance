@@ -19,6 +19,7 @@
 - A matching transport-neutral Raspberry Pi receiver core independently validates command records and resolves missing or expired input to a conservative zero velocity.
 - A transport-neutral real-UAV command forwarder composes DDS command consumption with egress validation and retry-safe datagram delivery.
 - A Windows ZRDDS dry-run observer exercises the real command path and prints would-be UDP records without opening a socket.
+- A Raspberry Pi/POSIX dry-run receiver validates real UDP source addresses, command records and watchdog expiry without producing flight-control output.
 - Automated CTest coverage includes unit, closed-loop, communication and multi-node simulation integration tests.
 
 Real-UAV state bridge protocol and bring-up notes:
@@ -35,3 +36,6 @@ Real-UAV DDS command forwarding composition:
 
 Windows ZRDDS command dry-run procedure:
 [`docs/real_uav/RealUavCommandDryRun.md`](docs/real_uav/RealUavCommandDryRun.md).
+
+Raspberry Pi UDP command receiver dry-run procedure:
+[`docs/real_uav/RealUavUdpCommandReceiverDryRun.md`](docs/real_uav/RealUavUdpCommandReceiverDryRun.md).

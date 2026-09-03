@@ -178,6 +178,39 @@ target_include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+# Raspberry Pi/POSIX UDP command ingress. This layer only receives and
+# validates datagrams; it has no ROS 2, serial or flight-control output.
+if(UNIX AND NOT WIN32)
+    add_library(
+        multi_uav_real_platform_posix
+        STATIC
+        src/platform/RealUavUdpCommandSocketReceiver.cpp
+    )
+
+    target_include_directories(
+        multi_uav_real_platform_posix
+        PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        multi_uav_real_platform_posix
+        PUBLIC
+        multi_uav_real_platform
+    )
+
+    add_executable(
+        real_uav_udp_command_receiver_dry_run
+        apps/real_uav_udp_command_receiver_dry_run.cpp
+    )
+
+    target_link_libraries(
+        real_uav_udp_command_receiver_dry_run
+        PRIVATE
+        multi_uav_real_platform_posix
+    )
+endif()
+
 # Mock-only multi-node simulation demo. It remains buildable without ZRDDS.
 add_executable(
     simulation_dds_demo
@@ -618,6 +651,63 @@ if(BUILD_TESTING)
         NAME real_uav_command_forwarder_tests
         COMMAND real_uav_command_forwarder_tests
     )
+
+    if(UNIX AND NOT WIN32)
+        add_executable(
+            real_uav_udp_command_socket_receiver_tests
+            tests/RealUavUdpCommandSocketReceiverTests.cpp
+        )
+
+        target_link_libraries(
+            real_uav_udp_command_socket_receiver_tests
+            PRIVATE
+            multi_uav_real_platform_posix
+        )
+
+        add_test(
+            NAME real_uav_udp_command_socket_receiver_tests
+            COMMAND real_uav_udp_command_socket_receiver_tests
+        )
+
+        add_test(
+            NAME real_uav_udp_command_receiver_dry_run_help
+            COMMAND real_uav_udp_command_receiver_dry_run --help
+        )
+        set_tests_properties(
+            real_uav_udp_command_receiver_dry_run_help
+            PROPERTIES
+            PASS_REGULAR_EXPRESSION "DRY RUN ONLY"
+            TIMEOUT 10
+        )
+
+        add_test(
+            NAME real_uav_udp_command_receiver_dry_run_rejects_missing_config
+            COMMAND real_uav_udp_command_receiver_dry_run --uav-id 3
+        )
+        set_tests_properties(
+            real_uav_udp_command_receiver_dry_run_rejects_missing_config
+            PROPERTIES
+            WILL_FAIL TRUE
+            TIMEOUT 10
+        )
+
+        add_test(
+            NAME real_uav_udp_command_receiver_dry_run_rejects_unsafe_timing
+            COMMAND real_uav_udp_command_receiver_dry_run
+                --uav-id 3
+                --listen-port 16003
+                --source-address 127.0.0.1
+                --max-horizontal-speed-mps 1.0
+                --max-vertical-speed-mps 1.0
+                --max-validity-ms 301
+        )
+        set_tests_properties(
+            real_uav_udp_command_receiver_dry_run_rejects_unsafe_timing
+            PROPERTIES
+            WILL_FAIL TRUE
+            TIMEOUT 10
+        )
+    endif()
 
     # 系统健康指标汇总、等级策略和 1 Hz 发布周期的纯逻辑测试。
     add_executable(

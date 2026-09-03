@@ -56,6 +56,10 @@ The transport-neutral DDS consumption and send-retry composition is
 implemented by `RealUavCommandForwarder`; see
 [`RealUavCommandForwarder.md`](RealUavCommandForwarder.md).
 
+The real POSIX socket and source-address gate can be exercised without control
+output using the
+[`Raspberry Pi UDP command receiver dry run`](RealUavUdpCommandReceiverDryRun.md).
+
 The receiver must independently verify the configured Windows source address,
 target UAV ID, protocol version, strictly increasing timestamp, validity window,
 finite ENU velocity and aircraft-specific limits. Missing or expired datagrams
