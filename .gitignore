@@ -1,31 +1,4 @@
-# Visual Studio
-.vs/
-*.user
-*.suo
-*.VC.db
-*.opendb
-
-# CMake
-out/
-build/
-cmake-build-*/
-
-# Compiled files
-*.exe
-*.dll
-*.lib
-*.obj
-*.pdb
-
-# ZRDDS generated files
-generated/zrdds/
-
-# Python auxiliary files
-__pycache__/
-*.pyc
-.venv/
-
-/out/
-
-# ZRDDS Licence File
-zrddslicence.lic
+node_modules/ 
+frontend/node_modules/ 
+.vite/ 
+dist/ 
