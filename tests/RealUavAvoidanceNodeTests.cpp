@@ -99,10 +99,13 @@ namespace
 
 		avoidance::DelayAwareOrcaConfig experiment_defaults;
 		bool ok = check(nearlyEqual(
-			node.config().horizontal_warning_distance_m, 1.5),
+			node.config().safety_profile.horizontal_alert_threshold_m, 1.5),
 			"real-UAV horizontal warning is 1.5 m");
 		ok = check(nearlyEqual(
-			node.config().minimum_planning_distance_m, 1.0),
+			node.config().safety_profile.vertical_alert_threshold_m, 1.0),
+			"real-UAV vertical warning is 1.0 m") && ok;
+		ok = check(nearlyEqual(
+			node.config().safety_profile.minimum_center_separation_m, 1.0),
 			"real-UAV minimum planning distance is 1.0 m") && ok;
 		ok = check(nearlyEqual(
 			node.plannerConfig().base_safety_radius_m, 1.0) &&
@@ -160,17 +163,17 @@ namespace
 		ok = check(rejectedConfig([](
 			application::RealUavAvoidanceNodeConfig& config)
 			{
-				config.horizontal_warning_distance_m = 1.499;
+				config.safety_profile.horizontal_alert_threshold_m = 1.499;
 			}), "warning distance below 1.5 m rejected") && ok;
 		ok = check(rejectedConfig([](
 			application::RealUavAvoidanceNodeConfig& config)
 			{
-				config.minimum_planning_distance_m = 0.999;
+				config.safety_profile.minimum_center_separation_m = 0.999;
 			}), "planning distance below 1.0 m rejected") && ok;
 		ok = check(rejectedConfig([](
 			application::RealUavAvoidanceNodeConfig& config)
 			{
-				config.minimum_planning_distance_m = 2.0;
+				config.safety_profile.minimum_center_separation_m = 2.0;
 			}), "warning distance below configured planning distance rejected") && ok;
 		ok = check(rejectedConfig([](
 			application::RealUavAvoidanceNodeConfig& config)

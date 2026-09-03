@@ -40,7 +40,7 @@ namespace
 			<< "  --controller-id <id>                 default: 9000\n"
 			<< "  --horizontal-warning-m <m>           default/minimum: 1.5\n"
 			<< "  --minimum-planning-distance-m <m>    default/minimum: 1.0\n"
-			<< "  --vertical-warning-m <m>             default: 10.0\n"
+			<< "  --vertical-warning-m <m>             default/minimum: 1.0\n"
 			<< "  --maximum-planning-distance-m <m>    default: 12.0\n"
 			<< "  --max-horizontal-speed-mps <m/s>     default: 8.0\n"
 			<< "  --max-state-age-ms <ms>              default: 300\n"
@@ -143,15 +143,18 @@ namespace
 			}
 			else if (argument == "--horizontal-warning-m")
 			{
-				if (!parseDouble(value, config.node.horizontal_warning_distance_m)) return false;
+				if (!parseDouble(value,
+					config.node.safety_profile.horizontal_alert_threshold_m)) return false;
 			}
 			else if (argument == "--minimum-planning-distance-m")
 			{
-				if (!parseDouble(value, config.node.minimum_planning_distance_m)) return false;
+				if (!parseDouble(value,
+					config.node.safety_profile.minimum_center_separation_m)) return false;
 			}
 			else if (argument == "--vertical-warning-m")
 			{
-				if (!parseDouble(value, config.node.vertical_warning_distance_m)) return false;
+				if (!parseDouble(value,
+					config.node.safety_profile.vertical_alert_threshold_m)) return false;
 			}
 			else if (argument == "--maximum-planning-distance-m")
 			{
@@ -209,9 +212,11 @@ namespace
 			<< "[SAFETY] target_uav_id=" << config.target_uav_id << '\n'
 			<< "[SAFETY] controller_id=" << runtime.controller_id << '\n'
 			<< "[SAFETY] horizontal_warning_distance_m="
-			<< config.horizontal_warning_distance_m << '\n'
+			<< config.safety_profile.horizontal_alert_threshold_m << '\n'
+			<< "[SAFETY] vertical_warning_distance_m="
+			<< config.safety_profile.vertical_alert_threshold_m << '\n'
 			<< "[SAFETY] minimum_planning_distance_m="
-			<< config.minimum_planning_distance_m << '\n'
+			<< config.safety_profile.minimum_center_separation_m << '\n'
 			<< "[SAFETY] effective_planning_distance_range_m=["
 			<< planner.minimum_effective_radius_m << ','
 			<< planner.maximum_effective_radius_m << "]\n"

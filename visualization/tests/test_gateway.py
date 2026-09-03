@@ -35,6 +35,21 @@ class VisualizationGatewayTests(unittest.TestCase):
         self.assertFalse(snapshot["safety_envelope"]["configured"])
         self.assertIsNone(snapshot["safety_envelope"]["horizontal_m"])
 
+    def test_demo_positions_remain_bounded_and_repeat(self):
+        hub = gateway.SnapshotHub(stale_after_ms=300)
+        source = gateway.DemoSource(
+            hub, interval_ms=100,
+            envelope=gateway.safety_envelope())
+        start = source.make_snapshot(0)
+        repeated = source.make_snapshot(200)
+        far_future = source.make_snapshot(200000)
+        self.assertEqual(
+            [uav["position_enu_m"] for uav in start["uavs"]],
+            [uav["position_enu_m"] for uav in repeated["uavs"]])
+        for uav in far_future["uavs"]:
+            self.assertLessEqual(abs(uav["position_enu_m"]["east"]), 8.0)
+            self.assertLessEqual(abs(uav["position_enu_m"]["north"]), 6.0)
+
     def test_websocket_handshake_matches_rfc_example(self):
         self.assertEqual(
             "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",

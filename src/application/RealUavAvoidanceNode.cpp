@@ -14,9 +14,6 @@ namespace multi_uav
 	{
 		namespace
 		{
-			const double kRequiredHorizontalWarningDistanceM = 1.5;
-			const double kRequiredMinimumPlanningDistanceM = 1.0;
-
 			bool finitePositive(double value)
 			{
 				return std::isfinite(value) && value > 0.0;
@@ -47,36 +44,20 @@ namespace multi_uav
 				throw std::invalid_argument(
 					"maximum state age must be positive");
 			}
+			if (!safety::isValidRealUavSafetyProfile(config.safety_profile))
+			{
+				throw std::invalid_argument(
+					"invalid real-UAV safety profile");
+			}
 			if (!finitePositive(config.cpa_lookahead_time_s) ||
-				!finitePositive(config.horizontal_warning_distance_m) ||
-				!finitePositive(config.vertical_warning_distance_m) ||
-				!finitePositive(config.minimum_planning_distance_m) ||
 				!finitePositive(config.maximum_planning_distance_m) ||
 				!finitePositive(config.max_horizontal_speed_mps))
 			{
 				throw std::invalid_argument(
 					"real-UAV distances, time and speed must be finite and positive");
 			}
-			if (config.horizontal_warning_distance_m <
-				kRequiredHorizontalWarningDistanceM)
-			{
-				throw std::invalid_argument(
-					"horizontal warning distance must be at least 1.5 m");
-			}
-			if (config.minimum_planning_distance_m <
-				kRequiredMinimumPlanningDistanceM)
-			{
-				throw std::invalid_argument(
-					"minimum planning distance must be at least 1.0 m");
-			}
-			if (config.horizontal_warning_distance_m <
-				config.minimum_planning_distance_m)
-			{
-				throw std::invalid_argument(
-					"warning distance must cover the minimum planning distance");
-			}
 			if (config.maximum_planning_distance_m <
-				config.minimum_planning_distance_m)
+				config.safety_profile.minimum_center_separation_m)
 			{
 				throw std::invalid_argument(
 					"maximum planning distance must not be below the minimum");
@@ -95,23 +76,18 @@ namespace multi_uav
 		detection::CpaConflictConfig RealUavAvoidanceNode::makeDetectionConfig(
 			const RealUavAvoidanceNodeConfig& config)
 		{
-			detection::CpaConflictConfig result;
+			detection::CpaConflictConfig result =
+				safety::makeRealUavDetectionConfig(config.safety_profile);
 			result.lookahead_time_s = config.cpa_lookahead_time_s;
-			result.horizontal_threshold_m =
-				config.horizontal_warning_distance_m;
-			result.vertical_threshold_m =
-				config.vertical_warning_distance_m;
 			return result;
 		}
 
 		avoidance::DelayAwareOrcaConfig RealUavAvoidanceNode::makePlannerConfig(
 			const RealUavAvoidanceNodeConfig& config)
 		{
-			avoidance::DelayAwareOrcaConfig result;
-			result.base_safety_radius_m =
-				config.minimum_planning_distance_m;
-			result.minimum_effective_radius_m =
-				config.minimum_planning_distance_m;
+			avoidance::DelayAwareOrcaConfig result =
+				safety::makeRealUavDelayAwareOrcaConfig(
+					config.safety_profile);
 			result.maximum_effective_radius_m =
 				config.maximum_planning_distance_m;
 			result.max_speed_mps = config.max_horizontal_speed_mps;
@@ -278,12 +254,12 @@ namespace multi_uav
 
 		double RealUavAvoidanceNode::requiredHorizontalWarningDistanceM()
 		{
-			return kRequiredHorizontalWarningDistanceM;
+			return safety::minimumRealFlightHorizontalAlertThresholdM();
 		}
 
 		double RealUavAvoidanceNode::requiredMinimumPlanningDistanceM()
 		{
-			return kRequiredMinimumPlanningDistanceM;
+			return safety::minimumRealFlightCenterSeparationM();
 		}
 
 	} // namespace application

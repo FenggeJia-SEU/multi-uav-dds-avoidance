@@ -27,6 +27,7 @@ The real-UAV composition has explicit defaults and safety floors:
 | Parameter | Default | Enforced boundary |
 | --- | ---: | ---: |
 | Horizontal CPA warning distance | 1.5 m | cannot be below 1.5 m |
+| Vertical CPA warning distance | 1.0 m | cannot be below 1.0 m |
 | Minimum combined planning distance | 1.0 m | cannot be below 1.0 m |
 | Maximum effective planning distance | 12.0 m | cannot be below the minimum |
 | UAV state maximum age | 300 ms | must be positive |
@@ -44,9 +45,10 @@ the target UAV state remains usable, the node publishes an explicit inactive
 zero-velocity command. It never refreshes the downstream watchdog with a
 pass-through flight velocity while planning without that peer.
 
-These values are applied only by `RealUavAvoidanceNode`. The existing
-`CpaConflictConfig` and `DelayAwareOrcaConfig` experiment defaults are not
-changed.
+Distance values come from the reviewed PR7 `RealUavSafetyProfile`; see
+[`RealUavSafetyEnvelope.md`](RealUavSafetyEnvelope.md). The PR8 node applies
+that profile through the shared configuration factories, then adds its runtime
+timing and speed limits. Existing experiment defaults are not changed.
 
 At startup the executable prints every effective safety value, the ENU unit
 contract and the DDS-only output boundary. Save this output with the PR8 test
@@ -61,10 +63,10 @@ $env:ZRDDS_HOME = '<ZRDDS_INSTALL_ROOT>'
 cmake -S . -B ..\out\pr8z `
   -G "Visual Studio 15 2017" -A x64 -T v140 `
   -DENABLE_ZRDDS=ON -DBUILD_TESTING=ON
+cmake --build ..\out\pr8z --config Debug --target real_uav_avoidance_node
+cmake --build ..\out\pr8z --config Debug --target real_uav_avoidance_node_tests
 cmake --build ..\out\pr8z --config Debug `
-  --target real_uav_avoidance_node `
-           real_uav_avoidance_node_tests `
-           real_uav_avoidance_node_zrdds_integration_tests
+  --target real_uav_avoidance_node_zrdds_integration_tests
 ```
 
 Replace the placeholder with the team-approved ZRDDS 2.5.0 installation root.
@@ -84,8 +86,8 @@ local and peer `UAV_STATE` samples:
 
 Press Ctrl+C to stop. For a bounded dry observation, add `--duration-ms 30000`.
 Safety values may be widened on the command line, but attempts to set the
-horizontal warning below 1.5 m or the planning distance below 1.0 m fail before
-ZRDDS starts.
+horizontal warning below 1.5 m, vertical warning below 1.0 m, or the planning
+distance below 1.0 m fail before ZRDDS starts.
 
 ## Tests
 

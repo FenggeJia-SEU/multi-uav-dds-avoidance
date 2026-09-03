@@ -95,6 +95,27 @@ add_library(
     src/detection/UavStateCache.cpp
 )
 
+# Reviewed initial-flight safety distances and mappings. Algorithm defaults
+# remain unchanged so simulation and comparison baselines stay reproducible.
+add_library(
+    multi_uav_safety
+    STATIC
+    src/safety/RealUavSafetyProfile.cpp
+)
+
+target_include_directories(
+    multi_uav_safety
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(
+    multi_uav_safety
+    PUBLIC
+    multi_uav_avoidance
+    multi_uav_detection
+)
+
 target_include_directories(
     multi_uav_detection
     PUBLIC
@@ -112,6 +133,7 @@ target_link_libraries(
     PUBLIC
     multi_uav_avoidance
     multi_uav_detection
+    multi_uav_safety
 )
 
 # 与具体通信中间件无关的系统健康监控应用层。
@@ -1319,6 +1341,22 @@ if(BUILD_TESTING)
     add_test(
         NAME cpa_conflict_detector_tests
         COMMAND cpa_conflict_detector_tests
+    )
+
+    add_executable(
+        real_uav_safety_profile_tests
+        tests/RealUavSafetyProfileTests.cpp
+    )
+
+    target_link_libraries(
+        real_uav_safety_profile_tests
+        PRIVATE
+        multi_uav_safety
+    )
+
+    add_test(
+        NAME real_uav_safety_profile_tests
+        COMMAND real_uav_safety_profile_tests
     )
 
     # UAV state cache tests.

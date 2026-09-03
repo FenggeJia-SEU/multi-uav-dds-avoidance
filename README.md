@@ -21,13 +21,19 @@
 - A Windows ZRDDS dry-run observer exercises the real command path and prints would-be UDP records without opening a socket.
 - A Windows fixed-endpoint UDP sender consumes validated ZRDDS commands and sends only to one configured Raspberry Pi unicast address; it contains no ROS 2 or flight-control output.
 - A Raspberry Pi/POSIX dry-run receiver validates real UDP source addresses, command records and watchdog expiry without producing flight-control output.
+- A reviewed real-UAV safety profile maps the initial-flight 1.0 m combined planning floor and 1.5 m / 1.0 m CPA warning envelope into every supported real-aircraft detector and planner without changing experiment defaults.
 - Automated CTest coverage includes unit, closed-loop, communication and multi-node simulation integration tests.
 - A loopback-only, read-only visualization gateway exposes one frozen JSON
   schema over HTTP/WebSocket and supports live ZRDDS, CSV replay and a
   deterministic demo source.
+- A read-only React/TypeScript dashboard renders the gateway stream as a 3D ENU
+  airspace view with fleet health, conflict alerts, metrics and local history.
 
 Visualization data gateway and browser-facing contract:
 [`docs/visualization/VisualizationGateway.md`](docs/visualization/VisualizationGateway.md).
+
+3D visualization dashboard setup and operator guide:
+[`docs/visualization/VisualizationDashboard.md`](docs/visualization/VisualizationDashboard.md).
 
 Real-UAV state bridge protocol and bring-up notes:
 [`docs/real_uav/RealUavUdpStateBridge.md`](docs/real_uav/RealUavUdpStateBridge.md).
@@ -49,6 +55,9 @@ Windows ZRDDS command dry-run procedure:
 
 Raspberry Pi UDP command receiver dry-run procedure:
 [`docs/real_uav/RealUavUdpCommandReceiverDryRun.md`](docs/real_uav/RealUavUdpCommandReceiverDryRun.md).
+
+Initial-flight safety-envelope contract:
+[`docs/real_uav/RealUavSafetyEnvelope.md`](docs/real_uav/RealUavSafetyEnvelope.md).
 
 Windows PR8 real-UAV CPA and Delay-aware ORCA node:
 [`docs/real_uav/RealUavAvoidanceNode.md`](docs/real_uav/RealUavAvoidanceNode.md).

@@ -74,8 +74,9 @@ int main()
 	application::RealUavAvoidanceNodeConfig config;
 	config.target_uav_id = kSelfId;
 	application::RealUavAvoidanceNode node(config, controller, controller);
-	if (node.config().horizontal_warning_distance_m != 1.5 ||
-		node.config().minimum_planning_distance_m != 1.0 ||
+	if (node.config().safety_profile.horizontal_alert_threshold_m != 1.5 ||
+		node.config().safety_profile.vertical_alert_threshold_m != 1.0 ||
+		node.config().safety_profile.minimum_center_separation_m != 1.0 ||
 		node.plannerConfig().minimum_effective_radius_m != 1.0)
 	{
 		std::cerr << "[FAIL] PR8 real-UAV safety parameters not applied"
