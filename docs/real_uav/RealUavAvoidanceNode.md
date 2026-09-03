@@ -54,16 +54,18 @@ Run from a VS2017 x64 Native Tools command prompt:
 
 ```powershell
 $env:ZRDDS_HOME = '<ZRDDS_INSTALL_ROOT>'
-cmake -S . -B out/pr8-zrdds-v140 `
+cmake -S . -B ..\out\pr8z `
   -G "Visual Studio 15 2017" -A x64 -T v140 `
   -DENABLE_ZRDDS=ON -DBUILD_TESTING=ON
-cmake --build out/pr8-zrdds-v140 --config Debug `
+cmake --build ..\out\pr8z --config Debug `
   --target real_uav_avoidance_node `
            real_uav_avoidance_node_tests `
            real_uav_avoidance_node_zrdds_integration_tests
 ```
 
 Replace the placeholder with the team-approved ZRDDS 2.5.0 installation root.
+The deliberately short build path avoids the legacy v140 260-character path
+limit when the repository itself is stored under a long directory name.
 
 ## Run for UAV 3
 
@@ -71,7 +73,7 @@ Start the state publishers before this node so the first planning cycle has both
 local and peer `UAV_STATE` samples:
 
 ```powershell
-& .\out\pr8-zrdds-v140\Debug\real_uav_avoidance_node.exe `
+& ..\out\pr8z\Debug\real_uav_avoidance_node.exe `
   --uav-id 3 `
   --controller-id 9000
 ```
@@ -91,7 +93,7 @@ The ZRDDS integration test uses production readers and writers for the complete
 state-to-command path:
 
 ```powershell
-Push-Location out/pr8-zrdds-v140
+Push-Location ..\out\pr8z
 ctest -C Debug -R "real_uav_avoidance_node" --output-on-failure
 Pop-Location
 ```
@@ -99,7 +101,7 @@ Pop-Location
 Run the full suite before submitting the PR:
 
 ```powershell
-Push-Location out/pr8-zrdds-v140
+Push-Location ..\out\pr8z
 ctest -C Debug --output-on-failure
 Pop-Location
 ```
