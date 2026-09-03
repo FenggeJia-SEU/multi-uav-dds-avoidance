@@ -177,6 +177,26 @@ target_include_directories(
     PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+# Read-only frontend gateway.
+# This layer only aggregates monitoring data and does not own transport/UI logic.
+add_library(
+    multi_uav_frontend
+    STATIC
+    src/frontend/ReadonlyFrontendGateway.cpp
+    src/frontend/JsonSnapshotSerializer.cpp
+)
+
+target_include_directories(
+    multi_uav_frontend
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(
+    multi_uav_frontend
+    PUBLIC
+    multi_uav_monitoring
+)
 
 # Mock-only multi-node simulation demo. It remains buildable without ZRDDS.
 add_executable(
@@ -769,6 +789,55 @@ if(BUILD_TESTING)
         src/communication/MockCommunication.cpp
         src/monitoring/system_monitor_node.cpp
         src/monitoring/csv_logger.cpp
+    )
+    add_executable(
+        test_readonly_frontend_gateway
+        tests/test_readonly_frontend_gateway.cpp
+    )
+
+
+    target_include_directories(
+        test_readonly_frontend_gateway
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+
+    target_link_libraries(
+        test_readonly_frontend_gateway
+        PRIVATE
+        multi_uav_frontend
+        multi_uav_monitoring
+    )
+
+
+    add_test(
+        NAME test_readonly_frontend_gateway
+        COMMAND test_readonly_frontend_gateway
+    )
+    add_executable(
+        test_json_snapshot_serializer
+        tests/test_json_snapshot_serializer.cpp
+    )
+
+
+    target_include_directories(
+        test_json_snapshot_serializer
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+
+    target_link_libraries(
+        test_json_snapshot_serializer
+        PRIVATE
+        multi_uav_frontend
+    )
+
+
+    add_test(
+        NAME test_json_snapshot_serializer
+        COMMAND test_json_snapshot_serializer
     )
 
     target_include_directories(

@@ -149,7 +149,13 @@ namespace multi_uav {
 				}
 			}
 
-			return status_list;
+			latest_statuses_ = status_list;
+			return latest_statuses_;
+		}
+		const std::vector<UAVStatus>&
+			SystemMonitorNode::latestStatuses() const
+		{
+			return latest_statuses_;
 		}
 
 	} // namespace monitoring

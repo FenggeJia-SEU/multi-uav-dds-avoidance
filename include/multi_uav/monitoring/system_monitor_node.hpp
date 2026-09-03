@@ -31,9 +31,17 @@ namespace multi_uav {
 
 			// 接收外部分发的 UavState 批次数据，计算 State Age，融合告警与避障数据，并记录 CSV
 			std::vector<UAVStatus> processStates(const std::vector<core::UavState>& states, uint64_t current_time_ms);
+			/**
+ * @brief 返回最近一次状态处理结果。
+ *
+ * 仅提供只读访问，不触碰内部告警和命令缓存。
+ * frontend 或其他展示层可使用该接口获取当前监控视图。
+ */
+			const std::vector<UAVStatus>& latestStatuses() const;
 
 		private:
 			CsvLogger* logger_ptr_;
+			std::vector<UAVStatus> latest_statuses_;
 
 			// 1. 告警以 (self_id, peer_id) 作为 Key 进行多 Pair 分离管理
 			using AlertKey = std::pair<core::UavId, core::UavId>;
