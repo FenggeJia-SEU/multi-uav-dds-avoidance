@@ -7,6 +7,7 @@
 #include "multi_uav/detection/ConflictDetectionService.hpp"
 #include "multi_uav/detection/UavStateCache.hpp"
 #include "multi_uav/monitoring/SystemStatusDataCollector.hpp"
+#include "multi_uav/safety/RealUavSafetyProfile.hpp"
 
 namespace multi_uav
 {
@@ -19,20 +20,18 @@ namespace multi_uav
 	namespace application
 	{
 		/**
-		 * @brief PR8-only safety configuration for the Windows real-UAV node.
+		 * @brief Runtime configuration for the Windows real-UAV node.
 		 *
-		 * These defaults deliberately do not change the experiment defaults in
-		 * CpaConflictConfig or DelayAwareOrcaConfig. The real-UAV composition
-		 * creates explicit algorithm configurations from these values instead.
+		 * Distance values come from the reviewed PR7 safety profile. Runtime
+		 * timing and speed controls remain local to the PR8 composition.
 		 */
 		struct RealUavAvoidanceNodeConfig
 		{
 			core::UavId target_uav_id = 0;
 			core::TimestampMs max_state_age_ms = 300;
+			safety::RealUavSafetyProfile safety_profile =
+				safety::makeInitialFlightSafetyProfile();
 			double cpa_lookahead_time_s = 30.0;
-			double horizontal_warning_distance_m = 1.5;
-			double vertical_warning_distance_m = 10.0;
-			double minimum_planning_distance_m = 1.0;
 			double maximum_planning_distance_m = 12.0;
 			double max_horizontal_speed_mps = 8.0;
 		};
