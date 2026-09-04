@@ -82,7 +82,8 @@ void assertMissionFields(
 		message.data[10] == 0.0F, "fields 8-10 are zero acceleration");
 }
 
-void testOdometryToMissionChain(rclcpp::Node& source_node)
+void testOdometryToMissionChain(
+	const std::shared_ptr<rclcpp::Node>& source_node)
 {
 	auto provider_node = std::make_shared<rclcpp::Node>(
 		"pr10_state_provider_integration");
@@ -220,7 +221,7 @@ int main(int argc, char** argv)
 	rclcpp::init(argc, argv);
 	auto source_node = std::make_shared<rclcpp::Node>(
 		"pr10_odom_source_integration");
-	testOdometryToMissionChain(*source_node);
+	testOdometryToMissionChain(source_node);
 	rclcpp::shutdown();
 	std::cout << "[PASS] ROS 2 vendor mission adapter integration tests"
 		<< std::endl;
