@@ -1,7 +1,4 @@
-//16:9 响应式大屏主布局与 2D 卡片/指标面板
-//修改：接入回放控制条与模式切换 UI
-//作用：16:9 响应式 Dashboard 2D 布局结构，包含顶部 Header、左侧 UAV 卡片、右侧指标面板和底部 Timeline 控制。
-//更新内容：在 Header 中加入三大模式高亮标签，在底部加入回放控制面板，强化数据过期（STALE）与网关离线时的红灰视觉降级。
+// 16:9 响应式大屏主布局与 2D 卡片/指标/告警面板
 import React from 'react';
 import { DashboardViewModel } from '../models/DashboardVM';
 import { ReplayControls } from './ReplayControls';
@@ -22,6 +19,7 @@ interface LayoutProps {
 
 export const DashboardLayout: React.FC<LayoutProps> = ({ vm, sceneContainerRef, replayState }) => {
   const isDemo = vm.dataMode === 'DEMO';
+  const isOffline = !vm.isGatewayOnline;
 
   return (
     <div style={styles.dashboardContainer}>
@@ -29,7 +27,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({ vm, sceneContainerRef, 
       <header style={styles.header}>
         <div style={styles.title}>多无人机只读三维展示大屏</div>
 
-        {/* 三大模式视觉高亮标识 */}
+        {/* 模式视觉高亮标识 */}
         <div style={{ ...styles.modeBadge, backgroundColor: isDemo ? '#7c3aed' : '#1e293b' }}>
           MODE: <span style={{ color: '#ffffff', fontWeight: 'bold' }}>{vm.dataMode}</span>
           {isDemo && <span style={styles.demoWarning}> (模拟演练模式，非实机数据)</span>}
@@ -47,7 +45,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({ vm, sceneContainerRef, 
 
       {/* 中间核心区域 */}
       <div style={styles.mainContent}>
-        {/* 左侧：UAV 状态卡片列 */}
+        {/* 左侧：UAV 实时状态卡片列 */}
         <aside style={styles.leftPanel}>
           <div style={styles.panelTitle}>无人机实时状态 ({vm.uavs.size})</div>
           {Array.from(vm.uavs.values()).map((uav) => {
@@ -81,25 +79,51 @@ export const DashboardLayout: React.FC<LayoutProps> = ({ vm, sceneContainerRef, 
           })}
         </aside>
 
-        {/* 中央：Three.js 3D 沙盘 (已修复高宽识别问题) */}
-        <main style={styles.centerScene} ref={sceneContainerRef} />
+        {/* 中央：Three.js 3D 沙盘 + 离线降级遮罩 */}
+        <main style={styles.centerScene} ref={sceneContainerRef}>
+          {isOffline && (
+            <div style={styles.offlineMask}>
+              <div style={styles.offlineBanner}>⚠️ 网关连接断开，三维数据已冻结</div>
+            </div>
+          )}
+        </main>
 
-        {/* 右侧：系统/指标面板 */}
+        {/* 右侧：系统指标与实时告警日志列表 */}
         <aside style={styles.rightPanel}>
           <div style={styles.panelTitle}>安全与通信指标</div>
           <div style={styles.metricItem}>
             <div>最小安全距离配置</div>
-            <div style={styles.metricVal}>{vm.safetyEnvelope.minHorizontalRadius} m</div>
+            <div style={styles.metricVal}>{vm.safetyEnvelope?.minHorizontalRadius || 1.0} m</div>
           </div>
           <div style={styles.metricItem}>
             <div>预警距离配置</div>
-            <div style={styles.metricVal}>{vm.safetyEnvelope.warningHorizontalRadius} m</div>
+            <div style={styles.metricVal}>{vm.safetyEnvelope?.warningHorizontalRadius || 2.0} m</div>
           </div>
           <div style={styles.metricItem}>
             <div>当前活跃告警数</div>
             <div style={{ ...styles.metricVal, color: vm.alerts.length > 0 ? '#ef4444' : '#22c55e' }}>
               {vm.alerts.length}
             </div>
+          </div>
+
+          {/* 告警事件日志列表 */}
+          <div style={{ ...styles.panelTitle, marginTop: '20px' }}>实时告警事件日志</div>
+          <div style={styles.alertList}>
+            {vm.alerts.length === 0 ? (
+              <div style={styles.emptyAlert}>系统运行正常，无活跃告警</div>
+            ) : (
+              vm.alerts.map((alert, idx) => (
+                <div key={idx} style={styles.alertItem}>
+                  <div style={styles.alertItemHeader}>
+                    <span style={styles.alertLevel}>[{alert.severity || 'WARNING'}]</span>
+                    <span style={styles.alertTime}>
+                      {alert.timestamp ? new Date(alert.timestamp).toLocaleTimeString() : 'NOW'}
+                    </span>
+                  </div>
+                  <div style={styles.alertMsg}>{alert.message || '接近安全距离边界，请注意避障'}</div>
+                </div>
+              ))
+            )}
           </div>
         </aside>
       </div>
@@ -144,16 +168,35 @@ const styles: Record<string, React.CSSProperties> = {
   status: { fontSize: '14px' },
   mainContent: { flex: 1, display: 'flex', overflow: 'hidden' },
   leftPanel: { width: '280px', borderRight: '1px solid #1e293b', padding: '10px', overflowY: 'auto' },
-  rightPanel: { width: '260px', borderLeft: '1px solid #1e293b', padding: '10px' },
-  
-  // 关键修正项：补充 height 和 overflow 确保 3D 画布被正确填充
+  rightPanel: { width: '280px', borderLeft: '1px solid #1e293b', padding: '10px', display: 'flex', flexDirection: 'column' },
   centerScene: {
     flex: 1,
     height: '100%',
     position: 'relative',
     overflow: 'hidden',
   },
-  
+  offlineMask: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+    pointerEvents: 'none',
+  },
+  offlineBanner: {
+    backgroundColor: '#ef4444',
+    color: '#ffffff',
+    padding: '10px 24px',
+    borderRadius: '6px',
+    fontWeight: 'bold',
+    fontSize: '14px',
+    boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
+  },
   panelTitle: { fontSize: '14px', fontWeight: 'bold', color: '#94a3b8', marginBottom: '10px' },
   uavCard: {
     borderRadius: '6px',
@@ -167,6 +210,27 @@ const styles: Record<string, React.CSSProperties> = {
   alertTag: { color: '#ef4444', fontWeight: 'bold', marginTop: '4px' },
   metricItem: { backgroundColor: '#1e293b', padding: '10px', borderRadius: '6px', marginBottom: '10px', fontSize: '12px' },
   metricVal: { fontSize: '18px', fontWeight: 'bold', color: '#38bdf8', marginTop: '4px' },
+  alertList: {
+    flex: 1,
+    backgroundColor: '#0f172a',
+    borderRadius: '6px',
+    border: '1px solid #1e293b',
+    padding: '8px',
+    overflowY: 'auto',
+  },
+  emptyAlert: { color: '#64748b', fontSize: '12px', textAlign: 'center', marginTop: '20px' },
+  alertItem: {
+    backgroundColor: '#1e293b',
+    borderLeft: '3px solid #ef4444',
+    padding: '8px',
+    borderRadius: '4px',
+    marginBottom: '8px',
+    fontSize: '12px',
+  },
+  alertItemHeader: { display: 'flex', justifyContent: 'space-between', marginBottom: '4px' },
+  alertLevel: { color: '#ef4444', fontWeight: 'bold' },
+  alertTime: { color: '#64748b', fontSize: '10px' },
+  alertMsg: { color: '#cbd5e1' },
   footer: { minHeight: '40px', borderTop: '1px solid #1e293b', padding: '4px 20px', display: 'flex', alignItems: 'center', fontSize: '12px', color: '#64748b' },
   footerInfo: { marginLeft: 'auto' },
 };

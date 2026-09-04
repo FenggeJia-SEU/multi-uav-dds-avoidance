@@ -1,8 +1,15 @@
-//Three.js 3D 场景、ENU 坐标系、网格与 UAV 实体绘制
-//作用：负责初始化 Three.js 场景、相机、渲染器、ENU 坐标轴、地面网格，并根据 DashboardViewModel 动态绘制无人机位置、轨迹、速度矢量、目标点和安全包络（完全读取 ViewModel 数据，不硬编码）。
+// Three.js 3D 场景、ENU 坐标系、网格、UAV 实体、航迹折线、安全包络罩、朝向旋转与轨迹颜色实时同步
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { DashboardViewModel } from '../models/DashboardVM';
+
+interface UAVObject {
+  group: THREE.Group;
+  envelopeMesh: THREE.Mesh;
+  trailLine: THREE.Line;
+  trailGeometry: THREE.BufferGeometry;
+  historyPositions: THREE.Vector3[];
+}
 
 export class SceneManager {
   private container: HTMLDivElement;
@@ -10,7 +17,7 @@ export class SceneManager {
   private camera: THREE.PerspectiveCamera;
   private renderer: THREE.WebGLRenderer;
   private controls: OrbitControls;
-  private uavMeshes: Map<string, THREE.Group> = new Map();
+  private uavObjects: Map<string, UAVObject> = new Map();
   private resizeObserver: ResizeObserver;
 
   constructor(container: HTMLDivElement) {
@@ -20,7 +27,7 @@ export class SceneManager {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0d1117);
 
-    // 2. 获取实际容器尺寸
+    // 2. 获取容器尺寸
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
 
@@ -34,16 +41,16 @@ export class SceneManager {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.container.appendChild(this.renderer.domElement);
 
-    // 5. 初始化轨道控制器（优化灵敏度与防弹回）
+    // 5. 初始化轨道控制器
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = false; // 关闭阻尼，实现即时、顺畅的鼠标跟手响应
-    this.controls.rotateSpeed = 1.0;     // 提升旋转灵敏度
-    this.controls.zoomSpeed = 1.2;       // 提升缩放灵敏度
-    this.controls.panSpeed = 0.8;        // 平移灵敏度
-    this.controls.target.set(0, 0, 0);   // 明确设定旋转中心点
+    this.controls.enableDamping = false;
+    this.controls.rotateSpeed = 1.0;
+    this.controls.zoomSpeed = 1.2;
+    this.controls.panSpeed = 0.8;
+    this.controls.target.set(0, 0, 0);
     this.controls.update();
 
-    // 6. 基础环境与灯光
+    // 6. 环境光与平行光
     const ambientLight = new THREE.AmbientLight(0xffffff, 0.9);
     this.scene.add(ambientLight);
 
@@ -58,7 +65,7 @@ export class SceneManager {
     const axes = new THREE.AxesHelper(6);
     this.scene.add(axes);
 
-    // 7. 监听 DOM 容器尺寸变更（解决尺寸变动导致的缩放复位问题）
+    // 7. 响应容器尺寸变化
     this.resizeObserver = new ResizeObserver(() => this.onResize());
     this.resizeObserver.observe(this.container);
 
@@ -80,22 +87,22 @@ export class SceneManager {
   private animate = () => {
     requestAnimationFrame(this.animate);
     if (this.controls) {
-      this.controls.update(); // 确保轨道控制器持续监听并保持当前相机角度
+      this.controls.update();
     }
     this.renderer.render(this.scene, this.camera);
   };
 
-  // 创建无人机简化模型
+  // 创建无人机机体模型
   private createUAVModel(colorHex: number): THREE.Group {
     const group = new THREE.Group();
 
-    // 中心机体
+    // 机身
     const bodyGeo = new THREE.CylinderGeometry(0.8, 0.8, 0.3, 8);
     const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, metalness: 0.4, roughness: 0.3 });
     const body = new THREE.Mesh(bodyGeo, bodyMat);
     group.add(body);
 
-    // 机头航向箭头
+    // 机头指示（航向箭头）
     const noseGeo = new THREE.ConeGeometry(0.4, 1.0, 4);
     const noseMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8 });
     const nose = new THREE.Mesh(noseGeo, noseMat);
@@ -106,22 +113,107 @@ export class SceneManager {
     return group;
   }
 
-  public updateScene(vm: DashboardViewModel) {
-    vm.uavs.forEach((uav, id) => {
-      let uavGroup = this.uavMeshes.get(id);
-      const statusColor = uav.isAvoidanceActive ? 0xef4444 : 0x10b981;
+  // 创建半透明安全防护包络球体
+  private createEnvelopeMesh(radius: number, colorHex: number): THREE.Mesh {
+    const geo = new THREE.SphereGeometry(radius, 16, 16);
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.2,
+      wireframe: true,
+    });
+    return new THREE.Mesh(geo, mat);
+  }
 
-      if (!uavGroup) {
-        uavGroup = this.createUAVModel(statusColor);
-        this.scene.add(uavGroup);
-        this.uavMeshes.set(id, uavGroup);
+  // 创建世界坐标系下的轨迹线对象
+  private createTrailLine(colorHex: number): { line: THREE.Line; geometry: THREE.BufferGeometry } {
+    const geometry = new THREE.BufferGeometry();
+    const material = new THREE.LineBasicMaterial({
+      color: colorHex,
+      linewidth: 2,
+      transparent: true,
+      opacity: 0.8,
+    });
+    const line = new THREE.Line(geometry, material);
+    return { line, geometry };
+  }
+
+  public updateScene(vm: DashboardViewModel) {
+    const minRadius = vm.safetyEnvelope?.minHorizontalRadius || 1.5;
+
+    vm.uavs.forEach((uav, id) => {
+      let uavObj = this.uavObjects.get(id);
+      const statusColor = uav.isAvoidanceActive ? 0xef4444 : 0x10b981;
+      const currentPos = new THREE.Vector3(uav.position.x, uav.position.z, uav.position.y);
+
+      if (!uavObj) {
+        // 1. 初始化 UAV 实体 Group
+        const group = this.createUAVModel(statusColor);
+        this.scene.add(group);
+
+        // 2. 初始化安全包络罩
+        const envelopeMesh = this.createEnvelopeMesh(minRadius, statusColor);
+        group.add(envelopeMesh);
+
+        // 3. 初始化历史轨迹线
+        const { line: trailLine, geometry: trailGeometry } = this.createTrailLine(statusColor);
+        this.scene.add(trailLine);
+
+        uavObj = {
+          group,
+          envelopeMesh,
+          trailLine,
+          trailGeometry,
+          historyPositions: [],
+        };
+
+        this.uavObjects.set(id, uavObj);
       }
 
-      // 更新位置坐标 (x, z, y) -> Three.js (x, y, z)
-      uavGroup.position.set(uav.position.x, uav.position.z, uav.position.y);
+      // 更新无人机朝向 (Rotation)
+      if (uavObj.historyPositions.length > 0) {
+        const lastPos = uavObj.historyPositions[uavObj.historyPositions.length - 1];
+        if (currentPos.distanceTo(lastPos) > 0.01) {
+          const moveDirection = new THREE.Vector3().subVectors(currentPos, lastPos).normalize();
+          const targetLookAt = new THREE.Vector3().addVectors(currentPos, moveDirection);
+          uavObj.group.lookAt(targetLookAt);
+        }
+      }
 
-      // 更新材质颜色
-      uavGroup.traverse((child) => {
+      // 更新无人机当前位置
+      uavObj.group.position.copy(currentPos);
+
+      // 实时更新包络罩材质颜色
+      const envMat = uavObj.envelopeMesh.material as THREE.MeshBasicMaterial;
+      envMat.color.setHex(statusColor);
+
+      // --- 关键修正：实时同步更新轨迹线材质颜色 ---
+      const trailMat = uavObj.trailLine.material as THREE.LineBasicMaterial;
+      trailMat.color.setHex(statusColor);
+
+      // 追加世界坐标采样点
+      const lastPoint = uavObj.historyPositions[uavObj.historyPositions.length - 1];
+      if (!lastPoint || lastPoint.distanceTo(currentPos) > 0.05) {
+        uavObj.historyPositions.push(currentPos.clone());
+        if (uavObj.historyPositions.length > 1000) {
+          uavObj.historyPositions.shift();
+        }
+      }
+
+      // 重新构造 Buffer 顶点数据
+      const pointsArray: number[] = [];
+      uavObj.historyPositions.forEach((p) => {
+        pointsArray.push(p.x, p.y, p.z);
+      });
+
+      uavObj.trailGeometry.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute(pointsArray, 3)
+      );
+      uavObj.trailGeometry.attributes.position.needsUpdate = true;
+
+      // 更新机体材质颜色
+      uavObj.group.traverse((child) => {
         if (child instanceof THREE.Mesh && child.geometry instanceof THREE.CylinderGeometry) {
           (child.material as THREE.MeshStandardMaterial).color.setHex(statusColor);
         }
