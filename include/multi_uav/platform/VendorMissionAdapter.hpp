@@ -113,6 +113,21 @@ public:
 		VendorMissionCommand& output) const override;
 };
 
+/**
+ * Production ENU to vendor NEU transform confirmed for the current UAV3
+ * mission interface: vendor X=N, Y=E, Z=Up. No sign inversion is applied.
+ */
+class EnuToVendorNeuFrameTransform final
+	: public IVendorMissionFrameTransform
+{
+public:
+	VendorMissionMappingStatus transform(
+		const CurrentVehicleState& state,
+		const PositionYawReference& reference,
+		const core::Velocity3D& velocity_enu,
+		VendorMissionCommand& output) const override;
+};
+
 /** Test-only identity transform; not a production frame claim. */
 class IdentityTestVendorMissionFrameTransform final
 	: public IVendorMissionFrameTransform

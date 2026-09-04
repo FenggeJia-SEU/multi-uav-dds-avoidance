@@ -26,6 +26,13 @@ bool finiteReference(const PositionYawReference& reference)
 		std::isfinite(reference.yaw_rad);
 }
 
+bool finiteVelocity(const core::Velocity3D& velocity)
+{
+	return std::isfinite(velocity.east_mps) &&
+		std::isfinite(velocity.north_mps) &&
+		std::isfinite(velocity.up_mps);
+}
+
 bool finiteCommand(const VendorMissionCommand& command)
 {
 	const std::array<float, 11> values = command.fields();
@@ -101,6 +108,35 @@ VendorMissionMappingStatus UnresolvedVendorMissionFrameTransform::transform(
 {
 	output = VendorMissionCommand();
 	return VendorMissionMappingStatus::Unresolved;
+}
+
+VendorMissionMappingStatus EnuToVendorNeuFrameTransform::transform(
+	const CurrentVehicleState&, const PositionYawReference& reference,
+	const core::Velocity3D& velocity_enu, VendorMissionCommand& output) const
+{
+	output = VendorMissionCommand();
+	if (!finiteReference(reference) || !finiteVelocity(velocity_enu))
+	{
+		return VendorMissionMappingStatus::Unresolved;
+	}
+
+	// Current vendor mission axes are NEU: X=North, Y=East, Z=Up.
+	// PR6/PR10 velocities and held references are ENU: X=East, Y=North,
+	// Z=Up. This is an axis permutation only; no sign flip is applied.
+	output.px = static_cast<float>(reference.position_y_m);
+	output.py = static_cast<float>(reference.position_x_m);
+	output.pz = static_cast<float>(reference.position_z_m);
+	output.vx = static_cast<float>(velocity_enu.north_mps);
+	output.vy = static_cast<float>(velocity_enu.east_mps);
+	output.vz = static_cast<float>(velocity_enu.up_mps);
+	output.yaw = static_cast<float>(reference.yaw_rad);
+	output.yaw_rate = 0.0F;
+	output.ax = 0.0F;
+	output.ay = 0.0F;
+	output.az = 0.0F;
+	return finiteCommand(output)
+		? VendorMissionMappingStatus::Mapped
+		: VendorMissionMappingStatus::Unresolved;
 }
 
 VendorMissionMappingStatus IdentityTestVendorMissionFrameTransform::transform(

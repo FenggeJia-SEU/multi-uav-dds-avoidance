@@ -120,6 +120,28 @@ void testMixedIdentityTransformFieldOrder()
 		"mixed command preserves position yaw velocity and deterministic acceleration");
 }
 
+void testProductionEnuToNeuTransform()
+{
+	EnuToVendorNeuFrameTransform transform;
+	VendorMissionCommand command;
+	CurrentVehicleState state = validState(1, 2, 3, 0.4);
+	PositionYawReference reference{1, 2, 3, 0.4};
+	core::Velocity3D velocity;
+	velocity.east_mps = 0.1;
+	velocity.north_mps = 0.2;
+	velocity.up_mps = 0.3;
+
+	require(transform.transform(state, reference, velocity, command) ==
+		VendorMissionMappingStatus::Mapped,
+		"confirmed ENU to vendor NEU transform maps");
+	require(command.px == 2.0F && command.py == 1.0F &&
+		command.pz == 3.0F, "production transform swaps position X/Y");
+	require(command.vx == 0.2F && command.vy == 0.1F &&
+		command.vz == 0.3F, "production transform swaps velocity X/Y");
+	require(command.ax == 0.0F && command.ay == 0.0F &&
+		command.az == 0.0F, "production transform emits zero acceleration");
+}
+
 void testAdapterGatesAndWatchdog()
 {
 	FakeStateProvider provider; provider.state = validState(10, 20, 30, 0.7);
@@ -184,6 +206,7 @@ int main()
 	testStateClassification();
 	testHoldReferenceCapturesAndHolds();
 	testMixedIdentityTransformFieldOrder();
+	testProductionEnuToNeuTransform();
 	testAdapterGatesAndWatchdog();
 	testInvalidStateAndNoZeroFallback();
 	std::cout << "[PASS] vendor mission adapter tests" << std::endl;
