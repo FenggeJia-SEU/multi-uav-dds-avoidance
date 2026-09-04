@@ -1,0 +1,219 @@
+# 前端只读可视化数据契约 v1（Frontend JSON Schema v1）
+
+## 1. 文档目的
+
+本文档定义 Multi-UAV DDS Collision Avoidance System 前端 PR1 的只读可视化数据契约。
+
+该数据契约用于连接：
+
+DDS / Monitoring
+|
+v
+只读可视化数据网关
+|
+v
+HTTP / WebSocket JSON
+|
+v
+浏览器前端
+
+本契约只描述监控数据展示接口，不包含任何飞控操作。
+
+前端网关必须保持只读：
+
+- 不提供解锁接口；
+- 不提供起飞、降落接口；
+- 不提供速度控制；
+- 不提供任务下发；
+- 不修改 DDS Topic；
+- 不修改 IDL；
+- 浏览器不得直接连接 ZRDDS。
+
+---
+
+## 2. JSON 根对象
+
+```json
+{
+  "schema_version": "1.0",
+  "timestamp_ms": 0,
+  "data_mode": "REALTIME",
+  "uavs": [],
+  "alerts": [],
+  "system_status": {},
+  "safety_envelope": {}
+}
+```
+
+## 3. 根字段定义
+
+|字段|类型|描述|当前状态|
+|---|---|---|---|
+|schema_version|string|数据契约版本号|已确认|
+|timestamp_ms|uint64|当前快照时间，单位 ms|已确认|
+|data_mode|enum|REALTIME / REPLAY / DEMO|待实现|
+|uavs|array|无人机状态列表|已确认|
+|alerts|array|当前冲突告警列表|已确认|
+|system_status|object|系统健康状态|待补充|
+|safety_envelope|object|安全距离信息|待确认|
+
+## 4. UAV 状态对象
+
+### 4.1 数据来源
+
+来源：
+multi_uav::core::UavState
+
+已确认字段：
+UAV 编号；
+状态时间戳；
+ENU 三维位置；
+ENU 三维速度。
+
+### 4.2 JSON 示例
+
+```json
+{
+  "uav_id": 1,
+  "timestamp_ms": 123456,
+  "position_enu_m": {
+    "east_m": 10.0,
+    "north_m": 20.0,
+    "up_m": 5.0
+  },
+  "velocity_enu_mps": {
+    "east_mps": 1.0,
+    "north_mps": 0.5,
+    "up_mps": 0.0
+  }
+}
+```
+
+### 4.3 字段定义
+
+|JSON 字段|C++ 来源|单位|状态|
+|---|---|---|---|
+|uav_id|core::UavState::uav_id|无|已确认|
+|timestamp_ms|core::UavState::timestamp_ms|ms|已确认|
+|position_enu_m.east_m|core::Position3D::east_m|m|已确认|
+|position_enu_m.north_m|core::Position3D::north_m|m|已确认|
+|position_enu_m.up_m|core::Position3D::up_m|m|已确认|
+|velocity_enu_mps.east_mps|core::Velocity3D::east_mps|m/s|已确认|
+|velocity_enu_mps.north_mps|core::Velocity3D::north_mps|m/s|已确认|
+|velocity_enu_mps.up_mps|core::Velocity3D::up_mps|m/s|已确认|
+
+## 5. Collision Alert 对象
+
+### 5.1 数据来源
+
+来源：
+multi_uav::core::CollisionAlert
+
+网关只读取已有冲突计算结果。
+前端不重新计算：
+TCPA；
+DCPA；
+最小距离。
+
+### 5.2 字段定义
+
+|JSON 字段|C++ 来源|单位|状态|
+|---|---|---|---|
+|self_uav_id|CollisionAlert::self_id|无|已确认|
+|peer_uav_id|CollisionAlert::peer_id|无|已确认|
+|sequence_number|CollisionAlert::sequence_number|无|已确认|
+|alert_timestamp_ms|CollisionAlert::alert_timestamp_ms|ms|已确认|
+|active|CollisionAlert::active|bool|已确认|
+|risk_level|CollisionRiskLevel|enum|已确认|
+|tcpa_s|CollisionAlert::tcpa_s|s|已确认|
+|dcpa_3d_m|CollisionAlert::dcpa_3d_m|m|已确认|
+|horizontal_separation_m|CollisionAlert::horizontal_separation_m|m|已确认|
+|vertical_separation_m|CollisionAlert::vertical_separation_m|m|已确认|
+
+## 6. 避障状态对象
+
+数据来源：
+multi_uav::core::AvoidanceCommand
+
+|JSON 字段|C++ 来源|状态|
+|---|---|---|
+|uav_id|AvoidanceCommand::uav_id|已确认|
+|timestamp_ms|AvoidanceCommand::timestamp_ms|已确认|
+|avoidance_active|AvoidanceCommand::active|已确认|
+|desired_velocity_enu_mps|AvoidanceCommand::desired_velocity|已确认|
+
+## 7. 未确认字段
+
+以下字段当前没有确认的数据来源：
+
+|字段|状态|
+|---|---|
+|target_enu_m|UNKNOWN|
+|mission_mode|UNKNOWN|
+|planner|UNKNOWN|
+|minimum_separation_m|UNKNOWN|
+|safety_envelope|待确认|
+
+禁止根据算法名称、注释或经验推断字段值。
+
+例如：
+错误：
+
+```json
+{
+  "planner": "ORCA"
+}
+```
+
+正确：
+
+```json
+{
+  "planner": "UNKNOWN"
+}
+```
+
+## 8. 数据模式
+
+JSON 必须包含：
+
+```json
+{
+  "data_mode": "REALTIME"
+}
+```
+
+|模式|描述|
+|---|---|
+|REALTIME|实时监控数据|
+|REPLAY|CSV 回放数据|
+|DEMO|确定性演示数据|
+
+要求：
+三种模式必须明确区分；
+不允许混合真实数据和演示数据；
+DEMO 数据必须显式标记。
+
+## 9. 数据过期规则
+
+实时数据必须支持状态年龄判断。
+当数据超过有效时间：
+必须标记：
+STALE
+不能继续显示为正常实时数据。
+
+## 10. PR1 边界
+
+本数据契约属于前端 PR1：只读可视化数据网关。
+
+本 PR 不包含：
+React/Vue 页面；
+Three.js 三维场景；
+UI 视觉设计；
+动画效果；
+飞控按钮；
+实机控制；
+DDS 修改。
+
+后续三维展示属于独立 PR。
+
