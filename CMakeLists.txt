@@ -243,7 +243,6 @@ if(ENABLE_ROS2_VENDOR_MISSION_SINK)
 
     target_link_libraries(
         multi_uav_vendor_mission_ros2
-        PUBLIC
         multi_uav_real_platform
     )
 
@@ -1116,7 +1115,6 @@ if(BUILD_TESTING)
 
         target_link_libraries(
             ros2_vendor_mission_command_sink_tests
-            PRIVATE
             multi_uav_vendor_mission_ros2
         )
 
@@ -1139,7 +1137,6 @@ if(BUILD_TESTING)
 
         target_link_libraries(
             ros2_vendor_mission_adapter_integration_tests
-            PRIVATE
             multi_uav_vendor_mission_ros2
         )
 
