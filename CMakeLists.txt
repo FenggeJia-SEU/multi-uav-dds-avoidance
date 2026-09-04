@@ -27,6 +27,12 @@ option(
     ON
 )
 
+option(
+    ENABLE_ROS2_VENDOR_MISSION_SINK
+    "Build the optional PR10 ROS 2 vendor mission transport sink"
+    OFF
+)
+
 # 创建当前阶段的主程序。
 add_executable(multi_uav_dds
     apps/main.cpp
@@ -207,6 +213,7 @@ add_library(
     src/platform/RealUavUdpCommandEgress.cpp
     src/platform/RealUavUdpCommandIngress.cpp
     src/platform/RealUavCommandForwarder.cpp
+    src/platform/VendorMissionAdapter.cpp
 )
 
 target_include_directories(
@@ -214,6 +221,39 @@ target_include_directories(
     PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+
+if(ENABLE_ROS2_VENDOR_MISSION_SINK)
+    find_package(ament_cmake REQUIRED)
+    find_package(rclcpp REQUIRED)
+    find_package(std_msgs REQUIRED)
+    find_package(nav_msgs REQUIRED)
+
+    add_library(
+        multi_uav_vendor_mission_ros2
+        STATIC
+        src/platform/Ros2VendorMissionCommandSink.cpp
+        src/platform/Ros2OdometryStateProvider.cpp
+    )
+
+    target_include_directories(
+        multi_uav_vendor_mission_ros2
+        PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        multi_uav_vendor_mission_ros2
+        PUBLIC
+        multi_uav_real_platform
+    )
+
+    ament_target_dependencies(
+        multi_uav_vendor_mission_ros2
+        rclcpp
+        std_msgs
+        nav_msgs
+    )
+endif()
 
 # Raspberry Pi/POSIX UDP command ingress. This layer only receives and
 # validates datagrams; it has no ROS 2, serial or flight-control output.
@@ -1051,6 +1091,78 @@ if(BUILD_TESTING)
         NAME real_uav_udp_command_ingress_tests
         COMMAND real_uav_udp_command_ingress_tests
     )
+
+    add_executable(
+        vendor_mission_adapter_tests
+        tests/VendorMissionAdapterTests.cpp
+    )
+
+    target_link_libraries(
+        vendor_mission_adapter_tests
+        PRIVATE
+        multi_uav_real_platform
+    )
+
+    add_test(
+        NAME vendor_mission_adapter_tests
+        COMMAND vendor_mission_adapter_tests
+    )
+
+    if(ENABLE_ROS2_VENDOR_MISSION_SINK)
+        add_executable(
+            ros2_vendor_mission_command_sink_tests
+            tests/Ros2VendorMissionCommandSinkTests.cpp
+        )
+
+        target_link_libraries(
+            ros2_vendor_mission_command_sink_tests
+            PRIVATE
+            multi_uav_vendor_mission_ros2
+        )
+
+        ament_target_dependencies(
+            ros2_vendor_mission_command_sink_tests
+            rclcpp
+            std_msgs
+            nav_msgs
+        )
+
+        add_test(
+            NAME ros2_vendor_mission_command_sink_tests
+            COMMAND ros2_vendor_mission_command_sink_tests
+        )
+
+        add_executable(
+            ros2_vendor_mission_adapter_integration_tests
+            tests/Ros2VendorMissionAdapterIntegrationTests.cpp
+        )
+
+        target_link_libraries(
+            ros2_vendor_mission_adapter_integration_tests
+            PRIVATE
+            multi_uav_vendor_mission_ros2
+        )
+
+        ament_target_dependencies(
+            ros2_vendor_mission_adapter_integration_tests
+            rclcpp
+            std_msgs
+            nav_msgs
+        )
+
+        add_test(
+            NAME ros2_vendor_mission_adapter_integration_tests
+            COMMAND ros2_vendor_mission_adapter_integration_tests
+        )
+
+        set_tests_properties(
+            ros2_vendor_mission_command_sink_tests
+            ros2_vendor_mission_adapter_integration_tests
+            PROPERTIES
+            RUN_SERIAL TRUE
+            TIMEOUT 60
+        )
+    endif()
 
     add_executable(
         real_uav_command_forwarder_tests
