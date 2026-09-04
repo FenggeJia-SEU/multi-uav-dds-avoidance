@@ -248,6 +248,29 @@ if(UNIX AND NOT WIN32)
     )
 endif()
 
+# Windows-only fixed UDP unicast output. The transport-neutral validation and
+# retry layers remain in multi_uav_real_platform.
+if(WIN32)
+    add_library(
+        multi_uav_real_platform_windows
+        STATIC
+        src/platform/RealUavUdpCommandSocketSender.cpp
+    )
+
+    target_include_directories(
+        multi_uav_real_platform_windows
+        PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        multi_uav_real_platform_windows
+        PUBLIC
+        multi_uav_real_platform
+        ws2_32
+    )
+endif()
+
 # Mock-only multi-node simulation demo. It remains buildable without ZRDDS.
 add_executable(
     simulation_dds_demo
@@ -681,6 +704,76 @@ if(ENABLE_ZRDDS)
 
     configure_zrdds_license(real_uav_avoidance_node)
 
+    # PR9 Windows ZRDDS command reader with one fixed, connected UDP unicast
+    # destination. Unlike the dry-run observer above, this target opens a
+    # socket only after all required endpoint arguments are supplied.
+    if(WIN32)
+        add_executable(
+            real_uav_zrdds_udp_command_sender
+            apps/real_uav_zrdds_udp_command_sender.cpp
+            src/communication/ZrddsCommunication.cpp
+            dds/generated/UavState.cpp
+            dds/generated/UavStateTypeSupport.cpp
+            dds/generated/AvoidanceCommand.cpp
+            dds/generated/AvoidanceCommandTypeSupport.cpp
+            dds/generated/CollisionAlert.cpp
+            dds/generated/CollisionAlertTypeSupport.cpp
+            dds/generated/MissionCommand.cpp
+            dds/generated/MissionCommandTypeSupport.cpp
+            dds/generated/SystemStatus.cpp
+            dds/generated/SystemStatusTypeSupport.cpp
+        )
+
+        target_include_directories(
+            real_uav_zrdds_udp_command_sender
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+            "${ZRDDS_CORE_INCLUDE_DIR}"
+            "${ZRDDS_CPP_INCLUDE_DIR}"
+        )
+
+        target_compile_definitions(
+            real_uav_zrdds_udp_command_sender
+            PRIVATE
+            _ZRDDSCPPINTERFACE
+            _ZRDDSDLLIMPORT
+        )
+
+        if(MSVC)
+            target_compile_options(
+                real_uav_zrdds_udp_command_sender
+                PRIVATE
+                /bigobj
+            )
+        endif()
+
+        target_link_libraries(
+            real_uav_zrdds_udp_command_sender
+            PRIVATE
+            multi_uav_real_platform_windows
+            debug
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+            optimized
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+        )
+
+        add_custom_command(
+            TARGET real_uav_zrdds_udp_command_sender
+            POST_BUILD
+            COMMAND
+                ${CMAKE_COMMAND} -E copy_if_different
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+                "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
+                "$<TARGET_FILE_DIR:real_uav_zrdds_udp_command_sender>"
+            COMMENT "Copying ZRDDS runtime DLLs for real UDP command sender"
+        )
+
+        configure_zrdds_license(real_uav_zrdds_udp_command_sender)
+    endif()
+
     message(STATUS "ZRDDS support enabled")
     message(STATUS "ZRDDS_HOME: ${ZRDDS_HOME_DIR}")
 
@@ -839,6 +932,65 @@ if(BUILD_TESTING)
             WILL_FAIL TRUE
             TIMEOUT 10
         )
+
+        if(WIN32)
+            add_test(
+                NAME real_uav_zrdds_udp_command_sender_help
+                COMMAND real_uav_zrdds_udp_command_sender --help
+            )
+            set_tests_properties(
+                real_uav_zrdds_udp_command_sender_help
+                PROPERTIES
+                PASS_REGULAR_EXPRESSION "REAL UDP OUTPUT ENABLED"
+                TIMEOUT 10
+            )
+
+            add_test(
+                NAME real_uav_zrdds_udp_command_sender_rejects_missing_config
+                COMMAND real_uav_zrdds_udp_command_sender --uav-id 3
+            )
+            set_tests_properties(
+                real_uav_zrdds_udp_command_sender_rejects_missing_config
+                PROPERTIES
+                WILL_FAIL TRUE
+                TIMEOUT 10
+            )
+
+            add_test(
+                NAME real_uav_zrdds_udp_command_sender_rejects_broadcast
+                COMMAND real_uav_zrdds_udp_command_sender
+                    --uav-id 3
+                    --source-address 127.0.0.1
+                    --destination-address 255.255.255.255
+                    --destination-port 16003
+                    --max-horizontal-speed-mps 1.0
+                    --max-vertical-speed-mps 1.0
+            )
+            set_tests_properties(
+                real_uav_zrdds_udp_command_sender_rejects_broadcast
+                PROPERTIES
+                WILL_FAIL TRUE
+                TIMEOUT 10
+            )
+
+            add_test(
+                NAME real_uav_zrdds_udp_command_sender_rejects_unsafe_timing
+                COMMAND real_uav_zrdds_udp_command_sender
+                    --uav-id 3
+                    --source-address 127.0.0.1
+                    --destination-address 127.0.0.1
+                    --destination-port 16003
+                    --max-horizontal-speed-mps 1.0
+                    --max-vertical-speed-mps 1.0
+                    --max-age-ms 301
+            )
+            set_tests_properties(
+                real_uav_zrdds_udp_command_sender_rejects_unsafe_timing
+                PROPERTIES
+                WILL_FAIL TRUE
+                TIMEOUT 10
+            )
+        endif()
     endif()
 
     add_executable(
@@ -908,6 +1060,26 @@ if(BUILD_TESTING)
         NAME real_uav_command_forwarder_tests
         COMMAND real_uav_command_forwarder_tests
     )
+
+    if(WIN32)
+        add_executable(
+            real_uav_udp_command_socket_sender_tests
+            tests/RealUavUdpCommandSocketSenderTests.cpp
+            src/communication/MockCommunication.cpp
+        )
+
+        target_link_libraries(
+            real_uav_udp_command_socket_sender_tests
+            PRIVATE
+            multi_uav_real_platform_windows
+            Threads::Threads
+        )
+
+        add_test(
+            NAME real_uav_udp_command_socket_sender_tests
+            COMMAND real_uav_udp_command_socket_sender_tests
+        )
+    endif()
 
     if(UNIX AND NOT WIN32)
         add_executable(
@@ -2199,6 +2371,87 @@ if(BUILD_TESTING)
                 "$<TARGET_FILE_DIR:real_uav_avoidance_node_zrdds_integration_tests>"
             TIMEOUT 60
         )
+
+        if(WIN32)
+            add_executable(
+                real_uav_zrdds_udp_command_sender_integration_tests
+                tests/RealUavZrddsUdpCommandSenderIntegrationTests.cpp
+                src/communication/ZrddsCommunication.cpp
+                dds/generated/UavState.cpp
+                dds/generated/UavStateTypeSupport.cpp
+                dds/generated/AvoidanceCommand.cpp
+                dds/generated/AvoidanceCommandTypeSupport.cpp
+                dds/generated/CollisionAlert.cpp
+                dds/generated/CollisionAlertTypeSupport.cpp
+                dds/generated/MissionCommand.cpp
+                dds/generated/MissionCommandTypeSupport.cpp
+                dds/generated/SystemStatus.cpp
+                dds/generated/SystemStatusTypeSupport.cpp
+            )
+
+            target_include_directories(
+                real_uav_zrdds_udp_command_sender_integration_tests
+                PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/include
+                ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+                "${ZRDDS_CORE_INCLUDE_DIR}"
+                "${ZRDDS_CPP_INCLUDE_DIR}"
+            )
+
+            target_compile_definitions(
+                real_uav_zrdds_udp_command_sender_integration_tests
+                PRIVATE
+                _ZRDDSCPPINTERFACE
+                _ZRDDSDLLIMPORT
+            )
+
+            if(MSVC)
+                target_compile_options(
+                    real_uav_zrdds_udp_command_sender_integration_tests
+                    PRIVATE
+                    /bigobj
+                )
+            endif()
+
+            target_link_libraries(
+                real_uav_zrdds_udp_command_sender_integration_tests
+                PRIVATE
+                multi_uav_real_platform_windows
+                Threads::Threads
+                debug
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+                optimized
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+            )
+
+            add_custom_command(
+                TARGET real_uav_zrdds_udp_command_sender_integration_tests
+                POST_BUILD
+                COMMAND
+                    ${CMAKE_COMMAND} -E copy_if_different
+                    "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+                    "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+                    "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
+                    "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
+                    "$<TARGET_FILE_DIR:real_uav_zrdds_udp_command_sender_integration_tests>"
+                COMMENT "Copying ZRDDS runtime DLLs for UDP sender integration"
+            )
+
+            add_test(
+                NAME real_uav_zrdds_udp_command_sender_integration_tests
+                COMMAND real_uav_zrdds_udp_command_sender_integration_tests
+            )
+            set_tests_properties(
+                real_uav_zrdds_udp_command_sender_integration_tests
+                PROPERTIES
+                WORKING_DIRECTORY
+                    "$<TARGET_FILE_DIR:real_uav_zrdds_udp_command_sender_integration_tests>"
+                TIMEOUT 60
+                RUN_SERIAL TRUE
+            )
+            configure_zrdds_license(
+                real_uav_zrdds_udp_command_sender_integration_tests)
+        endif()
 
         # These tests share the adapter's fixed DDS domain and UAV_STATE topic.
         # Serial execution prevents cross-test discovery and sample interference.
