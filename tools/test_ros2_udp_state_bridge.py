@@ -3,6 +3,7 @@ import unittest
 from types import SimpleNamespace
 
 from tools import real_uav_state_protocol as protocol
+from tools import ros2_udp_state_bridge as bridge
 
 
 def odom(sec=100, nanosec=500000000, frame_id="map"):
@@ -122,6 +123,27 @@ class Ros2UdpStateProtocolTests(unittest.TestCase):
         for invalid in ("x,+y,+z", "+x,+x,+z", "+x,+y", "+x,+y,+q"):
             with self.assertRaises(ValueError):
                 protocol.AxisMapping.from_spec(invalid)
+
+    def test_fanciswarm_uwb_axes_are_swapped_to_enu(self):
+        mapper = protocol.fanciswarm_uwb_to_enu_mapper()
+        state = protocol.odometry_to_state(odom(), 3, "map", mapper)
+        self.assertEqual("+y,+x,+z", str(mapper.position_axes))
+        self.assertEqual("+y,+x,+z", str(mapper.velocity_axes))
+        self.assertEqual((2.0, 1.0, 3.0), state.position_enu)
+        self.assertEqual((0.2, 0.1, 0.3), state.velocity_enu)
+
+    def test_cli_defaults_to_fanciswarm_uwb_axes(self):
+        args, ros_args = bridge.parse_arguments([
+            "--source-ip", "192.0.2.20",
+            "--windows-ip", "192.0.2.10",
+            "--udp-port", "15003",
+            "--uav-id", "3",
+            "--odom-topic", "/odom_global_003",
+            "--expected-frame-id", "map",
+        ])
+        self.assertEqual("+y,+x,+z", args.position_axes)
+        self.assertEqual("+y,+x,+z", args.velocity_axes)
+        self.assertEqual([], ros_args)
 
     def test_unexpected_frame_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "unexpected Odometry frame_id"):

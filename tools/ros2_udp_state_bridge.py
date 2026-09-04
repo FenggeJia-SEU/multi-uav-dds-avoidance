@@ -9,6 +9,7 @@ try:
         AxisMapping,
         BridgeConfig,
         CoordinateMapper,
+        FANCISWARM_UWB_TO_ENU_AXES,
         MonotonicUdpStateSender,
     )
 except ImportError:  # Direct execution from tools/ on the Raspberry Pi.
@@ -16,11 +17,12 @@ except ImportError:  # Direct execution from tools/ on the Raspberry Pi.
         AxisMapping,
         BridgeConfig,
         CoordinateMapper,
+        FANCISWARM_UWB_TO_ENU_AXES,
         MonotonicUdpStateSender,
     )
 
 
-def main() -> None:
+def parse_arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-ip", required=True)
     parser.add_argument("--windows-ip", required=True)
@@ -28,11 +30,19 @@ def main() -> None:
     parser.add_argument("--uav-id", required=True, type=int)
     parser.add_argument("--odom-topic", required=True)
     parser.add_argument("--expected-frame-id", required=True)
-    parser.add_argument("--position-axes", required=True,
-                        help="signed source axes for ENU, for example +x,-y,+z")
-    parser.add_argument("--velocity-axes", required=True,
-                        help="signed source axes for ENU, independently verified")
-    args, ros_args = parser.parse_known_args()
+    parser.add_argument(
+        "--position-axes", default=FANCISWARM_UWB_TO_ENU_AXES,
+        help=("signed source axes for ENU; defaults to the verified "
+              "FanciSwarm/UWB mapping +y,+x,+z"))
+    parser.add_argument(
+        "--velocity-axes", default=FANCISWARM_UWB_TO_ENU_AXES,
+        help=("signed source axes for ENU; defaults to the verified "
+              "FanciSwarm/UWB mapping +y,+x,+z"))
+    return parser.parse_known_args(argv)
+
+
+def main() -> None:
+    args, ros_args = parse_arguments()
     config = BridgeConfig(
         args.source_ip,
         args.windows_ip,
