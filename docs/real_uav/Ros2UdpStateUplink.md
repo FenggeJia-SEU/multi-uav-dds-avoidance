@@ -26,7 +26,8 @@ python3 tools/ros2_udp_state_bridge.py \
 ```
 
 For the verified UAV3 installation, `fcu_bridge_003` uses `/dev/ttyAMA0` at
-115200 baud and publishes `/odom_global_003` with `frame_id=map` at
+460800 baud. At this rate the bridge receives valid MAVLink heartbeat and
+battery telemetry and publishes `/odom_global_003` with `frame_id=map` at
 approximately 10 Hz after its telemetry handshake. The state ingress example
 port is 15003. Do not reuse the separate PR6 command-port example (16003).
 
