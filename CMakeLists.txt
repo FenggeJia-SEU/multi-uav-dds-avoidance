@@ -814,6 +814,15 @@ if(BUILD_TESTING)
         )
 
         add_test(
+            NAME ros2_udp_state_bridge_tests
+            COMMAND
+                "${CMAKE_COMMAND}" -E env
+                "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}"
+                "${PYTHON_EXECUTABLE}" -m unittest
+                tools.test_ros2_udp_state_bridge
+        )
+
+        add_test(
             NAME visualization_gateway_demo_smoke
             COMMAND
                 "${PYTHON_EXECUTABLE}"

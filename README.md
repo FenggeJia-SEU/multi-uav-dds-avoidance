@@ -38,6 +38,9 @@ Visualization data gateway and browser-facing contract:
 Real-UAV state bridge protocol and bring-up notes:
 [`docs/real_uav/RealUavUdpStateBridge.md`](docs/real_uav/RealUavUdpStateBridge.md).
 
+Raspberry Pi ROS 2 state uplink:
+[`docs/real_uav/Ros2UdpStateUplink.md`](docs/real_uav/Ros2UdpStateUplink.md).
+
 Safety-gated command egress protocol core:
 [`docs/real_uav/RealUavUdpCommandEgress.md`](docs/real_uav/RealUavUdpCommandEgress.md).
 
