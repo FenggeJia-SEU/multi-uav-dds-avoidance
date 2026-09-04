@@ -8,6 +8,7 @@ from typing import Any, Tuple
 PROTOCOL_VERSION = "UAV_STATE_V1"
 MAX_DATAGRAM_BYTES = 512
 MAX_TIMESTAMP_MS = (1 << 64) - 1
+FANCISWARM_UWB_TO_ENU_AXES = "+y,+x,+z"
 
 
 def _validate_specific_ipv4(value: str, field_name: str) -> str:
@@ -97,6 +98,12 @@ class CoordinateMapper:
 
     def velocity_to_enu(self, velocity: Any) -> Tuple[float, float, float]:
         return self.velocity_axes.apply(velocity)
+
+
+def fanciswarm_uwb_to_enu_mapper() -> CoordinateMapper:
+    """Map FanciSwarm/UWB x=north, y=east, z=up vectors to ENU."""
+    axes = AxisMapping.from_spec(FANCISWARM_UWB_TO_ENU_AXES)
+    return CoordinateMapper(axes, axes)
 
 
 def stamp_to_epoch_ms(stamp: Any) -> int:

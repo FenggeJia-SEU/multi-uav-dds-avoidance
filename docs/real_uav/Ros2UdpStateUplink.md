@@ -21,8 +21,8 @@ python3 tools/ros2_udp_state_bridge.py \
   --source-ip 192.168.1.144 \
   --windows-ip <WINDOWS_IPV4> --udp-port 15003 --uav-id 3 \
   --odom-topic /odom_global_003 --expected-frame-id map \
-  --position-axes <SIGNED_ENU_AXES> \
-  --velocity-axes <SIGNED_ENU_AXES>
+  --position-axes +y,+x,+z \
+  --velocity-axes +y,+x,+z
 ```
 
 For the verified UAV3 installation, `fcu_bridge_003` uses `/dev/ttyAMA0` at
@@ -52,10 +52,13 @@ The original Odometry `header.stamp` is converted with
 `sec * 1000 + nanosec // 1000000`; the sender never retimestamps a sample.
 All six values must be finite and the encoded datagram cannot exceed 512 bytes.
 
-Position and velocity mappings are separate required signed permutations. A
+FanciSwarm/UWB reports `x=north`, `y=east`, and `z=up`, while `UAV_STATE_V1`
+uses ENU order (`east`, `north`, `up`). The bridge therefore defaults both
+position and velocity mappings to `+y,+x,+z`; do not use the identity mapping
+`+x,+y,+z` for this installation. Position and velocity mappings remain
+separately overridable signed permutations for other verified platforms. A
 mapping contains east, north and up source components in that order, for
 example `+x,-y,+z`; each of x/y/z must occur exactly once and every sign must be
-written explicitly. There is deliberately no default identity mapping. Fill in
-both mappings only from the propeller-removed direction experiment and record
-the approved values in the test evidence. A frame mismatch is rejected before
-any datagram is sent.
+written explicitly. Override either mapping only from a propeller-removed
+direction experiment and record the approved values in the test evidence. A
+frame mismatch is rejected before any datagram is sent.
