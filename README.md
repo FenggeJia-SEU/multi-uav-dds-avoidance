@@ -59,6 +59,9 @@ Windows ZRDDS command dry-run procedure:
 Raspberry Pi UDP command receiver dry-run procedure:
 [`docs/real_uav/RealUavUdpCommandReceiverDryRun.md`](docs/real_uav/RealUavUdpCommandReceiverDryRun.md).
 
+PR10 fail-closed UDP-to-ROS 2 vendor mission adapter and safety boundary:
+[`docs/real_uav/VendorMissionAdapter.md`](docs/real_uav/VendorMissionAdapter.md).
+
 Initial-flight safety-envelope contract:
 [`docs/real_uav/RealUavSafetyEnvelope.md`](docs/real_uav/RealUavSafetyEnvelope.md).
 
