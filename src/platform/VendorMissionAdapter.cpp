@@ -33,6 +33,12 @@ bool finiteVelocity(const core::Velocity3D& velocity)
 		std::isfinite(velocity.up_mps);
 }
 
+bool isZeroVelocity(const core::Velocity3D& velocity)
+{
+	return velocity.east_mps == 0.0 && velocity.north_mps == 0.0 &&
+		velocity.up_mps == 0.0;
+}
+
 bool finiteCommand(const VendorMissionCommand& command)
 {
 	const std::array<float, 11> values = command.fields();
@@ -86,6 +92,17 @@ bool HoldReferencePosition::referenceFor(
 	return true;
 }
 
+bool HoldReferencePosition::currentReference(
+	PositionYawReference& output) const
+{
+	if (!has_reference_)
+	{
+		return false;
+	}
+	output = reference_;
+	return true;
+}
+
 void HoldReferencePosition::reset()
 {
 	has_reference_ = false;
@@ -120,11 +137,11 @@ VendorMissionMappingStatus EnuToVendorNeuFrameTransform::transform(
 		return VendorMissionMappingStatus::Unresolved;
 	}
 
-	// Current vendor mission axes are NEU: X=North, Y=East, Z=Up.
-	// PR6/PR10 velocities and held references are ENU: X=East, Y=North,
-	// Z=Up. This is an axis permutation only; no sign flip is applied.
-	output.px = static_cast<float>(reference.position_y_m);
-	output.py = static_cast<float>(reference.position_x_m);
+	// Odometry and the held reference already use the vendor mission frame:
+	// X=North, Y=East, Z=Up. Preserve the position and yaw exactly. PR6
+	// velocity alone is ENU and therefore needs the X/Y permutation.
+	output.px = static_cast<float>(reference.position_x_m);
+	output.py = static_cast<float>(reference.position_y_m);
 	output.pz = static_cast<float>(reference.position_z_m);
 	output.vx = static_cast<float>(velocity_enu.north_mps);
 	output.vy = static_cast<float>(velocity_enu.east_mps);
@@ -194,6 +211,7 @@ const char* toString(VendorMissionAdapterStatus status)
 	case VendorMissionAdapterStatus::StateUnavailable: return "state_unavailable";
 	case VendorMissionAdapterStatus::StateStale: return "state_stale";
 	case VendorMissionAdapterStatus::ReferenceUnavailable: return "reference_unavailable";
+	case VendorMissionAdapterStatus::NonzeroVelocityBlocked: return "nonzero_velocity_blocked";
 	case VendorMissionAdapterStatus::MappingUnresolved: return "mapping_unresolved";
 	case VendorMissionAdapterStatus::InvalidMappedCommand: return "invalid_mapped_command";
 	case VendorMissionAdapterStatus::Published: return "published";
@@ -230,14 +248,38 @@ VendorMissionAdapterResult VendorMissionAdapter::tick(core::TimestampMs now_ms)
 	CurrentVehicleState state;
 	result.state_status = state_provider_.currentState(
 		now_ms, config_.max_state_age_ms, state);
-	if (result.state_status == VendorVehicleStateStatus::Invalid)
+	if (result.state_status != VendorVehicleStateStatus::Valid)
 	{
-		result.status = VendorMissionAdapterStatus::StateUnavailable;
-		return result;
-	}
-	if (result.state_status == VendorVehicleStateStatus::Stale)
-	{
-		result.status = VendorMissionAdapterStatus::StateStale;
+		result.status = result.state_status == VendorVehicleStateStatus::Invalid
+			? VendorMissionAdapterStatus::StateUnavailable
+			: VendorMissionAdapterStatus::StateStale;
+		PositionYawReference held_reference;
+		if (!reference_policy_.currentReference(held_reference))
+		{
+			return result;
+		}
+
+		// Once output has started, loss of fresh Odometry must not merely
+		// stop publications and leave a previous nonzero vendor target
+		// latched. Reuse the already validated hold reference and publish a
+		// zero-velocity conservative stop. Never capture a stale reference.
+		result.resolution = RealUavCommandResolution::ConservativeStop;
+		const core::Velocity3D zero_velocity;
+		result.mapping_status = mapper_.mapVelocity(
+			zero_velocity, state, held_reference, result.command);
+		if (result.mapping_status != VendorMissionMappingStatus::Mapped)
+		{
+			result.status = VendorMissionAdapterStatus::MappingUnresolved;
+			return result;
+		}
+		if (!finiteCommand(result.command))
+		{
+			result.status = VendorMissionAdapterStatus::InvalidMappedCommand;
+			return result;
+		}
+		result.status = sink_.publish(config_.mission_topic, result.command)
+			? VendorMissionAdapterStatus::Published
+			: VendorMissionAdapterStatus::PublishFailed;
 		return result;
 	}
 
@@ -249,6 +291,17 @@ VendorMissionAdapterResult VendorMissionAdapter::tick(core::TimestampMs now_ms)
 	}
 	core::Velocity3D velocity;
 	result.resolution = resolver_(now_ms, velocity);
+	if (result.resolution == RealUavCommandResolution::ConservativeStop)
+	{
+		// Enforce the watchdog contract at this final output boundary even if
+		// a faulty resolver returns nonzero data together with Stop.
+		velocity = core::Velocity3D();
+	}
+	else if (!config_.allow_nonzero_velocity && !isZeroVelocity(velocity))
+	{
+		result.status = VendorMissionAdapterStatus::NonzeroVelocityBlocked;
+		return result;
+	}
 	result.mapping_status = mapper_.mapVelocity(
 		velocity, state, reference, result.command);
 	if (result.mapping_status != VendorMissionMappingStatus::Mapped)

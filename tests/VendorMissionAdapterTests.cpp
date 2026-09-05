@@ -52,10 +52,24 @@ public:
 	}
 };
 
+class NonzeroStopResolver
+{
+public:
+	RealUavCommandResolution operator()(
+		core::TimestampMs, core::Velocity3D& output) const
+	{
+		output.east_mps = 9.0;
+		output.north_mps = 8.0;
+		output.up_mps = 7.0;
+		return RealUavCommandResolution::ConservativeStop;
+	}
+};
+
 VendorMissionAdapterConfig enabledConfig()
 {
 	VendorMissionAdapterConfig config;
 	config.output_enabled = true;
+	config.allow_nonzero_velocity = true;
 	config.mission_topic = "/pr10/test_mission";
 	config.publish_rate_hz = 20.0;
 	config.max_state_age_ms = 300;
@@ -109,7 +123,11 @@ void testMixedIdentityTransformFieldOrder()
 	MixedPositionVelocityMissionMapper mapper(transform);
 	VendorMissionCommand command;
 	CurrentVehicleState state = validState(10, 20, 30, 0.7);
-	PositionYawReference reference{10, 20, 30, 0.7};
+	PositionYawReference reference;
+	reference.position_x_m = 10;
+	reference.position_y_m = 20;
+	reference.position_z_m = 30;
+	reference.yaw_rad = 0.7;
 	core::Velocity3D velocity; velocity.east_mps = 1; velocity.north_mps = 2; velocity.up_mps = 0.5;
 	require(mapper.mapVelocity(velocity, state, reference, command) == VendorMissionMappingStatus::Mapped,
 		"test identity transform maps");
@@ -125,7 +143,11 @@ void testProductionEnuToNeuTransform()
 	EnuToVendorNeuFrameTransform transform;
 	VendorMissionCommand command;
 	CurrentVehicleState state = validState(1, 2, 3, 0.4);
-	PositionYawReference reference{1, 2, 3, 0.4};
+	PositionYawReference reference;
+	reference.position_x_m = 1;
+	reference.position_y_m = 2;
+	reference.position_z_m = 3;
+	reference.yaw_rad = 0.4;
 	core::Velocity3D velocity;
 	velocity.east_mps = 0.1;
 	velocity.north_mps = 0.2;
@@ -134,8 +156,8 @@ void testProductionEnuToNeuTransform()
 	require(transform.transform(state, reference, velocity, command) ==
 		VendorMissionMappingStatus::Mapped,
 		"confirmed ENU to vendor NEU transform maps");
-	require(command.px == 2.0F && command.py == 1.0F &&
-		command.pz == 3.0F, "production transform swaps position X/Y");
+	require(command.px == 1.0F && command.py == 2.0F &&
+		command.pz == 3.0F, "production transform preserves vendor position");
 	require(command.vx == 0.2F && command.vy == 0.1F &&
 		command.vz == 0.3F, "production transform swaps velocity X/Y");
 	require(command.ax == 0.0F && command.ay == 0.0F &&
@@ -164,9 +186,13 @@ void testAdapterGatesAndWatchdog()
 	require(adapter.tick(1000).status == VendorMissionAdapterStatus::Published && sink.command.px == 10,
 		"later command holds position reference");
 	provider.status = VendorVehicleStateStatus::Stale;
-	require(adapter.tick(1000).status == VendorMissionAdapterStatus::StateStale,
-		"stale state blocks production publish");
-	require(sink.calls == 2, "stale state does not publish");
+	const VendorMissionAdapterResult stale_stop = adapter.tick(1000);
+	require(stale_stop.status == VendorMissionAdapterStatus::Published &&
+		stale_stop.state_status == VendorVehicleStateStatus::Stale,
+		"stale state publishes a conservative stop after reference capture");
+	require(sink.calls == 3 && sink.command.vx == 0.0F &&
+		sink.command.vy == 0.0F && sink.command.vz == 0.0F,
+		"stale state cannot leave a previous nonzero target latched");
 	adapter.reset();
 	provider.status = VendorVehicleStateStatus::Valid;
 	provider.state.position_x_m = 77;
@@ -180,6 +206,34 @@ void testAdapterGatesAndWatchdog()
 	provider.status = VendorVehicleStateStatus::Valid;
 	require(blocked.tick(1000).status == VendorMissionAdapterStatus::MappingUnresolved,
 		"unresolved frame blocks output");
+}
+
+void testZeroOnlyGateAndConservativeStopEnforcement()
+{
+	FakeStateProvider provider;
+	provider.state = validState(10, 20, 30, 0.7);
+	HoldReferencePosition policy;
+	IdentityTestVendorMissionFrameTransform transform;
+	MixedPositionVelocityMissionMapper mapper(transform);
+	RecordingSink sink;
+
+	VendorMissionAdapterConfig zero_only = enabledConfig();
+	zero_only.allow_nonzero_velocity = false;
+	VendorMissionAdapter blocked(
+		zero_only, SyntheticResolver(), provider, policy, mapper, sink);
+	require(blocked.tick(1000).status ==
+		VendorMissionAdapterStatus::NonzeroVelocityBlocked,
+		"nonzero velocity is blocked unless separately enabled");
+	require(sink.calls == 0, "zero-only gate publishes nothing for nonzero input");
+
+	VendorMissionAdapter stop_adapter(
+		zero_only, NonzeroStopResolver(), provider, policy, mapper, sink);
+	const VendorMissionAdapterResult stopped = stop_adapter.tick(1000);
+	require(stopped.status == VendorMissionAdapterStatus::Published,
+		"conservative stop remains publishable in zero-only mode");
+	require(stopped.command.vx == 0.0F && stopped.command.vy == 0.0F &&
+		stopped.command.vz == 0.0F,
+		"adapter forcibly zeros a conservative-stop resolver result");
 }
 
 void testInvalidStateAndNoZeroFallback()
@@ -208,6 +262,7 @@ int main()
 	testMixedIdentityTransformFieldOrder();
 	testProductionEnuToNeuTransform();
 	testAdapterGatesAndWatchdog();
+	testZeroOnlyGateAndConservativeStopEnforcement();
 	testInvalidStateAndNoZeroFallback();
 	std::cout << "[PASS] vendor mission adapter tests" << std::endl;
 	return 0;

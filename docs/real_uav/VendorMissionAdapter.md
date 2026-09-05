@@ -2,23 +2,27 @@
 
 ## Current safety boundary
 
-The transport-neutral PR10 core contains no ROS 2 dependency. A confirmed
-production ENU-to-vendor frame transform is available, while no production
-flight-control composition executable is included. An optional ROS 2 sink exists behind
-`ENABLE_ROS2_VENDOR_MISSION_SINK=OFF`; it only converts and transports an
-already mapped command. Both the adapter and ROS sink default to output
-disabled. The unresolved mapper/transform remains available as an explicit
-fail-closed option; selecting the production transform does not bypass any
-state, watchdog, reference or output gates.
+The transport-neutral PR10 core contains no ROS 2 dependency. The optional
+`real_uav_ros2_command_adapter` composition and ROS 2 sink exist behind
+`ENABLE_ROS2_VENDOR_MISSION_SINK=OFF`. They bind the PR6 socket receiver and
+watchdog to Odometry, the confirmed ENU-to-vendor transform, and one configured
+mission Topic. Real output is disabled unless `--enable-real-output` is passed;
+even then, nonzero velocity remains blocked unless the separate
+`--allow-nonzero-output` gate is passed. The unresolved mapper/transform remains
+an explicit fail-closed choice.
+
+With real output disabled, the composition uses an in-process dry-run sink.
+It still validates UDP input, Odometry freshness, the watchdog, nonzero gate
+and ENU-to-vendor mapping, then logs `would_publish`; it does not create a ROS
+mission publisher.
 
 No component calls `mav_send_target()`, arms, takes off, lands, changes mode,
 or sends direct MAVLink.
 
-The adapter reuses PR6 through a `RealUavVelocityResolver` callback. A Raspberry
-Pi composition can bind that callback directly to
-`RealUavUdpCommandSocketReceiver::resolveVelocity()`; unit tests bind it to
-`RealUavUdpCommandIngress::resolveVelocity()`. Neither PR6 protocol parsing nor
-its validation/watchdog logic is duplicated or modified.
+The adapter reuses PR6 through a `RealUavVelocityResolver` callback. The
+Raspberry Pi composition binds that callback directly to
+`RealUavUdpCommandSocketReceiver::resolveVelocity()`. Neither PR6 protocol
+parsing nor its validation/watchdog logic is duplicated or modified.
 
 ## Confirmed vendor message shape
 
@@ -36,20 +40,22 @@ eventual transport. Topic name and publish rate are runtime configuration; the
 core exposes the corresponding period but does not implement scheduling.
 
 `IVendorVehicleStateProvider` supplies position, velocity, yaw and source
-timestamp with explicit `Valid`, `Invalid` and `Stale` results. Invalid,
-future or expired state is rejected before mapping; a zero-valued state is
-never used as a substitute. `HoldReferencePosition` captures the first valid
-position and yaw, holds them for the session, and clears them on software reset.
+timestamp with explicit `Valid`, `Invalid` and `Stale` results. A zero-valued
+state is never substituted for missing initial state. `HoldReferencePosition`
+captures the first valid position and yaw and clears them on software reset.
+After capture, stale or invalid Odometry forces publication of that held
+position/yaw with zero velocity so a prior nonzero target is not left latched.
 
-`IVendorMissionFrameTransform` is a separate gate. The production
-`EnuToVendorNeuFrameTransform` maps ENU `(E,N,U)` to vendor `(N,E,U)` by
-swapping X/Y without sign inversion. `UnresolvedVendorMissionFrameTransform`
-remains an explicit fail-closed choice, and
+`IVendorMissionFrameTransform` is a separate gate. Odometry and its held
+position/yaw reference already use the vendor NEU frame and are preserved.
+The production `EnuToVendorNeuFrameTransform` swaps only the incoming PR6
+velocity from ENU `(E,N,U)` to vendor `(N,E,U)` without sign inversion.
+`UnresolvedVendorMissionFrameTransform` remains an explicit fail-closed choice, and
 `IdentityTestVendorMissionFrameTransform` is test-only.
 
 The optional `Ros2VendorMissionCommandSink` converts the structure to
 `std_msgs::msg::Float32MultiArray` with exactly 11 entries. Its topic is
-required configuration and is never hard-coded. `/fcu_mission/mission_003` is
+required configuration and is never hard-coded. `/mission_003` is
 the confirmed UAV3 topic, but it is documentation evidence rather than a
 reusable-core default. The sink has its own disabled-by-default gate and cannot
 bypass the adapter's mapping gate.
@@ -96,8 +102,8 @@ forwards position, velocity, acceleration and yaw fields into
 zero. Therefore the current interface cannot be treated as a velocity-only
 control endpoint.
 
-Real output remains fail-closed until the mixed position/velocity control
-contract is validated in real flight-control behaviour. Remaining limitations
+Nonzero output must remain disabled until the mixed position/velocity control
+contract is validated with propellers removed. Remaining limitations
 include the exact `type_mask`/`coordinate_frame` semantics, whether each target
 dimension is acted on as expected, and vendor behaviour for conservative zero
 velocity and stale input. No mixed-control flight behaviour has been validated.
@@ -106,9 +112,9 @@ When a valid hold reference exists, `ConservativeStop` maps to that same held
 position and yaw with zero velocity. Without valid state or a held reference,
 no command is published.
 
-The production transform is now named and unit-tested, but no real mission
-topic is selected by default. Keep transport-neutral tests buildable with
-`ENABLE_ZRDDS=OFF` and without ROS 2.
+No real mission Topic is selected by default. The composition never arms,
+takes off, lands or changes flight mode. Keep transport-neutral tests buildable
+with `ENABLE_ZRDDS=OFF` and without ROS 2.
 
 ## Optional ROS 2 validation build
 
@@ -117,9 +123,8 @@ Only a sourced ROS 2/ament environment can enable the transport target. Source
 `ament_cmake`, `rclcpp`, `std_msgs` and `nav_msgs`. The integration test creates
 an Odometry publisher on `/pr10_test/odom` and observes the converted mission
 message on `/pr10_test/mission`. It checks the complete transport chain,
-fresh/stale/invalid timestamp gating, and ConservativeStop after the PR6
-watchdog expires. No automated test uses `/fcu_mission/mission_003`; a real
-mission-topic composition remains intentionally absent.
+fresh/stale/invalid timestamp handling, and ConservativeStop after the PR6
+watchdog expires. No automated test uses the real `/mission_003` Topic.
 
 For a clean Raspberry Pi Humble shell, the equivalent commands are:
 
@@ -130,9 +135,31 @@ cmake -S . -B out/build/pi-pr10 \
   -DENABLE_ZRDDS=OFF -DENABLE_ROS2_VENDOR_MISSION_SINK=ON \
   -DBUILD_TESTING=ON
 cmake --build out/build/pi-pr10 --target \
+  real_uav_ros2_command_adapter \
   ros2_vendor_mission_command_sink_tests \
   ros2_vendor_mission_adapter_integration_tests
 ctest --test-dir out/build/pi-pr10 \
-  -R '^ros2_vendor_mission_(command_sink|adapter_integration)_tests$' \
+  -R '^(ros2_vendor_mission_.*|real_uav_ros2_command_adapter_.*)$' \
   --output-on-failure
 ```
+
+First run with output disabled:
+
+```bash
+./out/build/pi-pr10/real_uav_ros2_command_adapter \
+  --uav-id 3 --listen-address 0.0.0.0 --listen-port 16003 \
+  --source-address <WINDOWS_IPV4> \
+  --max-horizontal-speed-mps 2.0 --max-vertical-speed-mps 1.0 \
+  --odometry-topic /odom_global_003 --mission-topic /mission_003 \
+  --duration-ms 60000
+```
+
+The expected evidence includes `[UDP] accepted`, an `[ADAPTER]` transition to
+`resolution=fresh`, a `[DRY-RUN] would_publish` record, and a later transition
+back to `resolution=conservative_stop`. No `/mission_003` publisher is created.
+
+Only after the dry-run succeeds, remove the propellers and add
+`--enable-real-output` for the zero-velocity test. Do not pass
+`--allow-nonzero-output` until the mixed-control contract and the zero-output
+test have both been approved. On shutdown the receiver is reset and the
+adapter attempts one final conservative-stop publication.

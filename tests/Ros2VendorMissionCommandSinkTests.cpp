@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <memory>
 
 namespace
@@ -88,6 +89,10 @@ void testRosConversionAndTransportGate(rclcpp::Node& node)
 		"transport rejects a topic mismatch");
 	require(enabled.publish(enabled_config.mission_topic, command),
 		"transport publishes converted message on test topic");
+	VendorMissionCommand nonfinite = command;
+	nonfinite.vx = std::numeric_limits<float>::quiet_NaN();
+	require(!enabled.publish(enabled_config.mission_topic, nonfinite),
+		"transport rejects a non-finite command even when called directly");
 
 	NeverResolvedMapper unresolved;
 	VendorMissionAdapterConfig adapter_config;
@@ -135,6 +140,13 @@ void testOdometryConversionAndQuaternionYaw()
 		state.velocity_z_mps == 0.5, "Odometry velocity is preserved");
 	require(std::fabs(state.yaw_rad - 1.5707963267948966) < 1e-12,
 		"quaternion converts to yaw");
+
+	message.pose.pose.orientation.x = 0.0;
+	message.pose.pose.orientation.y = 0.0;
+	message.pose.pose.orientation.z = 0.0;
+	message.pose.pose.orientation.w = 0.0;
+	require(!odometryToCurrentVehicleState(message).valid,
+		"zero-norm quaternion is rejected");
 }
 
 } // namespace

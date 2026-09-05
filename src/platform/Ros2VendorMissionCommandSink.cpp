@@ -1,5 +1,6 @@
 #include "multi_uav/platform/Ros2VendorMissionCommandSink.hpp"
 
+#include <cmath>
 #include <exception>
 
 namespace multi_uav
@@ -26,6 +27,13 @@ bool Ros2VendorMissionCommandSink::publish(
 	if (!isEnabled() || topic != config_.mission_topic)
 	{
 		return false;
+	}
+	for (float value : command.fields())
+	{
+		if (!std::isfinite(value))
+		{
+			return false;
+		}
 	}
 	try
 	{

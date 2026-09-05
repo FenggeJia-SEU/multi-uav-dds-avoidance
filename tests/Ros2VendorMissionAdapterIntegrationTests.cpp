@@ -134,10 +134,11 @@ void testOdometryToMissionChain(
 		"fresh PR6 command establishes the velocity source");
 
 	HoldReferencePosition reference_policy;
-	IdentityTestVendorMissionFrameTransform identity_transform;
-	MixedPositionVelocityMissionMapper mapper(identity_transform);
+	EnuToVendorNeuFrameTransform production_transform;
+	MixedPositionVelocityMissionMapper mapper(production_transform);
 	VendorMissionAdapterConfig adapter_config;
 	adapter_config.output_enabled = true;
+	adapter_config.allow_nonzero_velocity = true;
 	adapter_config.mission_topic = "/pr10_test/mission";
 	adapter_config.publish_rate_hz = 20.0;
 	adapter_config.max_state_age_ms = 300;
@@ -171,13 +172,17 @@ void testOdometryToMissionChain(
 		"fresh PR6 command is selected");
 	spinUntil(executor, [&mission_count]() { return mission_count == 1; });
 	assertMissionFields(latest_mission, 10.0F, 20.0F, 30.0F,
-		1.0F, 2.0F, 0.5F,
+		2.0F, 1.0F, 0.5F,
 		static_cast<float>(1.5707963267948966));
 
 	const auto stale = adapter.tick(1301);
-	require(stale.status == VendorMissionAdapterStatus::StateStale,
-		"stale Odometry blocks mapping and publication");
-	require(mission_count == 1, "stale state does not publish");
+	require(stale.status == VendorMissionAdapterStatus::Published &&
+		stale.state_status == VendorVehicleStateStatus::Stale,
+		"stale Odometry publishes a held-reference conservative stop");
+	spinUntil(executor, [&mission_count]() { return mission_count == 2; });
+	assertMissionFields(latest_mission, 10.0F, 20.0F, 30.0F,
+		0.0F, 0.0F, 0.0F,
+		static_cast<float>(1.5707963267948966));
 
 	odom_publisher->publish(makeOdometry(0, 0));
 	spinUntil(executor, [&provider]()
@@ -187,9 +192,10 @@ void testOdometryToMissionChain(
 			VendorVehicleStateStatus::Invalid;
 	});
 	const auto invalid = adapter.tick(1000);
-	require(invalid.status == VendorMissionAdapterStatus::StateUnavailable,
-		"invalid Odometry timestamp blocks mapping");
-	require(mission_count == 1, "invalid state does not publish");
+	require(invalid.status == VendorMissionAdapterStatus::Published &&
+		invalid.state_status == VendorVehicleStateStatus::Invalid,
+		"invalid Odometry publishes a held-reference conservative stop");
+	spinUntil(executor, [&mission_count]() { return mission_count == 3; });
 
 	// Refresh state while retaining the original hold reference. The PR6
 	// command has expired at 1301, so the adapter must publish a conservative
@@ -206,7 +212,7 @@ void testOdometryToMissionChain(
 		"fresh state permits conservative-stop publication");
 	require(stopped.resolution == RealUavCommandResolution::ConservativeStop,
 		"expired PR6 command selects conservative stop");
-	spinUntil(executor, [&mission_count]() { return mission_count == 2; });
+	spinUntil(executor, [&mission_count]() { return mission_count == 4; });
 	assertMissionFields(latest_mission, 10.0F, 20.0F, 30.0F,
 		0.0F, 0.0F, 0.0F,
 		static_cast<float>(1.5707963267948966));

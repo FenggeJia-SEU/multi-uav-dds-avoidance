@@ -285,6 +285,26 @@ if(UNIX AND NOT WIN32)
         PRIVATE
         multi_uav_real_platform_posix
     )
+
+    if(ENABLE_ROS2_VENDOR_MISSION_SINK)
+        add_executable(
+            real_uav_ros2_command_adapter
+            apps/real_uav_ros2_command_adapter.cpp
+        )
+
+        target_link_libraries(
+            real_uav_ros2_command_adapter
+            multi_uav_real_platform_posix
+            multi_uav_vendor_mission_ros2
+        )
+
+        ament_target_dependencies(
+            real_uav_ros2_command_adapter
+            rclcpp
+            std_msgs
+            nav_msgs
+        )
+    endif()
 endif()
 
 # Windows-only fixed UDP unicast output. The transport-neutral validation and
@@ -1152,6 +1172,28 @@ if(BUILD_TESTING)
             COMMAND ros2_vendor_mission_adapter_integration_tests
         )
 
+        if(TARGET real_uav_ros2_command_adapter)
+            add_test(
+                NAME real_uav_ros2_command_adapter_help
+                COMMAND real_uav_ros2_command_adapter --help
+            )
+
+            add_test(
+                NAME real_uav_ros2_command_adapter_disabled_smoke
+                COMMAND
+                    real_uav_ros2_command_adapter
+                    --uav-id 3
+                    --listen-address 127.0.0.1
+                    --listen-port 16003
+                    --source-address 127.0.0.1
+                    --max-horizontal-speed-mps 2.0
+                    --max-vertical-speed-mps 1.0
+                    --odometry-topic /pr10_test/odom
+                    --mission-topic /pr10_test/mission
+                    --duration-ms 1
+            )
+        endif()
+
         set_tests_properties(
             ros2_vendor_mission_command_sink_tests
             ros2_vendor_mission_adapter_integration_tests
@@ -1159,6 +1201,16 @@ if(BUILD_TESTING)
             RUN_SERIAL TRUE
             TIMEOUT 60
         )
+
+        if(TARGET real_uav_ros2_command_adapter)
+            set_tests_properties(
+                real_uav_ros2_command_adapter_help
+                real_uav_ros2_command_adapter_disabled_smoke
+                PROPERTIES
+                RUN_SERIAL TRUE
+                TIMEOUT 30
+            )
+        endif()
     endif()
 
     add_executable(

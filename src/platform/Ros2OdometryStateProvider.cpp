@@ -22,6 +22,18 @@ CurrentVehicleState odometryToCurrentVehicleState(
 	{
 		return state;
 	}
+	const auto& orientation = message.pose.pose.orientation;
+	const double orientation_norm_squared =
+		orientation.x * orientation.x + orientation.y * orientation.y +
+		orientation.z * orientation.z + orientation.w * orientation.w;
+	if (!std::isfinite(orientation_norm_squared) ||
+		orientation_norm_squared <= 1e-12)
+	{
+		return state;
+	}
+	const double inverse_orientation_norm =
+		1.0 / std::sqrt(orientation_norm_squared);
+
 	state.timestamp_ms = static_cast<core::TimestampMs>(stamp.sec) * 1000ULL +
 		static_cast<core::TimestampMs>(stamp.nanosec) / 1000000ULL;
 	state.position_x_m = message.pose.pose.position.x;
@@ -31,10 +43,10 @@ CurrentVehicleState odometryToCurrentVehicleState(
 	state.velocity_y_mps = message.twist.twist.linear.y;
 	state.velocity_z_mps = message.twist.twist.linear.z;
 	state.yaw_rad = quaternionToYaw(
-		message.pose.pose.orientation.x,
-		message.pose.pose.orientation.y,
-		message.pose.pose.orientation.z,
-		message.pose.pose.orientation.w);
+		orientation.x * inverse_orientation_norm,
+		orientation.y * inverse_orientation_norm,
+		orientation.z * inverse_orientation_norm,
+		orientation.w * inverse_orientation_norm);
 	state.valid = state.timestamp_ms != 0 &&
 		std::isfinite(state.position_x_m) && std::isfinite(state.position_y_m) &&
 		std::isfinite(state.position_z_m) && std::isfinite(state.velocity_x_mps) &&

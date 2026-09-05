@@ -15,6 +15,7 @@ namespace platform
 
 struct CurrentVehicleState
 {
+	// Raw vendor Odometry frame: X=North, Y=East, Z=Up for FanciSwarm/UWB.
 	bool valid = false;
 	double position_x_m = 0.0;
 	double position_y_m = 0.0;
@@ -44,6 +45,7 @@ public:
 
 struct PositionYawReference
 {
+	// Held in the raw vendor Odometry frame and sent back without permutation.
 	double position_x_m = 0.0;
 	double position_y_m = 0.0;
 	double position_z_m = 0.0;
@@ -56,6 +58,7 @@ public:
 	virtual ~IPositionReferencePolicy() = default;
 	virtual bool referenceFor(const CurrentVehicleState& state,
 		PositionYawReference& output) = 0;
+	virtual bool currentReference(PositionYawReference& output) const = 0;
 	virtual void reset() = 0;
 };
 
@@ -64,6 +67,7 @@ class HoldReferencePosition final : public IPositionReferencePolicy
 public:
 	bool referenceFor(const CurrentVehicleState& state,
 		PositionYawReference& output) override;
+	bool currentReference(PositionYawReference& output) const override;
 	void reset() override;
 	bool hasReference() const;
 
@@ -114,8 +118,9 @@ public:
 };
 
 /**
- * Production ENU to vendor NEU transform confirmed for the current UAV3
- * mission interface: vendor X=N, Y=E, Z=Up. No sign inversion is applied.
+ * Production command transform confirmed for the current UAV3 mission
+ * interface. The held position/yaw already use the vendor NEU frame and are
+ * preserved. Only the incoming PR6 velocity is converted from ENU to NEU.
  */
 class EnuToVendorNeuFrameTransform final
 	: public IVendorMissionFrameTransform
@@ -192,6 +197,7 @@ using RealUavVelocityResolver = std::function<RealUavCommandResolution(
 struct VendorMissionAdapterConfig
 {
 	bool output_enabled = false;
+	bool allow_nonzero_velocity = false;
 	std::string mission_topic;
 	double publish_rate_hz = 0.0;
 	core::TimestampMs max_state_age_ms = 300;
@@ -204,6 +210,7 @@ enum class VendorMissionAdapterStatus : std::uint8_t
 	StateUnavailable,
 	StateStale,
 	ReferenceUnavailable,
+	NonzeroVelocityBlocked,
 	MappingUnresolved,
 	InvalidMappedCommand,
 	Published,
