@@ -1,6 +1,6 @@
 # Read-only visualization data gateway
 
-This is frontend PR1. It freezes one browser-facing JSON contract and provides
+This gateway includes optimization PR1 source metadata. It freezes one browser-facing JSON contract and provides
 the data path required by the separate 3D dashboard PR. The gateway is a
 side-channel: it cannot publish `MISSION_COMMAND`, `AVOIDANCE_COMMAND`, or any
 flight-control output.
@@ -19,9 +19,9 @@ The HTTP server accepts only `127.0.0.1` or `localhost`. This PR intentionally
 does not provide a LAN listener option.
 
 Gateway `demo` positions follow a bounded continuous 20-second cycle, so a
-generic client cannot lose the vehicles to unbounded synthetic motion. The PR2
-dashboard treats incoming `DEMO` as permission to run its richer local scenario
-laboratory; `LIVE` and `REPLAY` snapshots are always rendered as received.
+generic client cannot lose the vehicles to unbounded synthetic motion. The
+dashboard local demo runs independently. Its real and DDS simulation views
+reject `DEMO` frames; `LIVE` and `REPLAY` retain source positions.
 
 ## Browser contract
 
@@ -36,6 +36,7 @@ All snapshots contain these top-level fields:
 | `alerts` | Current active pair alerts; never reconstructed without `peer_id` |
 | `system_status` | Latest status for each `reporter_id` |
 | `safety_envelope` | Runtime configuration or explicit unconfigured values |
+| `source` | Additive gateway metadata: declared origin, session, source generation/health, age policy |
 
 ENU values are objects with `east`, `north`, and `up` fields. A live UAV is
 marked `STALE` when its source timestamp is in the future or its age is greater
@@ -88,16 +89,21 @@ configuration, then run:
 
 ```powershell
 $feed = ".\out\build\x64-Debug-v140-ZRDDS\Debug\visualization_dds_feed.exe"
-& python .\visualization\gateway.py live --feed-executable $feed --monitor-id 9001
+& python .\visualization\gateway.py live --feed-executable $feed --monitor-id 9001 --source-kind real
 ```
 
+Use `--source-kind simulation` for DDS simulation publishers and select **DDS 仿真**
+in the dashboard; use `--source-kind real` for the actual state bridge and select
+**实机遥测**. The default `unspecified` preserves legacy CLI compatibility but is
+rejected by those two dashboard views. These options label the existing stream;
+they do not start simulators or connect aircraft themselves.
+
 Do not pass safety values until the running algorithm/vehicle configuration is
-confirmed during the later real-UAV integration work. When that configuration
+confirmed. When that configuration
 is available, `--horizontal-safety-m` and `--vertical-safety-m` must be supplied
 together; the gateway will otherwise keep the envelope explicitly unconfigured.
 
-Open `http://127.0.0.1:8765/api/v1/snapshot` for an HTTP smoke check. The next
-frontend PR can consume `ws://127.0.0.1:8765/ws` directly.
+Open `http://127.0.0.1:8765/api/v1/snapshot` for an HTTP smoke check. The dashboard consumes `ws://127.0.0.1:8765/ws` directly.
 
 ## Validation
 
@@ -118,3 +124,34 @@ Push-Location $build
 & $ctest -C Debug --output-on-failure
 Pop-Location
 ```
+
+
+## Additive source contract (schema 1.0)
+
+`SnapshotHub` attaches `source` to HTTP/WebSocket snapshots and `--once` output.
+It overwrites any upstream field of the same name; provenance comes from the
+operator's gateway configuration, not source JSON claims.
+
+| Field | Values / semantics |
+| --- | --- |
+| `kind` | `DEMO`, `SIMULATION`, `REAL`, `REPLAY`, `UNSPECIFIED` |
+| `session_id` | Random identifier for each gateway process; not a device ID |
+| `generation` | Increases for each upstream publish, unchanged on gateway heartbeat |
+| `state` | `STARTING`, `HEALTHY`, `STALE`, `FAILED`, `STOPPED` |
+| `last_update_age_ms` | Monotonic elapsed time since last upstream publish; null before first publish |
+| `stale_after_ms` | Configured per-UAV freshness threshold |
+
+An upstream gap exceeding `max(3000, 3 * interval_ms)` makes source health stale,
+even if the WebSocket continues sending cached snapshots. `healthz` returns 503
+when the source is not healthy. Feed failure/stop remains visible in cached
+snapshots; CSV completion is `STOPPED` and keeps recorded timestamps. Gateway
+source health is distinct from `SYSTEM_STATUS` and DDS QoS events.
+
+Old snapshot consumers may ignore this field. Old CSV snapshots without `source`
+are accepted by the replay view; unlabelled LIVE is intentionally insufficient
+for real/simulation selection. Metadata is declarative, not authenticated
+hardware detection. It neither isolates DDS domains nor filters mixed publishers.
+
+All mutation endpoints remain disabled. Source selection only chooses which
+incoming data the browser displays; restarting the gateway with the desired
+source is an explicit terminal operation.

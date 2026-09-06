@@ -1,4 +1,13 @@
 export type DataMode = "LIVE" | "REPLAY" | "DEMO";
+export type SourceSelection = "DEMO" | "SIMULATION" | "REAL" | "REPLAY";
+export interface SourceMetadata {
+  kind: SourceSelection | "UNSPECIFIED";
+  session_id: string;
+  generation?: number;
+  state: "STARTING" | "HEALTHY" | "STALE" | "FAILED" | "STOPPED";
+  last_update_age_ms: number | null;
+  stale_after_ms: number;
+}
 export type RiskLevel = "NONE" | "WARNING" | "CRITICAL" | "UNKNOWN";
 export type UavStatus = "ONLINE" | "STALE";
 
@@ -79,6 +88,8 @@ export interface VisualizationSnapshot {
   alerts: AlertSnapshot[];
   system_status: SystemStatusSnapshot[];
   safety_envelope: SafetyEnvelopeSnapshot;
+  source?: SourceMetadata;
 }
 
-export type StreamState = "CONNECTING" | "CONNECTED" | "DEMO_FALLBACK";
+export type StreamState = "LOCAL_DEMO" | "CONNECTING" | "WAITING" | "CONNECTED"
+  | "DISCONNECTED" | "STALLED" | "SOURCE_MISMATCH" | "SOURCE_FAILED" | "REPLAY_ENDED";

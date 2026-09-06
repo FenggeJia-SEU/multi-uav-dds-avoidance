@@ -6,6 +6,7 @@ import socket
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -18,6 +19,73 @@ SPEC.loader.exec_module(gateway)
 
 
 class VisualizationGatewayTests(unittest.TestCase):
+    def test_source_metadata_declares_origin_and_identifies_each_gateway_session(self):
+        first = gateway.SnapshotHub(source_kind="REAL")
+        second = gateway.SnapshotHub(source_kind="SIMULATION")
+        snapshot = self.make_demo()
+        snapshot["data_mode"] = "LIVE"
+        first.publish(snapshot)
+        second.publish(snapshot)
+        result, _ = first.snapshot()
+        other, _ = second.snapshot()
+        self.assertEqual("REAL", result["source"]["kind"])
+        self.assertEqual("SIMULATION", other["source"]["kind"])
+        self.assertNotEqual(result["source"]["session_id"], other["source"]["session_id"])
+        self.assertEqual(1, result["source"]["generation"])
+        self.assertNotIn("source", snapshot)
+
+    def test_gateway_heartbeat_does_not_refresh_upstream_health_or_generation(self):
+        hub = gateway.SnapshotHub(source_kind="REAL", source_timeout_ms=3000)
+        with mock.patch.object(gateway.time, "monotonic", return_value=10.0):
+            hub.publish(self.make_demo())
+        with mock.patch.object(gateway.time, "monotonic", return_value=14.0):
+            snapshot, generation = hub.snapshot()
+            self.assertEqual("STALE", snapshot["source"]["state"])
+            self.assertEqual(4000, snapshot["source"]["last_update_age_ms"])
+            self.assertEqual("STALE", hub.health()["status"])
+            self.assertEqual(1, generation)
+            self.assertEqual(1, snapshot["source"]["generation"])
+            hub.publish(self.make_demo())
+            self.assertEqual("HEALTHY", hub.health()["status"])
+
+    def test_feed_failure_and_replay_completion_remain_visible_in_snapshot(self):
+        hub = gateway.SnapshotHub(source_kind="REAL")
+        hub.publish(self.make_demo())
+        hub.fail("feed exited")
+        hub.stop()
+        self.assertEqual("FAILED", hub.snapshot()[0]["source"]["state"])
+        replay = gateway.SnapshotHub(source_kind="REPLAY")
+        snapshot = self.make_demo()
+        snapshot["data_mode"] = "REPLAY"
+        replay.publish(snapshot)
+        replay.stop("replay completed")
+        self.assertEqual("STOPPED", replay.snapshot()[0]["source"]["state"])
+        self.assertEqual(snapshot["timestamp_ms"], replay.snapshot()[0]["timestamp_ms"])
+
+    def test_live_source_cli_is_explicit_and_old_cli_remains_unspecified(self):
+        self.assertEqual("real", gateway.parse_args([
+            "live", "--feed-executable", "feed", "--source-kind", "real"]).source_kind)
+        self.assertEqual("unspecified", gateway.parse_args([
+            "live", "--feed-executable", "feed"]).source_kind)
+
+    def test_health_endpoint_reports_a_stalled_upstream_even_with_cached_snapshot(self):
+        hub = gateway.SnapshotHub(source_kind="REAL")
+        with mock.patch.object(gateway.time, "monotonic", return_value=0.0):
+            hub.publish(self.make_demo())
+        server = gateway.create_server("127.0.0.1", 0, hub)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with mock.patch.object(gateway.time, "monotonic", return_value=4.0):
+                with self.assertRaises(urllib.error.HTTPError) as raised:
+                    urllib.request.urlopen("http://127.0.0.1:{}/api/v1/healthz".format(server.server_port))
+                self.assertEqual(503, raised.exception.code)
+                self.assertEqual("STALE", json.loads(raised.exception.read())["status"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
     def make_demo(self):
         hub = gateway.SnapshotHub(stale_after_ms=300)
         source = gateway.DemoSource(

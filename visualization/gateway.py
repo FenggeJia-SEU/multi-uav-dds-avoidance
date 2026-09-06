@@ -22,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
 try:
     from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -121,18 +122,24 @@ def refresh_live_staleness(snapshot, current_ms, stale_after_ms):
 
 
 class SnapshotHub(object):
-    def __init__(self, stale_after_ms=1000):
+    def __init__(self, stale_after_ms=1000, source_kind="UNSPECIFIED",
+                 source_timeout_ms=3000):
         self._condition = threading.Condition()
         self._snapshot = None
         self._generation = 0
         self._source_state = "STARTING"
         self._source_detail = "waiting for first snapshot"
         self._stale_after_ms = stale_after_ms
+        self._source_kind = source_kind
+        self._source_timeout_ms = source_timeout_ms
+        self._session_id = uuid.uuid4().hex
+        self._last_publish = None
 
     def publish(self, snapshot):
         validate_snapshot(snapshot)
         with self._condition:
             self._snapshot = copy.deepcopy(snapshot)
+            self._last_publish = time.monotonic()
             self._generation += 1
             self._source_state = "HEALTHY"
             self._source_detail = "snapshot available"
@@ -155,9 +162,7 @@ class SnapshotHub(object):
         with self._condition:
             if self._snapshot is None:
                 return None, self._generation
-            snapshot = refresh_live_staleness(
-                self._snapshot, now_ms(), self._stale_after_ms)
-            return snapshot, self._generation
+            return self._project_snapshot(), self._generation
 
     def wait_for_update(self, generation, timeout):
         with self._condition:
@@ -165,18 +170,39 @@ class SnapshotHub(object):
                 self._condition.wait(timeout)
             if self._snapshot is None:
                 return None, self._generation
-            snapshot = refresh_live_staleness(
-                self._snapshot, now_ms(), self._stale_after_ms)
-            return snapshot, self._generation
+            return self._project_snapshot(), self._generation
+
+    def _source_metadata(self):
+        age = (None if self._last_publish is None else
+               max(0, int((time.monotonic() - self._last_publish) * 1000)))
+        state = self._source_state
+        if state == "HEALTHY" and age is not None and age > self._source_timeout_ms:
+            state = "STALE"
+        return {
+            # Operator-declared provenance; not automatic hardware detection.
+            "kind": self._source_kind,
+            "session_id": self._session_id,
+            "generation": self._generation,
+            "state": state,
+            "last_update_age_ms": age,
+            "stale_after_ms": self._stale_after_ms,
+        }
+
+    def _project_snapshot(self):
+        snapshot = refresh_live_staleness(
+            self._snapshot, now_ms(), self._stale_after_ms)
+        snapshot["source"] = self._source_metadata()
+        return snapshot
 
     def health(self):
         with self._condition:
             return {
-                "status": self._source_state,
+                "status": self._source_metadata()["state"],
                 "detail": self._source_detail,
                 "has_snapshot": self._snapshot is not None,
                 "schema_version": SCHEMA_VERSION,
                 "read_only": True,
+                "source": self._source_metadata(),
             }
 
 
@@ -638,6 +664,9 @@ def parse_args(argv):
     live = subparsers.add_parser("live", help="consume visualization_dds_feed")
     live.add_argument("--feed-executable", required=True)
     live.add_argument("--monitor-id", type=int, default=9001)
+    live.add_argument("--source-kind", choices=("simulation", "real", "unspecified"),
+                      default="unspecified",
+                      help="declare the DDS publishers' origin; not auto-detected")
     add_common_source_arguments(live)
 
     args = parser.parse_args(argv)
@@ -689,7 +718,10 @@ def make_source(args, hub):
 
 def main(argv=None):
     args = parse_args(argv)
-    hub = SnapshotHub(args.stale_after_ms)
+    source_kind = (args.source_kind.upper() if args.mode == "live" else
+                   "REPLAY" if args.mode == "csv" else "DEMO")
+    hub = SnapshotHub(args.stale_after_ms, source_kind,
+                      max(3000, args.interval_ms * 3))
     try:
         source = make_source(args, hub)
     except (OSError, ValueError) as error:
@@ -706,7 +738,8 @@ def main(argv=None):
                 print("[gateway] --once is available for demo and csv modes",
                       file=sys.stderr)
                 return 2
-            validate_snapshot(snapshot)
+            hub.publish(snapshot)
+            snapshot, _ = hub.snapshot()
             print(json.dumps(snapshot, separators=(",", ":"), allow_nan=False))
             return 0
         except (OSError, ValueError) as error:

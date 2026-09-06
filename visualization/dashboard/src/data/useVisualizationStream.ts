@@ -1,228 +1,81 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { StreamState, VisualizationSnapshot } from "../types";
-import {
-  DEMO_CYCLE_TICKS,
-  demoCycleProgress,
-  makeDemoSnapshot,
-  type DemoPlannerId,
-  type DemoScenarioId,
-} from "./demoScenario";
-import {
-  appendSnapshot,
-  parseSnapshot,
-} from "./snapshot";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import type { SourceSelection, StreamState } from "../types";
+import { DEMO_CYCLE_TICKS, demoCycleProgress, makeDemoSnapshot,
+  type DemoPlannerId, type DemoScenarioId } from "./demoScenario";
+import { ageLiveSnapshot, emptySnapshot, historyReducer, initialHistory } from "./sourceSession";
+import { connectGateway } from "./gatewayConnection";
 
 const DEFAULT_WS_URL = "ws://127.0.0.1:8765/ws";
-const RECONNECT_DELAY_MS = 3000;
-const FALLBACK_DELAY_MS = 1200;
 
-export interface VisualizationStream {
-  snapshot: VisualizationSnapshot;
-  frames: VisualizationSnapshot[];
-  cursor: number;
-  paused: boolean;
-  streamState: StreamState;
-  gatewayUrl: string;
-  invalidFrameCount: number;
-  demoScenario: DemoScenarioId;
-  demoPlanner: DemoPlannerId;
-  demoProgress: number;
-  setDemoScenario: (scenario: DemoScenarioId) => void;
-  setDemoPlanner: (planner: DemoPlannerId) => void;
-  restartDemo: () => void;
-  togglePaused: () => void;
-  seek: (index: number) => void;
-  jumpToLatest: () => void;
-}
-
-export function useVisualizationStream(): VisualizationStream {
-  const gatewayUrl =
-    import.meta.env.VITE_GATEWAY_WS_URL?.trim() || DEFAULT_WS_URL;
-  const [demoScenario, setDemoScenario] =
-    useState<DemoScenarioId>("HEAD_ON");
-  const [demoPlanner, setDemoPlanner] =
-    useState<DemoPlannerId>("ORCA");
+export function useVisualizationStream() {
+  const [sourceSelection, setSourceSelection] = useState<SourceSelection>("DEMO");
+  const [gatewayUrl, setGatewayUrl] = useState(import.meta.env.VITE_GATEWAY_WS_URL?.trim() || DEFAULT_WS_URL);
+  const [connectionRevision, setConnectionRevision] = useState(0);
+  const [demoScenario, setDemoScenario] = useState<DemoScenarioId>("HEAD_ON");
+  const [demoPlanner, setDemoPlanner] = useState<DemoPlannerId>("ORCA");
   const [demoRevision, setDemoRevision] = useState(0);
-  const initial = useMemo(
-    () => makeDemoSnapshot(0, Date.now(), "HEAD_ON", "ORCA"),
-    [],
-  );
-  const [frames, setFrames] = useState<VisualizationSnapshot[]>([initial]);
-  const [cursor, setCursor] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const [streamState, setStreamState] =
-    useState<StreamState>("CONNECTING");
+  const [history, dispatch] = useReducer(historyReducer, initialHistory);
+  const [streamState, setStreamState] = useState<StreamState>("LOCAL_DEMO");
+  const [connectionDetail, setConnectionDetail] = useState("");
   const [invalidFrameCount, setInvalidFrameCount] = useState(0);
   const [demoProgress, setDemoProgress] = useState(0);
-  const pausedRef = useRef(paused);
-  const demoTickRef = useRef(1);
-  const modeRef = useRef(initial.data_mode);
+  const [clock, setClock] = useState(0);
+  const receivedAt = useRef(0);
 
   useEffect(() => {
-    pausedRef.current = paused;
-  }, [paused]);
+    const timer = window.setInterval(() => setClock(performance.now()), 250);
+    return () => window.clearInterval(timer);
+  }, []);
 
-  const publish = useCallback((
-    snapshot: VisualizationSnapshot,
-    resetHistory = false,
-  ) => {
-    setFrames((previous) => {
-      const next =
-        !resetHistory && modeRef.current === snapshot.data_mode
-          ? appendSnapshot(previous, snapshot)
-          : [snapshot];
-      modeRef.current = snapshot.data_mode;
-      if (!pausedRef.current) setCursor(next.length - 1);
-      return next;
+  useEffect(() => {
+    dispatch({ type: "reset" });
+    setInvalidFrameCount(0);
+    receivedAt.current = 0;
+    if (sourceSelection === "DEMO") {
+      setStreamState("LOCAL_DEMO");
+      setConnectionDetail("浏览器生成的演示轨迹；未运行 C++ 规划器，未连接 DDS。");
+      let tick = 0;
+      const emit = () => {
+        dispatch({ type: "receive", snapshot: makeDemoSnapshot(tick, Date.now(), demoScenario, demoPlanner),
+          reset: tick % DEMO_CYCLE_TICKS === 0 });
+        setDemoProgress(demoCycleProgress(tick));
+        tick += 1;
+      };
+      emit();
+      const timer = window.setInterval(emit, 100);
+      return () => window.clearInterval(timer);
+    }
+    return connectGateway(gatewayUrl, sourceSelection, {
+      onSnapshot: (snapshot, reset) => {
+        receivedAt.current = performance.now();
+        setClock(receivedAt.current);
+        dispatch({ type: "receive", snapshot, reset });
+      },
+      onState: (state, detail) => { setStreamState(state); setConnectionDetail(detail); },
+      onInvalid: () => setInvalidFrameCount((count) => count + 1),
     });
+  }, [sourceSelection, gatewayUrl, connectionRevision, demoScenario, demoPlanner, demoRevision]);
+
+  const frames = history.frozen ?? history.live;
+  const paused = history.frozen !== null;
+  const cursor = Math.max(0, Math.min(history.cursor, frames.length - 1));
+  const rawSnapshot = frames[cursor] ?? emptySnapshot(sourceSelection);
+  const receivedAgeMs = Math.max(0, clock - receivedAt.current);
+  const snapshot = useMemo(() => paused ? rawSnapshot : ageLiveSnapshot(rawSnapshot, receivedAgeMs,
+    ["DISCONNECTED", "STALLED", "SOURCE_MISMATCH", "SOURCE_FAILED"].includes(streamState)),
+  [paused, rawSnapshot, receivedAgeMs, streamState]);
+
+  const connectToGateway = useCallback((address: string) => {
+    setGatewayUrl(address.trim());
+    setConnectionRevision((revision) => revision + 1);
   }, []);
+  const restartDemo = useCallback(() => setDemoRevision((revision) => revision + 1), []);
+  const togglePaused = useCallback(() => dispatch({ type: paused ? "resume" : "pause" }), [paused]);
+  const seek = useCallback((index: number) => dispatch({ type: "seek", cursor: index }), []);
+  const jumpToLatest = useCallback(() => dispatch({ type: "resume" }), []);
 
-  useEffect(() => {
-    const snapshot = makeDemoSnapshot(
-      0,
-      Date.now(),
-      demoScenario,
-      demoPlanner,
-    );
-    demoTickRef.current = 1;
-    modeRef.current = "DEMO";
-    setFrames([snapshot]);
-    setCursor(0);
-    setPaused(false);
-    setDemoProgress(0);
-  }, [demoPlanner, demoRevision, demoScenario]);
-
-  useEffect(() => {
-    let disposed = false;
-    let socket: WebSocket | null = null;
-    let fallbackTimer: number | null = null;
-    let demoTimer: number | null = null;
-    let reconnectTimer: number | null = null;
-
-    const stopDemo = () => {
-      if (demoTimer !== null) window.clearInterval(demoTimer);
-      demoTimer = null;
-    };
-
-    const emitDemo = () => {
-      const tick = demoTickRef.current;
-      const cycleTick = tick % DEMO_CYCLE_TICKS;
-      const resetHistory = tick > 0 && cycleTick === 0;
-      publish(
-        makeDemoSnapshot(
-          tick,
-          Date.now(),
-          demoScenario,
-          demoPlanner,
-        ),
-        resetHistory,
-      );
-      setDemoProgress(demoCycleProgress(tick));
-      demoTickRef.current += 1;
-    };
-
-    const startDemo = (fallback: boolean) => {
-      if (disposed) return;
-      if (fallback) setStreamState("DEMO_FALLBACK");
-      if (demoTimer !== null) return;
-      emitDemo();
-      demoTimer = window.setInterval(emitDemo, 100);
-    };
-
-    const connect = () => {
-      if (disposed) return;
-      if (demoTimer === null) setStreamState("CONNECTING");
-      socket = new WebSocket(gatewayUrl);
-
-      fallbackTimer = window.setTimeout(
-        () => startDemo(true),
-        FALLBACK_DELAY_MS,
-      );
-
-      socket.onopen = () => {
-        if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
-        fallbackTimer = null;
-        setStreamState("CONNECTED");
-      };
-
-      socket.onmessage = (event) => {
-        if (typeof event.data !== "string") return;
-        const snapshot = parseSnapshot(event.data);
-        if (snapshot) {
-          setStreamState("CONNECTED");
-          if (snapshot.data_mode === "DEMO") {
-            startDemo(false);
-          } else {
-            stopDemo();
-            publish(snapshot);
-          }
-        } else {
-          setInvalidFrameCount((count) => count + 1);
-        }
-      };
-
-      socket.onerror = () => socket?.close();
-      socket.onclose = () => {
-        if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
-        fallbackTimer = null;
-        startDemo(true);
-        if (!disposed) {
-          reconnectTimer = window.setTimeout(connect, RECONNECT_DELAY_MS);
-        }
-      };
-    };
-
-    connect();
-    return () => {
-      disposed = true;
-      socket?.close();
-      stopDemo();
-      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
-      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-    };
-  }, [demoPlanner, demoRevision, demoScenario, gatewayUrl, publish]);
-
-  const safeCursor = Math.min(cursor, frames.length - 1);
-  const snapshot = frames[safeCursor] ?? initial;
-
-  const seek = useCallback((index: number) => {
-    setPaused(true);
-    setCursor(Math.max(0, index));
-  }, []);
-
-  const jumpToLatest = useCallback(() => {
-    setPaused(false);
-    setCursor(frames.length - 1);
-  }, [frames.length]);
-
-  const togglePaused = useCallback(() => {
-    setPaused((current) => {
-      const next = !current;
-      if (!next) setCursor(frames.length - 1);
-      return next;
-    });
-  }, [frames.length]);
-
-  const restartDemo = useCallback(() => {
-    setDemoRevision((revision) => revision + 1);
-  }, []);
-
-  return {
-    snapshot,
-    frames,
-    cursor: safeCursor,
-    paused,
-    streamState,
-    gatewayUrl,
-    invalidFrameCount,
-    demoScenario,
-    demoPlanner,
-    demoProgress,
-    setDemoScenario,
-    setDemoPlanner,
-    restartDemo,
-    togglePaused,
-    seek,
-    jumpToLatest,
-  };
+  return { snapshot, frames, cursor, paused, streamState, gatewayUrl, invalidFrameCount,
+    demoScenario, demoPlanner, demoProgress, setDemoScenario, setDemoPlanner, restartDemo,
+    togglePaused, seek, jumpToLatest, sourceSelection, setSourceSelection, connectToGateway,
+    connectionDetail, receivedAgeMs };
 }
