@@ -147,6 +147,16 @@ export function isVisualizationSnapshot(
   if (!isRecord(value)) return false;
   if (value.schema_version !== "1.0") return false;
   if (!isFiniteNumber(value.timestamp_ms)) return false;
+  if (value.source !== undefined) {
+    const source = value.source;
+    if (!isRecord(source)
+      || !["DEMO", "SIMULATION", "REAL", "REPLAY", "UNSPECIFIED"].includes(String(source.kind))
+      || typeof source.session_id !== "string" || !source.session_id
+      || (source.generation !== undefined && (!isFiniteNumber(source.generation) || !Number.isInteger(source.generation) || source.generation < 0))
+      || !["STARTING", "HEALTHY", "STALE", "FAILED", "STOPPED"].includes(String(source.state))
+      || !(source.last_update_age_ms === null || (isFiniteNumber(source.last_update_age_ms) && source.last_update_age_ms >= 0))
+      || !isFiniteNumber(source.stale_after_ms) || source.stale_after_ms <= 0) return false;
+  }
   if (!["LIVE", "REPLAY", "DEMO"].includes(String(value.data_mode))) {
     return false;
   }

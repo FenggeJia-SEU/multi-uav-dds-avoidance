@@ -55,7 +55,7 @@ export function MetricChart({ frames }: MetricChartProps) {
       },
       series: [
         {
-          name: "状态时延 ms",
+          name: "状态年龄 ms",
           type: "line",
           showSymbol: false,
           smooth: 0.25,
@@ -82,5 +82,5 @@ export function MetricChart({ frames }: MetricChartProps) {
     };
   }, [frames]);
 
-  return <div className="metric-chart" ref={containerRef} aria-label="状态时延与算法耗时趋势" />;
+  return <div className="metric-chart" ref={containerRef} aria-label="状态年龄与算法耗时趋势" />;
 }

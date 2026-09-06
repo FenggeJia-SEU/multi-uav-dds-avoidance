@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { EnuVector, VisualizationSnapshot } from "../types";
+import { trajectorySegments } from "../data/sourceSession";
 
 const UAV_COLORS = [0x47ddff, 0xf3b85c, 0xa889ff, 0x58e7a0, 0xff7897];
 
@@ -60,11 +61,8 @@ function addTrajectory(
   uavId: number,
   color: number,
 ) {
-  const points = frames
-    .map((frame) => frame.uavs.find((uav) => uav.uav_id === uavId))
-    .filter((uav) => uav !== undefined)
-    .map((uav) => toThree(uav.position_enu_m));
-  if (points.length < 2) return;
+  trajectorySegments(frames, uavId).forEach((segment) => {
+  const points = segment.map(toThree);
   const geometry = new THREE.BufferGeometry().setFromPoints(points);
   const material = new THREE.LineBasicMaterial({
     color,
@@ -72,6 +70,7 @@ function addTrajectory(
     opacity: 0.62,
   });
   group.add(new THREE.Line(geometry, material));
+  });
 }
 
 function addUavMarker(
@@ -335,7 +334,7 @@ export function AirspaceScene({
       dataGroup.add(line);
     });
 
-    if (fittedViewRef.current !== viewKey) {
+    if (snapshot.uavs.length > 0 && fittedViewRef.current !== viewKey) {
       fitSnapshot(state, snapshot);
       fittedViewRef.current = viewKey;
     }
