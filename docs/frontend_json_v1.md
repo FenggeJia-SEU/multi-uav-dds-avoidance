@@ -135,6 +135,16 @@ ENU 三维速度。
 |velocity_enu_mps.east_mps|core::Velocity3D::east_mps|m/s|已确认|
 |velocity_enu_mps.north_mps|core::Velocity3D::north_mps|m/s|已确认|
 |velocity_enu_mps.up_mps|core::Velocity3D::up_mps|m/s|已确认|
+|target_enu_m|monitoring::UAVStatus::target_position|m|仅在有效 AvoidanceCommand 存在时可用；当前语义为基于 desired_velocity 的 1 s 预测点；不可用时输出 null|
+|mission_mode|当前无真实生产数据来源|无|REALTIME 当前固定输出 "UNKNOWN"；不得从 UAVStatus::mode 猜测任务状态|
+|planner|monitoring::UAVStatus::planner|无|已确认；未知时输出 "UNKNOWN"|
+|avoidance_active|monitoring::UAVStatus::avoidance_active|bool|已确认|
+|risk_level|monitoring::UAVStatus::risk_level|enum|已确认；输出 "NONE" / "WARNING" / "CRITICAL"|
+|tcpa_s|monitoring::UAVStatus::tcpa_s|s|活动告警存在时可用；无有效值时输出 null|
+|dcpa_m|monitoring::UAVStatus::dcpa_m|m|来源为 CollisionAlert::dcpa_3d_m；无有效值时输出 null|
+|minimum_separation_m|monitoring::UAVStatus::min_separation_m|m|REALTIME 当前无真实赋值来源；输出 null|
+|state_age_ms|monitoring::UAVStatus::state_age_ms|ms|已确认|
+|communication_health|无 per-UAV 真实来源|无|当前输出 "UNKNOWN"|
 
 ## 5. Collision Alert 对象
 
@@ -182,21 +192,33 @@ multi_uav::core::AvoidanceCommand
 
 由 JsonSnapshotSerializer 输出。
 
-### 7.2 后端已有但未输出字段
+### 7.2 后端已有字段及当前输出策略
 
 |字段|来源|状态|
 |---|---|---|
-|position_enu_m|UAVStatus::state.position|available but not exposed|
-|velocity_enu_mps|UAVStatus::state.velocity|available but not exposed|
-|target_enu_m|UAVStatus::target_position|available but not exposed|
-|planner|UAVStatus::planner|available but not exposed|
-|mode|UAVStatus::mode|available but not exposed|
-|risk_level|UAVStatus::risk_level|available but not exposed|
-|min_separation_m|UAVStatus::min_separation_m|available but not exposed|
+|target_enu_m|UAVStatus::target_position|可输出；无有效 command 时为 null|
+|planner|UAVStatus::planner|可输出；未知时为 "UNKNOWN"|
+|mission_mode|当前无真实生产数据来源|REALTIME 输出 "UNKNOWN"；UAVStatus::mode 不作为任务状态依据|
+|risk_level|UAVStatus::risk_level|可输出|
+|min_separation_m|UAVStatus::min_separation_m|REALTIME source unavailable; output null|
+|communication_health (per-UAV)|无|UNKNOWN|
 
 ### 7.3 UNKNOWN 字段
 
 只有没有任何代码来源的字段才标记 UNKNOWN。
+
+### 7.4 JSON 缺失值策略
+
+数值或对象数据有字段定义但当前无有效真实值时：
+
+- JSON 输出 `null`；
+- 不输出 C++ 内部 sentinel，例如 `-1.0`、`-999.0`。
+
+枚举或状态无法确认时：
+
+- JSON 输出 `"UNKNOWN"`。
+
+字段不得因为当前无数据而从 JSON 对象中静默省略。
 
 ## 8. 数据模式
 
@@ -207,6 +229,12 @@ JSON 必须包含：
   "data_mode": "REALTIME"
 }
 ```
+
+JSON 枚举表示：
+
+- `FrontendDataMode::REALTIME` -> `"REALTIME"`
+- `FrontendDataMode::REPLAY` -> `"REPLAY"`
+- `FrontendDataMode::DEMO` -> `"DEMO"`
 
 |模式|描述|
 |---|---|
