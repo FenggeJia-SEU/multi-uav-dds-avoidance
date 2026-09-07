@@ -1,5 +1,7 @@
 # Read-only 3D visualization dashboard
 
+PR5 adds a DDS formation view with scripted triangle/line/column transitions, crossing-traffic avoidance, slot errors and recovery metrics: [DdsFormationSimulation.md](DdsFormationSimulation.md).
+
 DDS Topic / QoS / event observability and the isolated-domain demonstration: [DdsObservability.md](DdsObservability.md).
 
 PR4 adds the default **预测与预警** view: constant-velocity forecasts, CPA,

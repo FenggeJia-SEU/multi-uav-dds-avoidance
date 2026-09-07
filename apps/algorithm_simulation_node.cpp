@@ -29,13 +29,13 @@ std::uint64_t number(const std::string& text) {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string(argv[1]) == "--describe") {
-            std::cout << "{\"protocol\":\"algorithm-simulation/1\",\"transport\":\"ZRDDS\",\"domains\":[84,85]}\n";
+            std::cout << "{\"protocol\":\"algorithm-simulation/1\",\"transport\":\"ZRDDS\",\"domains\":[84,85],\"formation_version\":1}\n";
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--help") {
             std::cout << "C++ algorithm simulation. One DDS Participant per process.\n"
-                << "--role controller|uav --uav-id 64001|64002|64003\n"
-                << "--scenario head-on|crossing|overtaking|convergence|recovery\n"
+                << "--role controller|uav --uav-id 64001|64002|64003|64004\n"
+                << "--scenario head-on|crossing|overtaking|convergence|recovery|formation-switch|formation-recovery\n"
                 << "--planner none|apf|vo|rvo|orca|delay-aware-orca\n"
                 << "--domain-id 84|85 (84 demonstration; 85 test)\n"
                 << "--duration-ms 1000..120000 (default 60000)\n"
@@ -64,7 +64,7 @@ int main(int argc, char** argv) {
                 domain = static_cast<std::uint32_t>(n);
             } else if (arg == "--uav-id") {
                 const auto n = number(value);
-                if (n < 64001 || n > 64003) throw std::invalid_argument("invalid simulation UAV id");
+                if (n < 64001 || n > 64004) throw std::invalid_argument("invalid simulation UAV id");
                 id = static_cast<core::UavId>(n);
             } else throw std::invalid_argument("unknown option " + arg);
         }

@@ -27,6 +27,9 @@ gateway = module("sim_gateway_test", ROOT / "gateway.py")
 def metadata():
     return json.loads((ROOT / "tests/fixtures/algorithm-controller.json").read_text())
 
+def formation_metadata():
+    return json.loads((ROOT / "tests/fixtures/formation-controller.json").read_text())
+
 class SimulationControlTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -52,6 +55,57 @@ class SimulationControlTests(unittest.TestCase):
         for key, value in (("minimum_separation_m", float("nan")), ("collision_pairs", True), ("state_samples", 1.5)):
             item = metadata(); item["metrics"][key] = value
             with self.assertRaises(ValueError): sim.validate_metadata(item, "head-on", "orca")
+
+    def test_formation_cpp_fixture_and_strict_metric_contract(self):
+        item = formation_metadata()
+        sim.validate_metadata(item, "formation-recovery", "orca")
+        for key, value in (("available", 1), ("shape", "unknown"), ("script_time_ms", 35001),
+                           ("sample_count", 1), ("recovery_count", True), ("rms_error_m", float("nan")),
+                           ("slots", []), ("reference_enu_m", {"east": 0, "north": float("inf"), "up": 5})):
+            corrupt = formation_metadata(); corrupt["formation"][key] = value
+            with self.assertRaises(ValueError): sim.validate_metadata(corrupt, "formation-recovery", "orca")
+        for patch in ({"formation": None}, {"config_id": "pr3-v1:formation-recovery:60000"}, {"vehicles": item["vehicles"][:3]}):
+            with self.assertRaises(ValueError): sim.validate_metadata(dict(item, **patch), "formation-recovery", "orca")
+        ordinary = metadata(); ordinary["formation"] = item["formation"]
+        with self.assertRaises(ValueError): sim.validate_metadata(ordinary,"head-on","orca")
+
+    def test_unavailable_formation_requires_null_instantaneous_errors(self):
+        item = formation_metadata(); f = item["formation"]
+        f.update(available=False, rms_error_m=None, max_error_m=None, tracking_state="HOLDING")
+        for slot in f["slots"]: slot["error_m"] = None
+        sim.validate_metadata(item,"formation-recovery","orca")
+        f["slots"][0]["error_m"] = 0
+        with self.assertRaises(ValueError): sim.validate_metadata(item,"formation-recovery","orca")
+
+    def test_old_executable_rejects_formation_before_stopping_run(self):
+        with mock.patch.object(self.source,"_end_run") as stop:
+            with self.assertRaisesRegex(ValueError,"rebuild"):
+                self.source.command({"action":"start","scenario":"formation-recovery","planner":"orca"})
+            stop.assert_not_called()
+
+    def test_formation_launches_three_members_and_one_intruder_in_reserved_domain(self):
+        self.source.formation_supported = True
+        with mock.patch.object(self.source,"_spawn") as spawn:
+            self.source.command({"action":"start","scenario":"formation-recovery","planner":"orca"})
+            calls = spawn.call_args_list
+            self.assertEqual(6,len(calls))
+            self.assertEqual(["feed","uav-64001","uav-64002","uav-64003","uav-64004","controller"], [c.args[0] for c in calls])
+            for call in calls:
+                args = call.args[1]; self.assertEqual("84",args[args.index("--domain-id")+1])
+
+    def test_formation_sideband_cannot_overwrite_dds_positions(self):
+        self.source._scenario = "formation-recovery"; self.source._epoch = "formation"
+        self.source._current = dict(formation_metadata(),run_id="formation",transport="ZRDDS",domain_id=84)
+        snapshot = gateway.DemoSource(self.hub,100,gateway.safety_envelope()).make_snapshot(0)
+        snapshot["data_mode"] = "LIVE"
+        template = snapshot["uavs"][0]
+        snapshot["uavs"] = [dict(copy.deepcopy(template),uav_id=i) for i in range(64001,64005)]
+        actual = [copy.deepcopy(u["position_enu_m"]) for u in snapshot["uavs"]]
+        self.source._publish_feed(snapshot)
+        published = self.hub.snapshot()[0]
+        self.assertEqual(actual,[u["position_enu_m"] for u in published["uavs"]])
+        self.assertEqual([64001,64002,64003,64004],[u["uav_id"] for u in published["uavs"]])
+        self.assertEqual(self.source._current["formation"],published["simulation"]["formation"])
 
     def test_invalid_request_does_not_stop_existing_run(self):
         with mock.patch.object(self.source, "_end_run") as stop:

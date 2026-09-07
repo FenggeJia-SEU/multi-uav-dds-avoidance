@@ -1,0 +1,136 @@
+{
+  "protocol": "algorithm-simulation/1",
+  "timestamp_ms": 137600,
+  "scenario": "formation-recovery",
+  "planner": "orca",
+  "config_id": "pr5-v1:formation-recovery:60000",
+  "phase": "COMPLETED",
+  "duration_ms": 60000,
+  "step_ms": 100,
+  "safety_distance_m": 3,
+  "collision_distance_m": 1,
+  "goal_tolerance_m": 0.25,
+  "metrics": {
+    "elapsed_ms": 36600,
+    "state_samples": 1508,
+    "complete_state_ticks": 367,
+    "incomplete_state_ticks": 0,
+    "commands_published": 1464,
+    "alerts_observed": 470,
+    "reached_uavs": 4,
+    "collision_pairs": 0,
+    "safety_violation_pairs": 2,
+    "minimum_separation_m": 2.84882759035,
+    "path_length_m": 125.944132673,
+    "max_compute_time_ms": 0.406801
+  },
+  "vehicles": [
+    {
+      "uav_id": 64001,
+      "start_enu_m": {
+        "east": -14,
+        "north": 0,
+        "up": 5
+      },
+      "goal_enu_m": {
+        "east": 14,
+        "north": 0,
+        "up": 5
+      },
+      "cruise_speed_mps": 3
+    },
+    {
+      "uav_id": 64002,
+      "start_enu_m": {
+        "east": -19,
+        "north": 5,
+        "up": 5
+      },
+      "goal_enu_m": {
+        "east": 9,
+        "north": 5,
+        "up": 5
+      },
+      "cruise_speed_mps": 3
+    },
+    {
+      "uav_id": 64003,
+      "start_enu_m": {
+        "east": -19,
+        "north": -5,
+        "up": 5
+      },
+      "goal_enu_m": {
+        "east": 9,
+        "north": -5,
+        "up": 5
+      },
+      "cruise_speed_mps": 3
+    },
+    {
+      "uav_id": 64004,
+      "start_enu_m": {
+        "east": -2,
+        "north": -20,
+        "up": 5
+      },
+      "goal_enu_m": {
+        "east": -2,
+        "north": 20,
+        "up": 5
+      },
+      "cruise_speed_mps": 1.25
+    }
+  ],
+  "formation": {
+    "version": 1,
+    "script_time_ms": 35000,
+    "shape": "TRIANGLE",
+    "transitioning": false,
+    "tracking_state": "STABLE",
+    "available": true,
+    "avoidance_intervention": false,
+    "reference_enu_m": {
+      "east": 14,
+      "north": 0,
+      "up": 5
+    },
+    "slots": [
+      {
+        "uav_id": 64001,
+        "target_enu_m": {
+          "east": 14,
+          "north": 0,
+          "up": 5
+        },
+        "error_m": 2.52394557778e-09
+      },
+      {
+        "uav_id": 64002,
+        "target_enu_m": {
+          "east": 9,
+          "north": 5,
+          "up": 5
+        },
+        "error_m": 1.04055219035e-06
+      },
+      {
+        "uav_id": 64003,
+        "target_enu_m": {
+          "east": 9,
+          "north": -5,
+          "up": 5
+        },
+        "error_m": 3.5527136788e-15
+      }
+    ],
+    "rms_error_m": 6.00764854481e-07,
+    "max_error_m": 1.04055219035e-06,
+    "sample_count": 1101,
+    "overall_rms_m": 0.122422867697,
+    "peak_error_m": 0.66398482337,
+    "recovery_count": 1,
+    "last_recovery_ms": 2100,
+    "recovery_pending": false
+  }
+}

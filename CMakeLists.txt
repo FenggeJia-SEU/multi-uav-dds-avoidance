@@ -191,6 +191,7 @@ add_library(
     src/simulation/SimulationUavNode.cpp
     src/simulation/ScenarioFactory.cpp
     src/simulation/AlgorithmSimulation.cpp
+    src/simulation/FormationGuidance.cpp
 )
 
 target_include_directories(
@@ -886,6 +887,11 @@ if(BUILD_TESTING)
     target_link_libraries(algorithm_simulation_tests PRIVATE multi_uav_simulation Threads::Threads)
     add_test(NAME algorithm_simulation_tests COMMAND algorithm_simulation_tests)
 
+    add_executable(formation_simulation_tests tests/FormationSimulationTests.cpp
+        src/communication/MockCommunication.cpp)
+    target_link_libraries(formation_simulation_tests PRIVATE multi_uav_simulation Threads::Threads)
+    add_test(NAME formation_simulation_tests COMMAND formation_simulation_tests)
+
     add_executable(
         visualization_snapshot_tests
         tests/VisualizationSnapshotTests.cpp
@@ -957,6 +963,16 @@ if(BUILD_TESTING)
                     --feed "$<TARGET_FILE:visualization_dds_feed>"
                     --log-dir "${CMAKE_CURRENT_BINARY_DIR}/algorithm-native-evidence")
             set_tests_properties(algorithm_simulation_native_dds PROPERTIES TIMEOUT 200 RUN_SERIAL TRUE)
+            foreach(formation_scenario formation-switch formation-recovery)
+                add_test(NAME ${formation_scenario}_native_dds
+                    COMMAND "${PYTHON_EXECUTABLE}"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/visualization/tests/native_formation_smoke.py"
+                        --node "$<TARGET_FILE:algorithm_simulation_node>"
+                        --feed "$<TARGET_FILE:visualization_dds_feed>"
+                        --scenario ${formation_scenario}
+                        --log-dir "${CMAKE_CURRENT_BINARY_DIR}/formation-native-evidence")
+                set_tests_properties(${formation_scenario}_native_dds PROPERTIES TIMEOUT 210 RUN_SERIAL TRUE)
+            endforeach()
         endif()
         add_test(
             NAME real_uav_avoidance_node_help
