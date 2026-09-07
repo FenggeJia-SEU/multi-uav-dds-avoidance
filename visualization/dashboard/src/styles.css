@@ -603,3 +603,25 @@ h2 { font-size: 1rem; font-weight: 650; letter-spacing: 0.05em; }
   .formation-metrics { grid-template-columns: 1fr; }
   .formation-panel .panel-heading { flex-wrap: wrap; gap: 12px; }
 }
+
+/* PR6: evidence controls stay outside the 3D canvas and its legend. */
+.recording-panel, .defense-guide { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 14px 0; padding: 16px 20px; border: 1px solid #254957; background: #0c1b25; border-radius: 12px; }
+.recording-panel .eyebrow { margin: 0 0 5px; }
+.recording-panel button, .recording-panel select, .defense-guide button, .experiment-results > button { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border: 1px solid #326076; border-radius: 6px; color: #d5ecf5; background: #142d3b; cursor: pointer; }
+.recording-panel label { display: flex; align-items: center; gap: 8px; }
+.recording-note { flex-basis: 100%; margin: 0; color: #97b7c9; font-size: 13px; line-height: 1.65; }
+.file-input { display: none; }
+.defense-guide details { flex: 1; min-width: 0; }
+.defense-guide summary { color: #8bdded; cursor: pointer; }
+.defense-guide nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.defense-guide button[aria-pressed="true"] { background: #1b6070; border-color: #42d2eb; }
+.defense-guide p { margin: 12px 0 0; line-height: 1.7; color: #a7c5d5; }
+.fault-explanation { margin: 14px 0; padding: 14px 18px; border-left: 3px solid #f6b852; background: #32291d; color: #efc789; }
+.fault-explanation p { margin: 8px 0 0; line-height: 1.65; font-size: 13px; }
+.presentation-mode .algorithm-lab .experiment-results { font-size: 14px; }
+.presentation-mode .scene-panel { min-height: 680px; }
+.presentation-mode .defense-guide { border-color: #42d2eb; }
+.recording-panel button:disabled, .experiment-results > button:disabled { opacity: .45; cursor: default; }
+@media (max-width: 800px) { .recording-panel, .defense-guide { padding: 14px; } .recording-panel > div { flex-basis: 100%; } .presentation-mode .scene-panel { min-height: 460px; } }
+
+.recording-summary { display: grid; gap: 8px; width: 100%; padding: 12px; background: #102d37; border-left: 3px solid #42d2eb; font-size: 13px; color: #bad2df; }

@@ -1,3 +1,5 @@
+import { RecordingPanel } from "./components/RecordingPanel";
+import { DefenseGuide } from "./components/DefenseGuide";
 import { PredictionPanel } from "./components/PredictionPanel";
 import { FormationPanel } from "./components/FormationPanel";
 import { formationView, isFormationScenario } from "./data/formation";
@@ -56,6 +58,8 @@ function riskClass(risk: RiskLevel) {
 export default function App() {
   const stream = useVisualizationStream();
   const { snapshot } = stream;
+  const historical = stream.fileReplay || stream.paused;
+  const [presentation, setPresentation] = useState(false);
   const [selectedUavId, setSelectedUavId] = useState<number | null>(null);
   const [view, setView] = useState<"AIRSPACE" | "DDS" | "PREDICTION" | "FORMATION">("PREDICTION");
   const [showSlots, setShowSlots] = useState(true);
@@ -81,15 +85,15 @@ export default function App() {
   );
   const analysisFrames = useMemo(() => stream.frames.slice(0, stream.cursor + 1), [stream.frames, stream.cursor]);
   const rawSnapshot = analysisFrames[analysisFrames.length - 1] ?? snapshot;
-  const formation = formationView(rawSnapshot, stream.streamState, stream.paused, stream.receivedAgeMs);
+  const formation = formationView(rawSnapshot, stream.streamState, historical, stream.receivedAgeMs);
   const sceneFormation = view === "FORMATION" && showSlots && formation?.usable ? formation.metadata : undefined;
-  const predictionElapsed = stream.paused || rawSnapshot.data_mode !== "LIVE" ? 0 : stream.receivedAgeMs;
+  const predictionElapsed = historical || rawSnapshot.data_mode !== "LIVE" ? 0 : stream.receivedAgeMs;
   const prediction = useMemo(() => predictTrajectory(rawSnapshot, predictionSettings, {
-    elapsedMs: predictionElapsed, historical: stream.paused, streamState: stream.streamState,
-  }), [rawSnapshot, predictionSettings, predictionElapsed, stream.paused, stream.streamState]);
+    elapsedMs: predictionElapsed, historical, streamState: stream.streamState,
+  }), [rawSnapshot, predictionSettings, predictionElapsed, historical, stream.streamState]);
   const evidence = useMemo(() => validatePredictionHistory(analysisFrames, predictionSettings), [analysisFrames, predictionSettings]);
   const selectedPair = prediction.pairs.find(pair => pair.key === selectedPairKey) ?? prediction.pairs[0] ?? null;
-  const communicationHealth = observedHealth(snapshot, stream.streamState, stream.paused ? 0 : stream.receivedAgeMs);
+  const communicationHealth = stream.fileReplay ? "历史记录" : observedHealth(snapshot, stream.streamState, stream.paused ? 0 : stream.receivedAgeMs);
   const hasData = stream.frames.length > 0;
   const staleCount = snapshot.uavs.filter((uav) => uav.status === "STALE").length;
   const criticalCount = snapshot.alerts.filter(
@@ -124,7 +128,7 @@ export default function App() {
   )?.monitoring?.min_separation_m;
 
   return (
-    <main className={`dashboard-shell${stream.sourceSelection === "SIMULATION" ? " has-algorithm-lab" : ""}`}>
+    <main className={`dashboard-shell${stream.sourceSelection === "SIMULATION" ? " has-algorithm-lab" : ""}${presentation ? " presentation-mode" : ""}`}>
       <div className="ambient-grid" aria-hidden="true" />
 
       <header className="topbar">
@@ -143,7 +147,7 @@ export default function App() {
           </div>
           <div className="top-stat">
             <span>数据源</span>
-            <strong>{SOURCE_LABELS[stream.sourceSelection]}</strong>
+            <strong>{stream.fileReplay ? "离线记录" : SOURCE_LABELS[stream.sourceSelection]}</strong>
           </div>
           <div className="top-stat planner-stat">
             <span>当前算法</span>
@@ -154,7 +158,7 @@ export default function App() {
             <strong>{snapshot.uavs.length - staleCount}/{snapshot.uavs.length}</strong>
           </div>
           <div className="top-stat time-stat">
-            <span>系统时刻</span>
+            <span>{stream.fileReplay ? "记录时刻" : "系统时刻"}</span>
             <strong>{snapshot.timestamp_ms ? formatClock(snapshot.timestamp_ms) : "--:--:--"}</strong>
           </div>
         </div>
@@ -175,7 +179,7 @@ export default function App() {
               onClick={() => stream.setSourceSelection(source)}>{SOURCE_LABELS[source]}</button>
           ))}
         </div>
-        {!isDemo && <form className="gateway-form" onSubmit={(event) => {
+        {!isDemo && !stream.fileReplay && <form className="gateway-form" onSubmit={(event) => {
           event.preventDefault(); stream.connectToGateway(gatewayDraft);
         }}>
           <label htmlFor="gateway-url">网关地址</label>
@@ -191,12 +195,18 @@ export default function App() {
         </div>
         <p className="source-detail" role="status">{stream.connectionDetail}</p>
         <div className="source-provenance">
-          {stream.sourceSelection === "REAL" ? "实机 ROS2 位姿 → UDP 状态桥 → ZRDDS → 网关 → 实测轨迹"
+          {stream.fileReplay ? "记录文件 → 本机历史分析（保留原始来源声明；不验证文件真实性）" : stream.sourceSelection === "REAL" ? "实机 ROS2 位姿 → UDP 状态桥 → ZRDDS → 网关 → 实测轨迹"
             : stream.sourceSelection === "SIMULATION" ? "C++ 仿真节点 / 通信样例 → ZRDDS Reader → 网关 → 接收轨迹"
               : stream.sourceSelection === "REPLAY" ? "监控 CSV → 网关 → 历史轨迹" : "本地场景演示 · 无需网关"}
-          {!isDemo && <span>来源由网关启动参数声明 · 遥测只读</span>}
+          {!isDemo && !stream.fileReplay && <span>来源由网关启动参数声明 · 遥测只读</span>}
         </div>
       </section>
+
+      <DefenseGuide view={view} onView={setView} presentation={presentation} onPresentation={() => setPresentation(v => !v)} />
+      <RecordingPanel frames={analysisFrames} fileReplay={stream.fileReplay} source={stream.recordingSource}
+        speed={stream.replaySpeed} prediction={predictionSettings} onSpeed={stream.setReplaySpeed} onLoad={recording => {
+          setPredictionSettings(recording.prediction); stream.loadRecording(recording);
+        }} />
 
       {stream.sourceSelection === "SIMULATION" && <AlgorithmSimulationPanel key={stream.gatewayUrl}
         gatewayUrl={stream.gatewayUrl} displayed={snapshot.simulation} paused={stream.paused} onRun={scenario => {
@@ -204,7 +214,7 @@ export default function App() {
         }} />}
 
       {view === "DDS" ? <DdsPanel snapshot={snapshot} frames={displayedFrames}
-        streamState={stream.streamState} paused={stream.paused} receivedAgeMs={stream.receivedAgeMs} /> :
+        streamState={stream.streamState} paused={historical} receivedAgeMs={stream.receivedAgeMs} /> :
       <section className={`workspace${view === "PREDICTION" || view === "FORMATION" ? " prediction-workspace" : ""}`}>
         <aside className="panel fleet-panel">
           <div className="panel-heading">
@@ -234,7 +244,7 @@ export default function App() {
                       <strong>UAV-{uav.uav_id.toString().padStart(2, "0")}</strong>
                     </div>
                     <span className={`status-pill ${uav.status.toLowerCase()}`}>
-                      {uav.status === "ONLINE" ? "在线" : "过期"}
+                      {stream.fileReplay ? (uav.status === "ONLINE" ? "记录时在线" : "记录时过期") : (uav.status === "ONLINE" ? "在线" : "过期")}
                     </span>
                   </div>
                   <div className="uav-position">
@@ -372,7 +382,7 @@ export default function App() {
         <aside className={`right-rail${view === "PREDICTION" || view === "FORMATION" ? " prediction-rail" : ""}`}>
           {view === "FORMATION" ? <FormationPanel view={formation} snapshot={snapshot} frames={analysisFrames}
             showSlots={showSlots} onShowSlots={setShowSlots} /> : view === "PREDICTION" ? <PredictionPanel prediction={prediction} evidence={evidence}
-            settings={predictionSettings} snapshot={rawSnapshot} historical={stream.paused || rawSnapshot.data_mode === "REPLAY"}
+            settings={predictionSettings} snapshot={rawSnapshot} historical={historical || rawSnapshot.data_mode === "REPLAY"}
             selectedPair={selectedPair?.key ?? null} selectedUavId={selectedUavId}
             showForecast={showForecast} showUncertainty={showUncertainty}
             onSettings={setPredictionSettings} onSelectPair={setSelectedPairKey}
@@ -458,7 +468,7 @@ export default function App() {
         <div className="timeline-state">
           <Clock3 size={17} />
           <div>
-            <span>{stream.paused ? "本地回看" : "最新帧"}</span>
+            <span>{stream.fileReplay ? "离线文件时间轴" : stream.paused ? "本地回看" : "最新帧"}</span>
             <strong>{snapshot.timestamp_ms ? formatClock(snapshot.timestamp_ms) : "--:--:--"}</strong>
           </div>
         </div>
@@ -484,8 +494,8 @@ export default function App() {
           <strong>{String(hasData ? stream.cursor + 1 : 0).padStart(3, "0")} / {String(stream.frames.length).padStart(3, "0")}</strong>
         </div>
 
-        <button className="latest-button" type="button" onClick={stream.jumpToLatest} disabled={!stream.paused}>
-          <Radio size={16} /> 回到最新
+        <button className="latest-button" type="button" onClick={stream.jumpToLatest} disabled={stream.fileReplay ? stream.cursor === stream.frames.length-1 : !stream.paused}>
+          <Radio size={16} /> {stream.fileReplay ? "文件末帧" : "回到最新"}
         </button>
       </footer>
     </main>

@@ -1,5 +1,6 @@
 #include "multi_uav/simulation/AlgorithmSimulation.hpp"
 #include "multi_uav/simulation/FormationGuidance.hpp"
+#include "multi_uav/simulation/StateFaultChannel.hpp"
 #include "multi_uav/simulation/ScenarioFactory.hpp"
 #include "multi_uav/simulation/SimulationUavNode.hpp"
 #include "multi_uav/communication/IMonitoringEventSource.hpp"
@@ -96,6 +97,7 @@ void vectorJson(std::ostream& out, const core::Position3D& p) {
 
 std::vector<AlgorithmVehicle> makeAlgorithmScenario(
     const AlgorithmSimulationConfig& config, core::TimestampMs initial_time) {
+    if (!validStateFault(config.fault)) throw std::invalid_argument("invalid simulation fault profile");
     makePlanner(config.planner); // Validate the same allowlist at every entry.
     if (config.duration_ms < 1000 || config.duration_ms > 120000)
         throw std::invalid_argument("experiment duration must be in [1000, 120000] ms");
@@ -203,7 +205,8 @@ struct AlgorithmSimulationController::Impl {
     bool terminal() const { return phase == "COMPLETED" || phase == "TIMED_OUT" || phase == "FAILED"; }
     bool mission(core::TimestampMs now, core::MissionCommandType type) {
         core::MissionCommand m;
-        m.mission_id = 1;
+        // Simulation mission ID also carries the shared experiment epoch.
+        m.mission_id = started ? started : 1;
         m.sequence_number = ++mission_sequence;
         m.timestamp_ms = now;
         m.valid_until_ms = now+1000;
@@ -364,6 +367,7 @@ std::string AlgorithmSimulationController::metadataJson(core::TimestampMs now) c
         << "{\"protocol\":\"algorithm-simulation/1\",\"timestamp_ms\":" << now
         << ",\"scenario\":\"" << p.config.scenario << "\",\"planner\":\"" << p.config.planner
         << "\",\"config_id\":\"" << (p.formation_enabled ? "pr5-v1:" : "pr3-v1:") << p.config.scenario << ':' << p.config.duration_ms
+        << (p.config.fault == "none" ? "" : ":pr6-v1:"+p.config.fault)
         << "\",\"phase\":\"" << p.phase << "\",\"duration_ms\":" << p.config.duration_ms
         << ",\"step_ms\":100,\"safety_distance_m\":3,\"collision_distance_m\":1,\"goal_tolerance_m\":0.25"
         << ",\"metrics\":{\"elapsed_ms\":" << m.elapsed_ms
@@ -384,12 +388,14 @@ std::string AlgorithmSimulationController::metadataJson(core::TimestampMs now) c
         out << ",\"cruise_speed_mps\":" << v.cruise_speed_mps << '}';
     }
     out << ']';
+    if (p.config.fault != "none") out << ",\"fault\":{\"version\":1,\"profile\":\"" << p.config.fault
+        << "\",\"target_uav_id\":64002,\"start_ms\":4000,\"end_ms\":7000,\"scope\":\"PRE_DDS_STATE_WRITER\"}";
     if (p.formation_enabled) out << ",\"formation\":" << p.formation_observer.json(p.formation, p.formation_time);
     out << '}';
     return out.str();
 }
 struct AlgorithmSimulationVehicle::Impl {
-    communication::ICommunication& communication;
+    StateFaultChannel communication;
     std::vector<AlgorithmVehicle> vehicles;
     core::UavId id;
     std::unique_ptr<SimulationUavNode> node;
@@ -400,16 +406,17 @@ struct AlgorithmSimulationVehicle::Impl {
     application::CollisionAlertApplication alerts;
     Impl(communication::ICommunication& comm, const AlgorithmSimulationConfig& config,
          core::UavId identity, core::TimestampMs now)
-        : communication(comm), vehicles(makeAlgorithmScenario(config, now)), id(identity),
+        : communication(comm, config.fault, identity), vehicles(makeAlgorithmScenario(config, now)), id(identity),
           cache(stateCacheConfig()), detector(detectionConfig()),
           sink(comm), alerts(application::CollisionAlertApplicationConfig(), report, sink) {
         SimulationUavNodeConfig node_config;
         node_config.max_speed_mps = 8.0;
         for (const auto& v : vehicles) if (v.initial_state.uav_id == id)
-            node.reset(new SimulationUavNode(comm, v.initial_state, node_config));
+            node.reset(new SimulationUavNode(communication, v.initial_state, node_config));
         if (!node) throw std::invalid_argument("vehicle identity outside scenario");
     }
     bool tick(core::TimestampMs now) {
+        if (!communication.advanceTo(now)) return false;
         const auto result = node->tick(now);
         if (!result.state_published) return false;
         // Preserve the communication layer's UAV_STATE self-message filter.

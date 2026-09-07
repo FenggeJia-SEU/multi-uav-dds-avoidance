@@ -18,7 +18,8 @@ int main(int argc, char** argv) {
         sim::AlgorithmSimulationConfig config;
         if (argc > 1) config.scenario = argv[1];
         if (argc > 2) config.planner = argv[2];
-        if (argc > 3) throw std::invalid_argument("usage: algorithm_simulation_benchmark [scenario] [planner]");
+        if (argc > 3) config.fault = argv[3];
+        if (argc > 4) throw std::invalid_argument("usage: algorithm_simulation_benchmark [scenario] [planner] [fault]");
         comm::MockCommunication control;
         if (!control.start(sim::algorithmControllerId)) return 1;
         sim::AlgorithmSimulationController controller(control, config);

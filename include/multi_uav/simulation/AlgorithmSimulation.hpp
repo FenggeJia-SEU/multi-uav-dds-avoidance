@@ -16,6 +16,7 @@ constexpr std::uint32_t algorithmTestDomain = 85;
 struct AlgorithmSimulationConfig {
     std::string scenario = "head-on";
     std::string planner = "orca";
+    std::string fault = "none";
     core::TimestampMs duration_ms = 60000;
 };
 
