@@ -1,0 +1,160 @@
+"""Windows/ZRDDS integration gate: separate DDS processes, fixed test domain 85.
+
+No Mock fallback. The observer receives UAV_STATE/commands/alerts/status through
+DDS. Two complete head-on trials plus controller-loss/vehicle-watchdog check.
+"""
+import argparse
+import json
+import math
+from pathlib import Path
+import queue
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+
+
+class Run:
+    def __init__(self, node, feed, planner, logs):
+        self.processes = []
+        self.readers = []
+        self.messages = queue.Queue()
+        self.logs = logs
+        self.logs.mkdir(parents=True, exist_ok=True)
+        common = ["--domain-id", "85", "--scenario", "head-on", "--planner", planner,
+                  "--duration-ms", "60000", "--lifetime-ms", "90000"]
+        try:
+            self.spawn("feed", [str(feed), "--domain-id", "85", "--monitor-id", "64010", "--interval-ms", "100", "--stale-after-ms", "300", "--horizontal-safety-m", "3", "--vertical-safety-m", "1"])
+            for identity in (64001, 64002):
+                self.spawn("uav-{}".format(identity), [str(node), "--role", "uav", "--uav-id", str(identity)] + common)
+            self.controller = self.spawn("controller", [str(node), "--role", "controller"] + common)
+        except Exception:
+            self.close()
+            raise
+
+    def spawn(self, name, command):
+        work = Path(tempfile.mkdtemp(prefix="dds-native-pr3-"))
+        licence = Path(command[0]).parent / "zrddslicence.lic"
+        log = None
+        try:
+            if licence.is_file(): shutil.copy2(str(licence), str(work / licence.name))
+            log = (self.logs / (name+".log")).open("w", encoding="utf-8")
+            process = subprocess.Popen(command, cwd=str(work), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=log, universal_newlines=True, encoding="utf-8", errors="replace", bufsize=1)
+        except Exception:
+            if log: log.close()
+            shutil.rmtree(str(work), ignore_errors=True)
+            raise
+        self.processes.append((name, process, work, log))
+        def read():
+            try:
+                for line in process.stdout:
+                    log.write(line); log.flush()
+                    if line.lstrip().startswith("{"):
+                        try: self.messages.put((name, json.loads(line)))
+                        except ValueError: pass
+            finally: process.stdout.close()
+        thread = threading.Thread(target=read, daemon=True); self.readers.append(thread); thread.start()
+        return process
+
+    def receive(self, timeout=1):
+        for name, process, _, _ in self.processes:
+            if process.poll() is not None and not (name == "controller" and getattr(self, "controller_stopped", False)):
+                raise AssertionError("{} exited: {}; inspect {}".format(name, process.returncode, self.logs))
+        try: return self.messages.get(timeout=timeout)
+        except queue.Empty: return None, None
+
+    def close(self):
+        for _, p, _, _ in self.processes:
+            if p.poll() is None: p.terminate()
+        for _, p, _, _ in self.processes:
+            try: p.wait(timeout=2)
+            except subprocess.TimeoutExpired: p.kill(); p.wait(timeout=2)
+        for reader in self.readers: reader.join(timeout=2)
+        for name, _, work, log in self.processes:
+            log.close()
+            for path in work.glob("*.ddslog"): shutil.copy2(str(path), str(self.logs / (name+"-"+path.name)))
+            shutil.rmtree(str(work), ignore_errors=True)
+        self.processes = []
+
+
+def speed(uav):
+    return math.sqrt(sum(v*v for v in uav["velocity_enu_mps"].values()))
+
+
+def trial(node, feed, planner, logs, watchdog=False):
+    run = Run(node, feed, planner, logs)
+    deadline = time.monotonic() + 80
+    topics = set()
+    moving = set()
+    commands = set()
+    seen_alert = False
+    seen_status = False
+    result = None
+    stopped_at = None
+    stopped_frames = 0
+    try:
+        while time.monotonic() < deadline:
+            kind, value = run.receive()
+            if kind == "controller":
+                if value.get("phase") == "FAILED": raise AssertionError("controller FAILED")
+                if value.get("phase") in ("COMPLETED", "TIMED_OUT"):
+                    result = value
+            elif kind == "feed":
+                if value.get("dds", {}).get("domain_id") != 85: raise AssertionError("wrong DDS domain")
+                for topic in value["dds"].get("topics", []):
+                    if topic.get("samples_total", 0) > 0: topics.add(topic["name"])
+                uavs = [u for u in value["uavs"] if u["uav_id"] in (64001, 64002)]
+                for uav in uavs:
+                    if uav["status"] == "ONLINE" and speed(uav) > 0.2: moving.add(uav["uav_id"])
+                    if uav["latest_command"]: commands.add(uav["uav_id"])
+                seen_alert = seen_alert or bool(value["alerts"])
+                seen_status = seen_status or any(s["reporter_id"] == 64000 for s in value["system_status"])
+                if watchdog and stopped_at is None and len(moving) == 2 and len(commands) == 2:
+                    run.controller_stopped = True
+                    run.controller.terminate(); run.controller.wait(timeout=3)
+                    stopped_at = time.monotonic()
+                if stopped_at is not None and time.monotonic()-stopped_at > 1:
+                    if len(uavs) == 2 and all(u["status"] == "ONLINE" and speed(u) < 1e-6 for u in uavs):
+                        stopped_frames += 1
+                        if stopped_frames >= 5: return {"watchdog": "PASS", "domain": 85}
+                    else: stopped_frames = 0
+                    if time.monotonic()-stopped_at > 6: raise AssertionError("vehicle watchdog did not stop both UAVs")
+            if result and not watchdog:
+                assert result["phase"] == "COMPLETED", "head-on trial did not complete"
+                metrics = result["metrics"]
+                assert metrics["reached_uavs"] == 2
+                assert metrics["commands_published"] > 0 and metrics["alerts_observed"] > 0
+                if planner == "none": assert metrics["collision_pairs"] > 0, "no-avoidance collision contrast missing"
+                else: assert metrics["collision_pairs"] == 0, "ORCA head-on collision"
+                assert moving == {64001, 64002} and commands == moving
+                assert seen_alert and seen_status
+                assert {"UAV_STATE", "AVOIDANCE_COMMAND", "COLLISION_ALERT", "MISSION_COMMAND", "SYSTEM_STATUS"} <= topics, "missing DDS Topic samples: "+str(topics)
+                return result
+        raise AssertionError("native DDS trial timed out")
+    finally: run.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--node", required=True, type=Path)
+    parser.add_argument("--feed", required=True, type=Path)
+    parser.add_argument("--log-dir", required=True, type=Path)
+    args = parser.parse_args()
+    node, feed = args.node.resolve(), args.feed.resolve()
+    probe = subprocess.run([str(node), "--describe"], check=True, stdout=subprocess.PIPE, universal_newlines=True, timeout=10)
+    capability = json.loads(probe.stdout)
+    if capability.get("transport") != "ZRDDS": raise ValueError("native ZRDDS executable required")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    results = []
+    for planner, watchdog in (("none", False), ("orca", False), ("none", True)):
+        name = "watchdog" if watchdog else planner
+        result = trial(node, feed, planner, args.log_dir / stamp / name, watchdog)
+        results.append(result)
+        print("PASS native DDS / {}".format(name), flush=True)
+    output = args.log_dir / stamp / "results.json"
+    output.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    print("Native DDS evidence: {}".format(output), flush=True)
+
+if __name__ == "__main__": main()

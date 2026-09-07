@@ -1,0 +1,865 @@
+#!/usr/bin/env python3
+"""Read-only HTTP/WebSocket gateway for multi-UAV visualization data.
+
+Only Python's standard library is used. Live/CSV/demo modes are read-only.
+The explicit algorithm mode can manage its own software simulation processes;
+it cannot control aircraft or select a DDS domain through HTTP.
+"""
+
+from __future__ import print_function
+
+import argparse
+import base64
+import copy
+import csv
+import hashlib
+import json
+import math
+import os
+import signal
+import socketserver
+import struct
+import subprocess
+import sys
+import threading
+import tempfile
+import time
+import uuid
+from urllib.parse import urlsplit
+
+try:
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+except ImportError:  # pragma: no cover - Python 3 is required by the CLI.
+    raise RuntimeError("visualization/gateway.py requires Python 3")
+
+
+SCHEMA_VERSION = "1.0"
+VALID_DATA_MODES = frozenset(("LIVE", "REPLAY", "DEMO"))
+CSV_REQUIRED_COLUMNS = frozenset((
+    "timestamp_ms", "uav_id",
+    "pos_east_m", "pos_north_m", "pos_up_m",
+    "vel_east_mps", "vel_north_mps", "vel_up_mps",
+    "target_east_m", "target_north_m", "target_up_m",
+    "planner", "mode", "conflict", "tcpa_s", "dcpa_m",
+    "min_separation_m", "state_age_ms", "drop", "compute_time_ms",
+))
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def _finite_float(value, field):
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("{} must be numeric".format(field))
+    if not math.isfinite(parsed):
+        raise ValueError("{} must be finite".format(field))
+    return parsed
+
+
+def _integer(value, field):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValueError("{} must be an integer".format(field))
+
+
+def safety_envelope(horizontal_m=None, vertical_m=None, source="NOT_CONFIGURED"):
+    if horizontal_m is None and vertical_m is None:
+        return {
+            "configured": False,
+            "horizontal_m": None,
+            "vertical_m": None,
+            "source": "NOT_CONFIGURED",
+        }
+    if horizontal_m is None or vertical_m is None:
+        raise ValueError("horizontal and vertical safety values must be supplied together")
+    horizontal = _finite_float(horizontal_m, "horizontal safety distance")
+    vertical = _finite_float(vertical_m, "vertical safety distance")
+    if horizontal <= 0.0 or vertical <= 0.0:
+        raise ValueError("safety distances must be positive")
+    return {
+        "configured": True,
+        "horizontal_m": horizontal,
+        "vertical_m": vertical,
+        "source": source,
+    }
+
+
+def validate_snapshot(snapshot):
+    if not isinstance(snapshot, dict):
+        raise ValueError("snapshot must be a JSON object")
+    required = (
+        "schema_version", "timestamp_ms", "data_mode", "uavs", "alerts",
+        "system_status", "safety_envelope",
+    )
+    missing = [field for field in required if field not in snapshot]
+    if missing:
+        raise ValueError("snapshot missing fields: {}".format(", ".join(missing)))
+    if snapshot["schema_version"] != SCHEMA_VERSION:
+        raise ValueError("unsupported schema_version")
+    if snapshot["data_mode"] not in VALID_DATA_MODES:
+        raise ValueError("unsupported data_mode")
+    for field in ("uavs", "alerts", "system_status"):
+        if not isinstance(snapshot[field], list):
+            raise ValueError("{} must be an array".format(field))
+    envelope = snapshot["safety_envelope"]
+    if not isinstance(envelope, dict) or "configured" not in envelope:
+        raise ValueError("invalid safety_envelope")
+
+
+def refresh_live_staleness(snapshot, current_ms, stale_after_ms):
+    """Return a copy whose LIVE UAV freshness reflects request time."""
+    result = copy.deepcopy(snapshot)
+    if result.get("data_mode") != "LIVE":
+        return result
+    for uav in result.get("uavs", []):
+        timestamp = _integer(uav.get("state_timestamp_ms", 0), "state timestamp")
+        age = max(0, current_ms - timestamp)
+        uav["state_age_ms"] = age
+        uav["status"] = "STALE" if timestamp > current_ms or age > stale_after_ms else "ONLINE"
+    result["timestamp_ms"] = current_ms
+    return result
+
+
+class SnapshotHub(object):
+    def __init__(self, stale_after_ms=1000, source_kind="UNSPECIFIED",
+                 source_timeout_ms=3000):
+        self._condition = threading.Condition()
+        self._snapshot = None
+        self._generation = 0
+        self._source_state = "STARTING"
+        self._source_detail = "waiting for first snapshot"
+        self._stale_after_ms = stale_after_ms
+        self._source_kind = source_kind
+        self._source_timeout_ms = source_timeout_ms
+        self._session_id = uuid.uuid4().hex
+        self._last_publish = None
+
+    def reset_session(self):
+        """Begin a new managed experiment; caller first retires old producers."""
+        with self._condition:
+            self._snapshot = None
+            self._generation = 0
+            self._session_id = uuid.uuid4().hex
+            self._last_publish = None
+            self._source_state = "STARTING"
+            self._source_detail = "waiting for first snapshot"
+            self._condition.notify_all()
+
+    def publish(self, snapshot):
+        validate_snapshot(snapshot)
+        with self._condition:
+            self._snapshot = copy.deepcopy(snapshot)
+            self._last_publish = time.monotonic()
+            self._generation += 1
+            self._source_state = "HEALTHY"
+            self._source_detail = "snapshot available"
+            self._condition.notify_all()
+
+    def fail(self, detail):
+        with self._condition:
+            self._source_state = "FAILED"
+            self._source_detail = str(detail)
+            self._condition.notify_all()
+
+    def stop(self, detail="source stopped"):
+        with self._condition:
+            if self._source_state != "FAILED":
+                self._source_state = "STOPPED"
+                self._source_detail = detail
+            self._condition.notify_all()
+
+    def snapshot(self):
+        with self._condition:
+            if self._snapshot is None:
+                return None, self._generation
+            return self._project_snapshot(), self._generation
+
+    def wait_for_update(self, generation, timeout):
+        with self._condition:
+            if self._generation == generation:
+                self._condition.wait(timeout)
+            if self._snapshot is None:
+                return None, self._generation
+            return self._project_snapshot(), self._generation
+
+    def _source_metadata(self):
+        age = (None if self._last_publish is None else
+               max(0, int((time.monotonic() - self._last_publish) * 1000)))
+        state = self._source_state
+        if state == "HEALTHY" and age is not None and age > self._source_timeout_ms:
+            state = "STALE"
+        return {
+            # Operator-declared provenance; not automatic hardware detection.
+            "kind": self._source_kind,
+            "session_id": self._session_id,
+            "generation": self._generation,
+            "state": state,
+            "last_update_age_ms": age,
+            "stale_after_ms": self._stale_after_ms,
+        }
+
+    def _project_snapshot(self):
+        snapshot = refresh_live_staleness(
+            self._snapshot, now_ms(), self._stale_after_ms)
+        snapshot["source"] = self._source_metadata()
+        return snapshot
+
+    def health(self):
+        with self._condition:
+            return {
+                "status": self._source_metadata()["state"],
+                "detail": self._source_detail,
+                "has_snapshot": self._snapshot is not None,
+                "schema_version": SCHEMA_VERSION,
+                "read_only": True,
+                "source": self._source_metadata(),
+            }
+
+
+class SourceThread(threading.Thread):
+    def __init__(self, hub, interval_ms):
+        threading.Thread.__init__(self, daemon=True)
+        self.hub = hub
+        self.interval_s = interval_ms / 1000.0
+        self.stop_event = threading.Event()
+
+    def stop(self):
+        self.stop_event.set()
+
+
+class DemoSource(SourceThread):
+    def __init__(self, hub, interval_ms, envelope):
+        SourceThread.__init__(self, hub, interval_ms)
+        self.envelope = envelope
+        self.tick = 0
+        self.started_ms = now_ms()
+
+    def make_snapshot(self, tick):
+        elapsed_s = tick * self.interval_s
+        timestamp = self.started_ms + int(elapsed_s * 1000)
+        # Keep the service-discovery demo bounded and continuous. It approaches
+        # conflict, separates, and repeats every 20 seconds instead of flying
+        # indefinitely out of any useful visualization volume.
+        cycle_s = 20.0
+        angle = 2.0 * math.pi * (elapsed_s / cycle_s)
+        progress = 0.5 - 0.5 * math.cos(angle)
+        progress_rate = (math.pi / cycle_s) * math.sin(angle)
+        horizontal_travel = 7.6 * progress
+        horizontal_speed = 7.6 * progress_rate
+        north_travel = 3.0 * progress
+        north_speed = 3.0 * progress_rate
+        positions = (
+            (1, -8.0 + horizontal_travel, 0.0, 5.0,
+             horizontal_speed, 0.0, 0.0),
+            (2, 8.0 - horizontal_travel, 0.0, 5.0,
+             -horizontal_speed, 0.0, 0.0),
+            (3, 0.0, -6.0 + north_travel, 7.0,
+             0.0, north_speed, 0.0),
+        )
+        uavs = []
+        for uav_id, east, north, up, ve, vn, vu in positions:
+            uavs.append({
+                "uav_id": uav_id,
+                "state_timestamp_ms": timestamp,
+                "state_age_ms": 0,
+                "status": "ONLINE",
+                "position_enu_m": {"east": east, "north": north, "up": up},
+                "velocity_enu_mps": {"east": ve, "north": vn, "up": vu},
+                "latest_command": None,
+                "monitoring": {
+                    "planner": "DEMO",
+                    "mode": 0,
+                    "risk_level": "NONE",
+                    "tcpa_s": None,
+                    "dcpa_m": None,
+                    "min_separation_m": None,
+                    "drop_count": 0,
+                    "compute_time_ms": 0.0,
+                },
+            })
+
+        separation = abs(positions[1][1] - positions[0][1])
+        alerts = []
+        if separation < 6.0:
+            risk = "CRITICAL" if separation < 2.0 else "WARNING"
+            alerts.append({
+                "self_id": 1,
+                "peer_id": 2,
+                "sequence_number": tick + 1,
+                "alert_timestamp_ms": timestamp,
+                "active": True,
+                "risk_level": risk,
+                "tcpa_s": max(0.0, separation / 2.4),
+                "dcpa_3d_m": 0.0,
+                "horizontal_separation_m": separation,
+                "vertical_separation_m": 0.0,
+            })
+            for uav in uavs[:2]:
+                uav["monitoring"]["risk_level"] = risk
+                uav["monitoring"]["tcpa_s"] = max(0.0, separation / 2.4)
+                uav["monitoring"]["dcpa_m"] = 0.0
+                uav["monitoring"]["min_separation_m"] = separation
+
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "timestamp_ms": timestamp,
+            "data_mode": "DEMO",
+            "uavs": uavs,
+            "alerts": alerts,
+            "system_status": [{
+                "reporter_id": 9000,
+                "sequence_number": tick + 1,
+                "timestamp_ms": timestamp,
+                "health_level": "HEALTHY",
+                "experiment_running": True,
+                "communication_healthy": True,
+                "active_uav_count": 3,
+                "stale_uav_count": 0,
+                "dropped_state_count": 0,
+                "max_state_age_ms": 0,
+                "max_compute_time_ms": 0.0,
+            }],
+            "safety_envelope": copy.deepcopy(self.envelope),
+        }
+
+    def run(self):
+        try:
+            while not self.stop_event.is_set():
+                self.hub.publish(self.make_snapshot(self.tick))
+                self.tick += 1
+                self.stop_event.wait(self.interval_s)
+        except Exception as error:  # pragma: no cover - defensive thread boundary.
+            self.hub.fail(error)
+        finally:
+            self.hub.stop()
+
+
+def load_csv_groups(csv_path):
+    with open(csv_path, "r", newline="", encoding="utf-8-sig") as csv_file:
+        reader = csv.DictReader(csv_file)
+        columns = set(reader.fieldnames or ())
+        missing = sorted(CSV_REQUIRED_COLUMNS - columns)
+        if missing:
+            raise ValueError("CSV missing required columns: {}".format(", ".join(missing)))
+        groups = {}
+        for row_number, row in enumerate(reader, start=2):
+            try:
+                timestamp = _integer(row["timestamp_ms"], "timestamp_ms")
+                uav_id = _integer(row["uav_id"], "uav_id")
+            except ValueError as error:
+                raise ValueError("CSV row {}: {}".format(row_number, error))
+            if timestamp < 0 or uav_id <= 0:
+                raise ValueError("CSV row {} has invalid identity or timestamp".format(row_number))
+            groups.setdefault(timestamp, []).append(row)
+    if not groups:
+        raise ValueError("CSV contains no data rows")
+    return [(timestamp, groups[timestamp]) for timestamp in sorted(groups)]
+
+
+def _risk_name(value):
+    return {0: "NONE", 1: "WARNING", 2: "CRITICAL"}.get(value, "UNKNOWN")
+
+
+def csv_row_to_uav(row, replay_timestamp, stale_after_ms=1000):
+    del replay_timestamp
+    state_timestamp = _integer(row["timestamp_ms"], "timestamp_ms")
+    state_age = _integer(row["state_age_ms"], "state_age_ms")
+    target = {
+        "east": _finite_float(row["target_east_m"], "target_east_m"),
+        "north": _finite_float(row["target_north_m"], "target_north_m"),
+        "up": _finite_float(row["target_up_m"], "target_up_m"),
+    }
+    if all(value == -999.0 for value in target.values()):
+        target = None
+
+    tcpa = _finite_float(row["tcpa_s"], "tcpa_s")
+    dcpa = _finite_float(row["dcpa_m"], "dcpa_m")
+    min_separation = _finite_float(
+        row["min_separation_m"], "min_separation_m")
+    drop_count = _integer(row["drop"], "drop")
+    compute_time = _finite_float(row["compute_time_ms"], "compute_time_ms")
+    return {
+        "uav_id": _integer(row["uav_id"], "uav_id"),
+        "state_timestamp_ms": state_timestamp,
+        "state_age_ms": max(0, state_age),
+        "status": "STALE" if state_age > stale_after_ms else "ONLINE",
+        "position_enu_m": {
+            "east": _finite_float(row["pos_east_m"], "pos_east_m"),
+            "north": _finite_float(row["pos_north_m"], "pos_north_m"),
+            "up": _finite_float(row["pos_up_m"], "pos_up_m"),
+        },
+        "velocity_enu_mps": {
+            "east": _finite_float(row["vel_east_mps"], "vel_east_mps"),
+            "north": _finite_float(row["vel_north_mps"], "vel_north_mps"),
+            "up": _finite_float(row["vel_up_mps"], "vel_up_mps"),
+        },
+        "target_position_enu_m": target,
+        "latest_command": None,
+        "monitoring": {
+            "planner": row["planner"],
+            "mode": _integer(row["mode"], "mode"),
+            "risk_level": _risk_name(_integer(row["conflict"], "conflict")),
+            "tcpa_s": None if tcpa < 0.0 else tcpa,
+            "dcpa_m": None if dcpa < 0.0 else dcpa,
+            "min_separation_m": (
+                None if min_separation < 0.0 else min_separation),
+            "drop_count": None if drop_count < 0 else drop_count,
+            "compute_time_ms": None if compute_time < 0.0 else compute_time,
+        },
+    }
+
+
+class CsvReplaySource(SourceThread):
+    def __init__(self, hub, csv_path, interval_ms, speed, loop, envelope,
+                 stale_after_ms=1000):
+        SourceThread.__init__(self, hub, interval_ms)
+        self.groups = load_csv_groups(csv_path)
+        self.speed = speed
+        self.loop = loop
+        self.envelope = envelope
+        self.stale_after_ms = stale_after_ms
+        self.latest_by_uav = {}
+
+    def make_snapshot(self, group_index):
+        timestamp, rows = self.groups[group_index]
+        for row in rows:
+            uav = csv_row_to_uav(row, timestamp, self.stale_after_ms)
+            self.latest_by_uav[uav["uav_id"]] = uav
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "timestamp_ms": timestamp,
+            "data_mode": "REPLAY",
+            "uavs": [copy.deepcopy(self.latest_by_uav[key])
+                     for key in sorted(self.latest_by_uav)],
+            # The 20-column monitoring CSV has no peer_id. Do not invent pair
+            # alerts; per-UAV risk remains available under monitoring.
+            "alerts": [],
+            "system_status": [],
+            "safety_envelope": copy.deepcopy(self.envelope),
+        }
+
+    def run(self):
+        try:
+            index = 0
+            while not self.stop_event.is_set():
+                self.hub.publish(self.make_snapshot(index))
+                next_index = index + 1
+                if next_index >= len(self.groups):
+                    if not self.loop:
+                        break
+                    next_index = 0
+                    self.latest_by_uav.clear()
+                current_timestamp = self.groups[index][0]
+                next_timestamp = self.groups[next_index][0]
+                recorded_delay = max(0.0, (next_timestamp - current_timestamp) / 1000.0)
+                delay = min(max(recorded_delay / self.speed, self.interval_s), 5.0)
+                index = next_index
+                self.stop_event.wait(delay)
+        except Exception as error:  # pragma: no cover - defensive thread boundary.
+            self.hub.fail(error)
+        finally:
+            self.hub.stop("replay completed")
+
+
+class LiveFeedSource(SourceThread):
+    def __init__(self, hub, command):
+        SourceThread.__init__(self, hub, 100)
+        self.command = command
+        self.process = None
+
+    def stop(self):
+        SourceThread.stop(self)
+        process = self.process
+        if process is not None and process.poll() is None:
+            process.terminate()
+
+    def run(self):
+        try:
+            self.process = subprocess.Popen(
+                self.command,
+                stdout=subprocess.PIPE,
+                stderr=None,
+                universal_newlines=True,
+                bufsize=1)
+            while not self.stop_event.is_set():
+                line = self.process.stdout.readline()
+                if not line:
+                    break
+                line = line.strip()
+                if not line:
+                    continue
+                # ZRDDS may print its runtime banner to stdout. Only JSON
+                # objects belong to the feed protocol.
+                if not line.startswith("{"):
+                    continue
+                snapshot = json.loads(line)
+                self.hub.publish(snapshot)
+            exit_code = self.process.wait()
+            if not self.stop_event.is_set() and exit_code != 0:
+                self.hub.fail("DDS feed exited with code {}".format(exit_code))
+        except Exception as error:
+            self.hub.fail(error)
+        finally:
+            self.hub.stop("DDS feed stopped")
+
+
+def _local_origin(origin):
+    try:
+        parsed = urlsplit(origin or "")
+        return (parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1")
+                and parsed.username is None and parsed.password is None
+                and not parsed.path and not parsed.query and not parsed.fragment
+                and (parsed.port is None or 1 <= parsed.port <= 65535))
+    except ValueError:
+        return False
+
+
+def _allowed_origin(origin):
+    return origin if _local_origin(origin) else "http://127.0.0.1"
+
+
+def _websocket_accept(key):
+    magic = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+    digest = hashlib.sha1((key + magic).encode("ascii")).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+
+def _websocket_text_frame(text):
+    payload = text.encode("utf-8")
+    length = len(payload)
+    if length < 126:
+        header = struct.pack("!BB", 0x81, length)
+    elif length <= 0xFFFF:
+        header = struct.pack("!BBH", 0x81, 126, length)
+    else:
+        header = struct.pack("!BBQ", 0x81, 127, length)
+    return header + payload
+
+
+class GatewayRequestHandler(BaseHTTPRequestHandler):
+    hub = None
+    simulation_control = None
+    server_version = "MultiUavVisualizationGateway/1.0"
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("[gateway] {} - {}\n".format(self.address_string(), fmt % args))
+
+    def _cors_headers(self):
+        self.send_header("Access-Control-Allow-Origin", _allowed_origin(
+            self.headers.get("Origin")))
+        self.send_header("Vary", "Origin")
+        self.send_header("Access-Control-Allow-Methods",
+                         "GET, POST, OPTIONS" if self.simulation_control is not None else "GET, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
+    def _send_json(self, status, payload):
+        body = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self._cors_headers()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._cors_headers()
+        self.end_headers()
+
+    def do_POST(self):
+        if self.simulation_control is not None and self.path == "/api/v1/simulation":
+            origin = self.headers.get("Origin")
+            # JSON-only + exact loopback Origin validation prevent an unrelated
+            # web page from issuing cross-origin simulation commands.
+            if origin is not None and not _local_origin(origin):
+                self._send_json(403, {"error": "local_origin_required"})
+                return
+            if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+                self._send_json(415, {"error": "application_json_required"})
+                return
+            if self.headers.get("Transfer-Encoding"):
+                self._send_json(400, {"error": "chunked_requests_not_supported"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 4096:
+                    raise ValueError("request body must be 1..4096 bytes")
+                self.connection.settimeout(3)
+                body = self.rfile.read(length)
+                if len(body) != length:
+                    raise ValueError("incomplete request body")
+                request = json.loads(body.decode("utf-8"))
+                result = self.simulation_control.command(request)
+            except (ValueError, UnicodeError) as error:
+                self._send_json(400, {"error": str(error)})
+                return
+            except RuntimeError as error:
+                self._send_json(409, {"error": str(error)})
+                return
+            except OSError as error:
+                self._send_json(503, {"error": str(error)})
+                return
+            self._send_json(200, result)
+            return
+        self._reject_mutation()
+
+    def _reject_mutation(self):
+        self._send_json(405, {
+            "error": "read_only_gateway",
+            "message": "control and mutation endpoints are not available",
+        })
+
+    def do_PUT(self):
+        self._reject_mutation()
+
+    def do_DELETE(self):
+        self._reject_mutation()
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/api/v1/simulation" and self.simulation_control is not None:
+            origin = self.headers.get("Origin")
+            if origin is not None and not _local_origin(origin):
+                self._send_json(403, {"error": "local_origin_required"})
+            else:
+                self._send_json(200, self.simulation_control.status())
+            return
+        if path == "/api/v1/snapshot":
+            snapshot, _ = self.hub.snapshot()
+            if snapshot is None:
+                self._send_json(503, {
+                    "error": "snapshot_unavailable",
+                    "health": self.hub.health(),
+                })
+            else:
+                self._send_json(200, snapshot)
+            return
+        if path == "/api/v1/healthz":
+            health = self.hub.health()
+            health["read_only"] = self.simulation_control is None
+            status = 200 if health["status"] == "HEALTHY" else 503
+            self._send_json(status, health)
+            return
+        if path == "/ws":
+            self._serve_websocket()
+            return
+        if path == "/":
+            self._send_json(200, {
+                "service": "multi-uav-visualization-gateway",
+                "schema_version": SCHEMA_VERSION,
+                "read_only": self.simulation_control is None,
+                "snapshot": "/api/v1/snapshot",
+                "health": "/api/v1/healthz",
+                "websocket": "/ws",
+            })
+            return
+        self._send_json(404, {"error": "not_found"})
+
+    def _serve_websocket(self):
+        if self.headers.get("Upgrade", "").lower() != "websocket":
+            self._send_json(426, {"error": "websocket_upgrade_required"})
+            return
+        key = self.headers.get("Sec-WebSocket-Key")
+        if not key:
+            self._send_json(400, {"error": "missing_websocket_key"})
+            return
+
+        self.send_response(101, "Switching Protocols")
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", _websocket_accept(key))
+        self.end_headers()
+
+        generation = -1
+        try:
+            while True:
+                snapshot, updated_generation = self.hub.wait_for_update(
+                    generation, 1.0)
+                if snapshot is None:
+                    continue
+                body = json.dumps(
+                    snapshot, separators=(",", ":"), allow_nan=False)
+                self.connection.sendall(_websocket_text_frame(body))
+                generation = updated_generation
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+
+
+class GatewayHttpServer(socketserver.ThreadingMixIn, HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def create_server(host, port, hub, simulation_control=None):
+    handler = type("BoundGatewayRequestHandler", (GatewayRequestHandler,),
+                   {"hub": hub, "simulation_control": simulation_control})
+    return GatewayHttpServer((host, port), handler)
+
+
+def add_common_source_arguments(parser):
+    parser.add_argument("--horizontal-safety-m", type=float)
+    parser.add_argument("--vertical-safety-m", type=float)
+    parser.add_argument("--interval-ms", type=int, default=100)
+
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(
+        description="Read-only HTTP/WebSocket gateway for multi-UAV visualization")
+    parser.add_argument("--host", default="127.0.0.1",
+                        help="listen address (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8765,
+                        help="listen port (default: 8765)")
+    parser.add_argument("--stale-after-ms", type=int, default=1000)
+    parser.add_argument("--once", action="store_true",
+                        help="print one normalized snapshot and exit")
+
+    subparsers = parser.add_subparsers(dest="mode")
+    demo = subparsers.add_parser("demo", help="deterministic three-UAV demo")
+    add_common_source_arguments(demo)
+
+    replay = subparsers.add_parser("csv", help="replay the 20-column monitor CSV")
+    replay.add_argument("csv_path")
+    replay.add_argument("--speed", type=float, default=1.0)
+    replay.add_argument("--loop", action="store_true")
+    add_common_source_arguments(replay)
+
+    live = subparsers.add_parser("live", help="consume visualization_dds_feed")
+    live.add_argument("--feed-executable", required=True)
+    live.add_argument("--domain-id", type=int, default=80)
+    live.add_argument("--monitor-id", type=int, default=9001)
+    live.add_argument("--source-kind", choices=("simulation", "real", "unspecified"),
+                      default="unspecified",
+                      help="declare the DDS publishers' origin; not auto-detected")
+    add_common_source_arguments(live)
+
+    algorithm = subparsers.add_parser("algorithm", help="manage native C++ DDS software experiments (domain 84)")
+    algorithm.add_argument("--node-executable", required=True)
+    algorithm.add_argument("--feed-executable", required=True)
+    algorithm.add_argument("--log-dir", default=os.path.join(tempfile.gettempdir(), "multi-uav-algorithm-logs"))
+    add_common_source_arguments(algorithm)
+
+    args = parser.parse_args(argv)
+    if args.mode is None:
+        parser.error("a data mode is required: demo, csv, live, or algorithm")
+    if args.host != "127.0.0.1" and args.host != "localhost":
+        parser.error("PR1 only permits loopback binding (127.0.0.1 or localhost)")
+    if not (1 <= args.port <= 65535):
+        parser.error("--port must be in [1, 65535]")
+    if args.stale_after_ms <= 0:
+        parser.error("--stale-after-ms must be positive")
+    if args.interval_ms < 20:
+        parser.error("--interval-ms must be at least 20")
+    if ((args.horizontal_safety_m is None) !=
+            (args.vertical_safety_m is None)):
+        parser.error("horizontal and vertical safety values must be supplied together")
+    if args.mode == "csv" and args.speed <= 0:
+        parser.error("--speed must be positive")
+    if args.mode == "live" and args.monitor_id <= 0:
+        parser.error("--monitor-id must be positive")
+    if args.mode == "live" and not 0 <= args.domain_id <= 230:
+        parser.error("--domain-id must be in [0, 230]")
+    if args.mode == "algorithm" and (args.once or args.horizontal_safety_m is not None or args.interval_ms != 100):
+        parser.error("algorithm uses its fixed comparison configuration; --once/custom safety/interval are unavailable")
+    return args
+
+
+def make_source(args, hub):
+    if args.mode == "algorithm":
+        # Also works when tests load gateway.py by an absolute file path.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("algorithm_simulation_control",
+            os.path.join(os.path.dirname(__file__), "simulation_control.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.AlgorithmSimulationSource(hub, args.node_executable,
+            args.feed_executable, args.log_dir, validate_snapshot)
+    envelope = safety_envelope(
+        args.horizontal_safety_m,
+        args.vertical_safety_m,
+        "gateway CLI" if args.horizontal_safety_m is not None else "NOT_CONFIGURED")
+    if args.mode == "demo":
+        return DemoSource(hub, args.interval_ms, envelope)
+    if args.mode == "csv":
+        return CsvReplaySource(
+            hub, args.csv_path, args.interval_ms, args.speed, args.loop,
+            envelope, args.stale_after_ms)
+
+    command = [
+        os.path.abspath(args.feed_executable),
+        "--monitor-id", str(args.monitor_id),
+        "--domain-id", str(args.domain_id),
+        "--interval-ms", str(args.interval_ms),
+        "--stale-after-ms", str(args.stale_after_ms),
+    ]
+    if args.horizontal_safety_m is not None:
+        command.extend((
+            "--horizontal-safety-m", str(args.horizontal_safety_m),
+            "--vertical-safety-m", str(args.vertical_safety_m),
+        ))
+    return LiveFeedSource(hub, command)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    source_kind = ("SIMULATION" if args.mode == "algorithm" else args.source_kind.upper() if args.mode == "live" else
+                   "REPLAY" if args.mode == "csv" else "DEMO")
+    hub = SnapshotHub(300 if args.mode == "algorithm" else args.stale_after_ms, source_kind,
+                      max(3000, args.interval_ms * 3))
+    try:
+        source = make_source(args, hub)
+    except (OSError, ValueError) as error:
+        print("[gateway] {}".format(error), file=sys.stderr)
+        return 2
+
+    if args.once:
+        try:
+            if isinstance(source, DemoSource):
+                snapshot = source.make_snapshot(0)
+            elif isinstance(source, CsvReplaySource):
+                snapshot = source.make_snapshot(0)
+            else:
+                print("[gateway] --once is available for demo and csv modes",
+                      file=sys.stderr)
+                return 2
+            hub.publish(snapshot)
+            snapshot, _ = hub.snapshot()
+            print(json.dumps(snapshot, separators=(",", ":"), allow_nan=False))
+            return 0
+        except (OSError, ValueError) as error:
+            print("[gateway] {}".format(error), file=sys.stderr)
+            return 2
+
+    try:
+        server = create_server(args.host, args.port, hub, getattr(source, "simulation_control", None))
+    except OSError as error:
+        print("[gateway] cannot bind server: {}".format(error), file=sys.stderr)
+        source.stop()
+        return 2
+    source.start()
+    print("[gateway] {} mode on http://{}:{}".format(
+        args.mode, args.host, args.port))
+
+    def request_shutdown(signum, frame):
+        del signum, frame
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGINT, request_shutdown)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, request_shutdown)
+
+    try:
+        server.serve_forever(poll_interval=0.2)
+    finally:
+        server.server_close()
+        source.stop()
+        source.join(timeout=5.0)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
