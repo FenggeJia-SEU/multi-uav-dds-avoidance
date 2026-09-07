@@ -2,6 +2,12 @@
 
 DDS Topic / QoS / event observability and the isolated-domain demonstration: [DdsObservability.md](DdsObservability.md).
 
+PR4 adds the default **预测与预警** view: constant-velocity forecasts, CPA,
+age-dependent uncertainty bounds and subsequent-trajectory evidence. See
+[TrajectoryPrediction.md](TrajectoryPrediction.md) for the DDS freshness rules,
+measurement definitions and pending hardware checks. These observer forecasts
+do not publish commands or replace the existing DDS collision alerts.
+
 This dashboard includes optimization PR1 (explicit data sources and reliable history). It consumes the frozen `schema_version: "1.0"` contract
 from the visualization gateway and renders operational state in a browser. The
 dashboard has no DDS writer, command endpoint, or flight-control action.
@@ -12,7 +18,8 @@ dashboard has no DDS writer, command endpoint, or flight-control action.
 - UAV position, velocity direction, target marker and recent trajectory.
 - Active pair-conflict links with TCPA/DCPA alert cards.
 - Fleet freshness, system health, communication state and recent timing trends.
-- A bounded 180-frame browser history with pause, seek and return-to-live.
+- A bounded browser history with pause, seek and return-to-live: 900 frames for
+  PR3 algorithm experiments, 180 frames for other sources.
 - Explicit `LIVE`, `REPLAY` and `DEMO` source labels.
 - Explicit source selection: local demo, DDS simulation, real telemetry, or CSV replay.
 - Local demo opens without a gateway. Remote views never fall back to synthetic data.
@@ -87,7 +94,8 @@ Changing the selection or endpoint clears the prior history.
   or discontinuous position samples split trajectory lines.
 - Pause keeps a fixed bounded history copy, while incoming data continues into a
   separate bounded live buffer. Return-to-latest displays that buffer.
-- The buffer holds 180 frames; the scene uses the latest 120 displayed frames.
+- Other sources hold 180 frames; the scene uses the latest 120 displayed frames.
+  PR3 algorithm experiments retain and display up to 900 frames.
   This is recent trajectory review, not full-flight recording.
 - Repeated gateway heartbeats update freshness without consuming history slots.
 - Camera auto-fit waits for the first nonempty snapshot.

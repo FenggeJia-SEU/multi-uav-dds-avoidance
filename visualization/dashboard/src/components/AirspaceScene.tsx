@@ -1,10 +1,67 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { EnuVector, VisualizationSnapshot } from "../types";
+import type { EnuVector, RiskLevel, VisualizationSnapshot } from "../types";
 import { trajectorySegments } from "../data/sourceSession";
+import type { PairPrediction, PredictionResult, VehiclePrediction } from "../data/trajectoryPrediction";
 
 const UAV_COLORS = [0x47ddff, 0xf3b85c, 0xa889ff, 0x58e7a0, 0xff7897];
+
+export const uavColor = (index: number) => `#${UAV_COLORS[Math.max(0, index) % UAV_COLORS.length].toString(16).padStart(6, "0")}`;
+export const cpaColor = (risk: PairPrediction["risk"]) => risk === "INTRUSION" ? "#ff5676" : risk === "WARNING" ? "#f3b85c" : "#d8baff";
+const alertColor = (risk: RiskLevel) => risk === "CRITICAL" ? "#ff4168" : "#ffb54a";
+
+function uncertaintyPoints(vehicle: VehiclePrediction) {
+  const indices = new Set([4, Math.floor((vehicle.points.length - 1) / 2), vehicle.points.length - 1]);
+  return [...indices].map(index => vehicle.points[index]);
+}
+
+type LegendSymbol = "uav" | "trail" | "velocity" | "target" | "cylinder" | "forecast" | "sphere" | "cpa" | "alert";
+
+function LegendItem({ symbol, color, children }: { symbol: LegendSymbol; color: string; children: ReactNode }) {
+  return <span className="legend-item"><svg data-symbol={symbol} width="30" height="22" viewBox="0 0 30 22"
+    aria-hidden="true" focusable="false" fill="none" stroke={color} strokeWidth="1.4">
+    {symbol === "uav" && <path d="M15 3 L22 11 L15 19 L8 11 Z" fill={color} />}
+    {symbol === "trail" && <path d="M2 11 H28" />}
+    {symbol === "velocity" && <path d="M2 11 H27 M21 6 L27 11 L21 16" />}
+    {symbol === "target" && <ellipse cx="15" cy="11" rx="8" ry="4" strokeWidth="2" />}
+    {symbol === "cylinder" && <><ellipse cx="15" cy="5" rx="9" ry="3" /><path d="M6 5 V17 M24 5 V17 M11 8 V20 M19 8 V20" /><ellipse cx="15" cy="17" rx="9" ry="3" /></>}
+    {symbol === "sphere" && <><circle cx="15" cy="11" r="9" /><ellipse cx="15" cy="11" rx="4" ry="9" /><ellipse cx="15" cy="11" rx="9" ry="4" /></>}
+    {symbol === "cpa" && <><path d="M6 11 H24" /><circle cx="6" cy="11" r="3" fill={color} /><circle cx="24" cy="11" r="3" fill={color} /></>}
+    {(symbol === "forecast" || symbol === "alert") && <path d="M2 11 H28" strokeDasharray={symbol === "forecast" ? "5 3" : "3 2"} />}
+  </svg>{children}</span>;
+}
+
+export function AirspaceLegend({ snapshot, prediction, selectedUavId, selectedPair, showUncertainty }:
+  Pick<AirspaceSceneProps, "snapshot" | "prediction" | "selectedUavId" | "selectedPair" | "showUncertainty">) {
+  const selected = snapshot.uavs.find(u => u.uav_id === selectedUavId);
+  const example = selected ?? snapshot.uavs[0];
+  const color = example ? uavColor(snapshot.uavs.indexOf(example)) : "#aac7d8";
+  const vehicle = prediction?.vehicles.find(v => v.uavId === selectedUavId);
+  const forecastExample = vehicle ?? prediction?.vehicles[0];
+  const forecastColor = forecastExample ? uavColor(snapshot.uavs.findIndex(u => u.uav_id === forecastExample.uavId)) : color;
+  const spheres = showUncertainty && vehicle ? uncertaintyPoints(vehicle) : [];
+  const cpa = selectedPair && prediction?.pairs.some(p => p.key === selectedPair.key) ? selectedPair : null;
+  const source = snapshot.data_mode === "LIVE" ? "DDS" : snapshot.data_mode === "DEMO" ? "合成" : "记录";
+  const drawableAlerts = snapshot.alerts.filter(a => snapshot.uavs.some(u => u.uav_id === a.self_id)
+    && snapshot.uavs.some(u => u.uav_id === a.peer_id));
+  return <div className="scene-legend" aria-label="三维场景图例">
+    <p className="legend-caption">颜色对应左侧机号{example && <>，机号图形以 <b style={{ color }}>UAV-{example.uav_id}</b> 为例</>}。CPA 红 / 橙分别表示已侵入 / 预计侵入，其余状态用紫色。</p>
+    <div className="legend-items">
+      <LegendItem symbol="uav" color={color}>机体</LegendItem>
+      <LegendItem symbol="trail" color={color}>历史轨迹</LegendItem>
+      <LegendItem symbol="velocity" color={color}>速度箭头</LegendItem>
+      {snapshot.uavs.some(u => u.target_position_enu_m) && <LegendItem symbol="target" color={color}>目标圆环</LegendItem>}
+      {snapshot.uavs.length > 0 && snapshot.safety_envelope.configured && <LegendItem symbol="cylinder" color={color}>当前安全圆柱</LegendItem>}
+      {drawableAlerts.some(a => a.risk_level === "CRITICAL") && <LegendItem symbol="alert" color={alertColor("CRITICAL")}>{source} 严重冲突</LegendItem>}
+      {drawableAlerts.some(a => a.risk_level !== "CRITICAL") && <LegendItem symbol="alert" color={alertColor("WARNING")}>{source} 冲突预警</LegendItem>}
+      {forecastExample && <LegendItem symbol="forecast" color={forecastColor}>预测虚线{forecastExample.uavId !== example?.uav_id && `（UAV-${forecastExample.uavId}）`}</LegendItem>}
+      {cpa && <LegendItem symbol="cpa" color={cpaColor(cpa.risk)}>CPA 点与连线</LegendItem>}
+      {spheres.length > 0 && <LegendItem symbol="sphere" color={color}>预测误差球</LegendItem>}
+    </div>
+    {spheres.length > 0 && <p className="legend-explanation">UAV-{vehicle!.uavId} 的线框球对应 {spheres.map(p => `+${p.seconds} s`).join(" / ")}；球心为预测位置，半径为该时刻的误差假设。</p>}
+  </div>;
+}
 
 interface AirspaceSceneProps {
   snapshot: VisualizationSnapshot;
@@ -12,6 +69,9 @@ interface AirspaceSceneProps {
   selectedUavId: number | null;
   resetToken: number;
   viewKey: string;
+  prediction?: PredictionResult;
+  selectedPair: PairPrediction | null;
+  showUncertainty: boolean;
 }
 
 interface SceneState {
@@ -178,9 +238,39 @@ function addUavMarker(
   }
 }
 
+function addPredictions(group: THREE.Group, prediction: PredictionResult, selectedUavId: number | null,
+  selectedPair: PairPrediction | null, showUncertainty: boolean, snapshot: VisualizationSnapshot) {
+  for (const vehicle of prediction.vehicles) {
+    const index = snapshot.uavs.findIndex(u => u.uav_id === vehicle.uavId);
+    const color = UAV_COLORS[Math.max(0, index) % UAV_COLORS.length];
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(vehicle.points.map(p => toThree(p.position))),
+      new THREE.LineDashedMaterial({ color, dashSize: 0.38, gapSize: 0.22, transparent: true, opacity: 0.9 }));
+    line.computeLineDistances(); group.add(line);
+    if (showUncertainty && vehicle.uavId === selectedUavId) {
+      for (const point of uncertaintyPoints(vehicle)) {
+        const sphere = new THREE.Mesh(new THREE.SphereGeometry(point.radiusM, 20, 10),
+          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.17, wireframe: true, depthWrite: false }));
+        sphere.position.copy(toThree(point.position)); group.add(sphere);
+      }
+    }
+  }
+  if (selectedPair && prediction.pairs.some(pair => pair.key === selectedPair.key)) {
+    const color = cpaColor(selectedPair.risk);
+    const points = [toThree(selectedPair.selfCpa), toThree(selectedPair.peerCpa)];
+    for (const point of points) {
+      const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.25, 16, 8), new THREE.MeshBasicMaterial({ color }));
+      sphere.position.copy(point); group.add(sphere);
+    }
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),
+      new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 }));
+    group.add(line);
+  }
+}
+
 function fitSnapshot(
   state: SceneState,
   snapshot: VisualizationSnapshot,
+  prediction?: PredictionResult,
 ) {
   const points = snapshot.uavs.flatMap((uav) => {
     const result = [toThree(uav.position_enu_m)];
@@ -189,6 +279,7 @@ function fitSnapshot(
     }
     return result;
   });
+  prediction?.vehicles.forEach(v => v.points.forEach(point => points.push(toThree(point.position))));
   if (points.length === 0) points.push(new THREE.Vector3(0, 4, 0));
 
   const bounds = new THREE.Box3().setFromPoints(points);
@@ -212,12 +303,17 @@ export function AirspaceScene({
   selectedUavId,
   resetToken,
   viewKey,
+  prediction,
+  selectedPair,
+  showUncertainty,
 }: AirspaceSceneProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const stateRef = useRef<SceneState | null>(null);
   const snapshotRef = useRef(snapshot);
   const fittedViewRef = useRef("");
   snapshotRef.current = snapshot;
+  const predictionRef = useRef(prediction);
+  predictionRef.current = prediction;
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -313,6 +409,7 @@ export function AirspaceScene({
       addTrajectory(dataGroup, frames, uav.uav_id, UAV_COLORS[index % UAV_COLORS.length]);
       addUavMarker(dataGroup, snapshot, index, selectedUavId, state.pulseMaterials);
     });
+    if (prediction) addPredictions(dataGroup, prediction, selectedUavId, selectedPair, showUncertainty, snapshot);
 
     snapshot.alerts.forEach((alert) => {
       const self = snapshot.uavs.find((uav) => uav.uav_id === alert.self_id);
@@ -323,7 +420,7 @@ export function AirspaceScene({
         toThree(peer.position_enu_m),
       ]);
       const material = new THREE.LineDashedMaterial({
-        color: alert.risk_level === "CRITICAL" ? 0xff4168 : 0xffb54a,
+        color: alertColor(alert.risk_level),
         dashSize: 0.35,
         gapSize: 0.2,
         transparent: true,
@@ -335,15 +432,15 @@ export function AirspaceScene({
     });
 
     if (snapshot.uavs.length > 0 && fittedViewRef.current !== viewKey) {
-      fitSnapshot(state, snapshot);
+      fitSnapshot(state, snapshot, prediction);
       fittedViewRef.current = viewKey;
     }
-  }, [snapshot, frames, selectedUavId, viewKey]);
+  }, [snapshot, frames, selectedUavId, viewKey, prediction, selectedPair, showUncertainty]);
 
   useEffect(() => {
     const state = stateRef.current;
     if (!state) return;
-    fitSnapshot(state, snapshotRef.current);
+    fitSnapshot(state, snapshotRef.current, predictionRef.current);
   }, [resetToken]);
 
   return <div className="airspace-canvas" ref={mountRef} aria-label="三维 ENU 空域态势图" />;
