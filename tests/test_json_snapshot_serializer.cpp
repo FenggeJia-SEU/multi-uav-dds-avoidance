@@ -13,13 +13,11 @@ int main()
 
 	snapshot.timestamp_ms = 1000;
 
-	snapshot.experiment_running = true;
+	snapshot.system_status.communication_health = true;
 
-	snapshot.communication_healthy = true;
+	snapshot.system_status.dropped_state_count = 2;
 
-	snapshot.dropped_state_count = 2;
-
-	snapshot.max_compute_time_ms = 3.5;
+	snapshot.system_status.compute_time_ms = 3.5;
 
 
 	auto json =
@@ -31,6 +29,14 @@ int main()
 		json.find("\"timestamp_ms\":1000")
 		!= std::string::npos);
 
+	assert(
+		json.find("\"schema_version\":\"1.0\"")
+		!= std::string::npos);
+
+
+	assert(
+		json.find("\"system_status\"")
+		!= std::string::npos);
 
 	assert(
 		json.find("\"uavs\":[]")

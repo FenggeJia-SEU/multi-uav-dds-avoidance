@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "multi_uav/core/Types.hpp"
@@ -12,20 +13,47 @@ namespace multi_uav
 {
 	namespace frontend
 	{
-
-		struct FrontendSnapshot
+		enum class FrontendDataMode
 		{
-			std::uint64_t timestamp_ms = 0;
+			REALTIME,
+			REPLAY,
+			DEMO
+		};
 
-			bool experiment_running = false;
-
-			bool communication_healthy = false;
+		struct FrontendSystemStatus
+		{
+			bool communication_health = false;
 
 			std::uint64_t dropped_state_count = 0;
 
-			double max_compute_time_ms = 0.0;
+			double compute_time_ms = 0.0;
+		};
+
+		struct SafetyEnvelope
+		{
+			bool available = false;
+		};
+
+		struct FrontendSnapshot
+		{
+			std::string schema_version = "1.0";
+
+			std::uint64_t timestamp_ms = 0;
+
+			FrontendDataMode data_mode =
+				FrontendDataMode::REALTIME;
+
 
 			std::vector<monitoring::UAVStatus> uavs;
+
+
+			std::vector<core::CollisionAlert> alerts;
+
+
+			FrontendSystemStatus system_status;
+
+
+			SafetyEnvelope safety_envelope;
 		};
 
 

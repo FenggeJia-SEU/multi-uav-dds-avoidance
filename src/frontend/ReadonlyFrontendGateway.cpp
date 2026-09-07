@@ -23,24 +23,22 @@ namespace multi_uav
 
 			result.timestamp_ms = timestamp_ms;
 
+			result.data_mode =
+				FrontendDataMode::REALTIME;
 
 			auto monitoring_input =
 				collector_.readLatest();
 
 
-			result.experiment_running =
-				monitoring_input.experiment_running;
-
-
-			result.communication_healthy =
+			result.system_status.communication_health =
 				monitoring_input.communication_healthy;
 
 
-			result.dropped_state_count =
+			result.system_status.dropped_state_count =
 				monitoring_input.dropped_state_count;
 
 
-			result.max_compute_time_ms =
+			result.system_status.compute_time_ms =
 				monitoring_input.max_compute_time_ms;
 
 

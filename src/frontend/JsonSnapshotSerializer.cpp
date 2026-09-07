@@ -22,24 +22,28 @@ namespace multi_uav
 				<< ",";
 
 
-			ss << "\"experiment_running\":"
-				<< (snapshot.experiment_running ? "true" : "false")
+			ss << "\"schema_version\":\""
+				<< snapshot.schema_version
+				<< "\",";
+
+
+			ss << "\"data_mode\":\"REALTIME\",";
+
+
+			ss << "\"system_status\":{";
+
+			ss << "\"communication_health\":"
+				<< (snapshot.system_status.communication_health ? "true" : "false")
 				<< ",";
-
-
-			ss << "\"communication_healthy\":"
-				<< (snapshot.communication_healthy ? "true" : "false")
-				<< ",";
-
 
 			ss << "\"dropped_state_count\":"
-				<< snapshot.dropped_state_count
+				<< snapshot.system_status.dropped_state_count
 				<< ",";
 
+			ss << "\"compute_time_ms\":"
+				<< snapshot.system_status.compute_time_ms;
 
-			ss << "\"max_compute_time_ms\":"
-				<< snapshot.max_compute_time_ms
-				<< ",";
+			ss << "},";
 
 
 			ss << "\"uavs\":[";

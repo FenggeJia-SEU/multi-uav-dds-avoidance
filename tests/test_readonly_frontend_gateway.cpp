@@ -69,10 +69,14 @@ int main()
 	assert(snapshot.uavs.front().state.uav_id == 1);
 
 
-	assert(snapshot.experiment_running == false);
+	assert(
+		snapshot.system_status.communication_health
+		== false);
 
 
-	assert(snapshot.communication_healthy == false);
+	assert(
+		snapshot.system_status.dropped_state_count
+		== 0);
 
 
 	std::cout
