@@ -1,0 +1,87 @@
+#include <chrono>
+#include <iostream>
+#include <stdexcept>
+#include <thread>
+#include "multi_uav/communication/ZrddsCommunication.hpp"
+
+namespace {
+void require(bool condition, const char* message)
+{
+    if (!condition) throw std::runtime_error(message);
+}
+}
+int main()
+{
+    using namespace multi_uav;
+    using namespace communication;
+    try {
+        // Isolate this test from production 80 and presentation sample 81.
+        ZrddsCommunication observer(82), publisher(82), other_domain(83), invalid(231);
+        require(!invalid.start(62004), "invalid domain must be rejected");
+        require(observer.start(62002) && publisher.start(62001) && other_domain.start(62003),
+            "DDS startup failed (check SDK licence and loopback discovery)");
+        std::uint64_t sequence = 0;
+        bool all_received = false;
+        for (int attempt = 0; attempt < 100 && !all_received; ++attempt) {
+            const auto now = diagnosticsWallClockMs();
+            core::UavState state;
+            state.uav_id = 62001; state.timestamp_ms = now; state.position.up_m = 2.0;
+            core::CollisionAlert alert;
+            alert.self_id = 62001; alert.peer_id = 62002;
+            alert.sequence_number = ++sequence; alert.alert_timestamp_ms = now;
+            alert.self_state_timestamp_ms = now; alert.peer_state_timestamp_ms = now;
+            core::AvoidanceCommand avoidance;
+            avoidance.uav_id = 62001; avoidance.timestamp_ms = now;
+            core::MissionCommand mission;
+            mission.target_uav_id = 62001; mission.mission_id = 1;
+            mission.sequence_number = sequence; mission.timestamp_ms = now;
+            mission.valid_until_ms = now + 1000; mission.command_type = core::MissionCommandType::PAUSE;
+            core::SystemStatus status;
+            status.reporter_id = 62001; status.sequence_number = sequence; status.timestamp_ms = now;
+            require(publisher.publishState(state) && publisher.publishCollisionAlert(alert)
+                && publisher.publishAvoidanceCommand(avoidance) && publisher.publishMissionCommand(mission)
+                && publisher.publishSystemStatus(status), "DDS publication failed");
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            const auto observed = observer.getCommunicationDiagnostics();
+            all_received = observed.available && observed.topics.size() == 5;
+            for (const auto& topic : observed.topics) all_received = all_received && topic.samples_total > 0;
+        }
+        require(all_received, "observer must receive valid_data for all five topics, including targeted Mission");
+        const auto first = observer.getCommunicationDiagnostics();
+        const auto second = observer.getCommunicationDiagnostics();
+        require(second.topics[3].samples_total >= first.topics[3].samples_total,
+            "diagnostic reads consumed Mission counts");
+        core::MissionCommand untargeted;
+        require(!observer.takeLatestMissionCommand(diagnosticsWallClockMs(), untargeted),
+            "target filtering must remain unchanged");
+        require(!observer.takeReceivedStates().empty(), "diagnostic reads consumed business states");
+        require(!observer.takeObservedAvoidanceCommands().empty(), "diagnostic reads consumed monitoring commands");
+        for (const auto& topic : first.topics) require(topic.qos_configured, "actual local QoS missing");
+        require(first.domain_id == 82 && first.observer_id == 62002
+            && first.topics[0].reader_qos.deadline_ms == 300
+            && first.topics[0].reader_qos.reliability == "BEST_EFFORT"
+            && first.topics[0].writer_qos.lifespan_ms == 500,
+            "DDS configuration projection does not match UAV_STATE entity creation arguments");
+        for (const auto& topic : other_domain.getCommunicationDiagnostics().topics)
+            require(topic.samples_total == 0, "traffic crossed DDS domain boundary");
+        bool deadline = false;
+        for (int i = 0; i < 40 && !deadline; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            deadline = observer.getCommunicationDiagnostics().topics[0].deadline_missed_total > 0;
+        }
+        require(deadline, "DDS did not report RequestedDeadlineMissed after publication silence");
+        bool health_delta_preserved = false;
+        for (const auto& entry : observer.takeCommunicationHealth().deadline_status)
+            if (entry.topic == CommunicationTopic::UAV_STATE && entry.missed_count > 0) health_delta_preserved = true;
+        require(health_delta_preserved, "diagnostic polling stole the application's health deltas");
+        require(observer.getCommunicationDiagnostics().topics[0].deadline_missed_total > 0,
+            "taking application health reset diagnostic history");
+        observer.stop();
+        require(!observer.getCommunicationDiagnostics().available, "stop must invalidate diagnostic session");
+        std::cout << "DDS diagnostics: five topics, local QoS, non-consuming reads, domain isolation, Deadline passed\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << std::endl;
+        return 1;
+    }
+}

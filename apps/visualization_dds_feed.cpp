@@ -20,6 +20,7 @@ std::atomic<bool> running(true);
 struct Options
 {
     multi_uav::core::UavId monitor_id = 9001;
+    std::uint32_t domain_id = 80;
     multi_uav::core::TimestampMs interval_ms = 100;
     multi_uav::core::TimestampMs stale_after_ms = 1000;
     bool once = false;
@@ -41,6 +42,7 @@ void printUsage()
         << "\nUsage:\n"
         << "  visualization_dds_feed [options]\n\n"
         << "Options:\n"
+        << "  --domain-id <0..230>           DDS domain (default: 80)\n"
         << "  --monitor-id <id>              DDS identity (default: 9001)\n"
         << "  --interval-ms <ms>             JSON interval (default: 100)\n"
         << "  --stale-after-ms <ms>          STALE threshold (default: 1000)\n"
@@ -121,6 +123,12 @@ Options parseOptions(int argc, char** argv)
             }
             options.monitor_id = static_cast<multi_uav::core::UavId>(parsed);
         }
+        else if (argument == "--domain-id")
+        {
+            const auto parsed = parseUnsigned(value, "--domain-id");
+            if (parsed > 230) throw std::runtime_error("--domain-id must be in [0, 230]");
+            options.domain_id = static_cast<std::uint32_t>(parsed);
+        }
         else if (argument == "--interval-ms")
         {
             options.interval_ms = parseUnsigned(value, "--interval-ms");
@@ -189,7 +197,7 @@ int main(int argc, char** argv)
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
 
-    multi_uav::communication::ZrddsCommunication communication;
+    multi_uav::communication::ZrddsCommunication communication(options.domain_id);
     if (!communication.start(options.monitor_id))
     {
         std::cerr << "[visualization_dds_feed] failed to start ZRDDS" << std::endl;
@@ -225,6 +233,8 @@ int main(int argc, char** argv)
         store.updateCommands(event_source->takeObservedAvoidanceCommands());
         store.updateSystemStatuses(
             communication.takeReceivedSystemStatuses());
+
+        store.setCommunicationDiagnostics(communication.getCommunicationDiagnostics());
 
         std::cout << store.toJson(
             wallClockNowMs(),

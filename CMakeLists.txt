@@ -504,7 +504,7 @@ if(ENABLE_ZRDDS)
     configure_zrdds_license(multi_uav_dds)
 
     # Read-only DDS-to-NDJSON feed consumed by visualization/gateway.py.
-    # It observes the four display topics and owns no control writer path.
+    # It projects four payload topics plus diagnostics for all five DDS topics.
     add_executable(
         visualization_dds_feed
         apps/visualization_dds_feed.cpp
@@ -566,6 +566,33 @@ if(ENABLE_ZRDDS)
     )
 
     configure_zrdds_license(visualization_dds_feed)
+
+    # Reuse the feed's adapter/generated sources, SDK settings and runtime deploy.
+    # Domain 81 is fixed in this sample; it never connects to a flight platform.
+    function(add_visualization_dds_tool TARGET_NAME APP_SOURCE)
+        get_target_property(FEED_SOURCES visualization_dds_feed SOURCES)
+        list(REMOVE_ITEM FEED_SOURCES apps/visualization_dds_feed.cpp)
+        add_executable(${TARGET_NAME} ${APP_SOURCE} ${FEED_SOURCES})
+        get_target_property(FEED_INCLUDES visualization_dds_feed INCLUDE_DIRECTORIES)
+        get_target_property(FEED_DEFINITIONS visualization_dds_feed COMPILE_DEFINITIONS)
+        target_include_directories(${TARGET_NAME} PRIVATE ${FEED_INCLUDES})
+        target_compile_definitions(${TARGET_NAME} PRIVATE ${FEED_DEFINITIONS})
+        if(MSVC)
+            target_compile_options(${TARGET_NAME} PRIVATE /bigobj)
+        endif()
+        target_link_libraries(${TARGET_NAME} PRIVATE multi_uav_visualization
+            debug "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+            optimized "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib")
+        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+                "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
+                "$<TARGET_FILE_DIR:${TARGET_NAME}>")
+        configure_zrdds_license(${TARGET_NAME})
+    endfunction()
+    add_visualization_dds_tool(visualization_dds_demo apps/visualization_dds_demo.cpp)
 
     # Read-only real UAV UDP state ingress. One process represents one UAV and
     # republishes only validated state through the existing ZRDDS adapter.
@@ -862,6 +889,10 @@ if(BUILD_TESTING)
         COMMAND visualization_snapshot_tests
     )
 
+    add_executable(communication_diagnostics_tests tests/CommunicationDiagnosticsTests.cpp)
+    target_link_libraries(communication_diagnostics_tests PRIVATE multi_uav_visualization Threads::Threads)
+    add_test(NAME communication_diagnostics_tests COMMAND communication_diagnostics_tests)
+
     find_package(PythonInterp 3 QUIET)
     if(PYTHONINTERP_FOUND)
         add_test(
@@ -937,6 +968,21 @@ if(BUILD_TESTING)
             WILL_FAIL TRUE
             TIMEOUT 10
         )
+
+        add_visualization_dds_tool(visualization_dds_diagnostics_integration_tests
+            tests/VisualizationDdsDiagnosticsIntegrationTests.cpp)
+        add_test(NAME visualization_dds_diagnostics_integration_tests
+            COMMAND visualization_dds_diagnostics_integration_tests)
+        set_tests_properties(visualization_dds_diagnostics_integration_tests PROPERTIES
+            WORKING_DIRECTORY "$<TARGET_FILE_DIR:visualization_dds_diagnostics_integration_tests>"
+            TIMEOUT 45 RUN_SERIAL TRUE)
+        add_test(NAME visualization_dds_demo_help COMMAND visualization_dds_demo --help)
+        add_test(NAME visualization_dds_demo_rejects_domain_80
+            COMMAND visualization_dds_demo --domain-id 80)
+        set_tests_properties(visualization_dds_demo_rejects_domain_80 PROPERTIES WILL_FAIL TRUE TIMEOUT 10)
+        add_test(NAME visualization_dds_feed_rejects_invalid_domain
+            COMMAND visualization_dds_feed --domain-id 231)
+        set_tests_properties(visualization_dds_feed_rejects_invalid_domain PROPERTIES WILL_FAIL TRUE TIMEOUT 10)
 
         add_test(
             NAME visualization_dds_feed_help

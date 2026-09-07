@@ -1,5 +1,7 @@
 # Read-only 3D visualization dashboard
 
+DDS Topic / QoS / event observability and the isolated-domain demonstration: [DdsObservability.md](DdsObservability.md).
+
 This dashboard includes optimization PR1 (explicit data sources and reliable history). It consumes the frozen `schema_version: "1.0"` contract
 from the visualization gateway and renders operational state in a browser. The
 dashboard has no DDS writer, command endpoint, or flight-control action.

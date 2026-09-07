@@ -1,5 +1,7 @@
 # Read-only visualization data gateway
 
+DDS Topic / QoS / event observability and the isolated-domain demonstration: [DdsObservability.md](DdsObservability.md).
+
 This gateway includes optimization PR1 source metadata. It freezes one browser-facing JSON contract and provides
 the data path required by the separate 3D dashboard PR. The gateway is a
 side-channel: it cannot publish `MISSION_COMMAND`, `AVOIDANCE_COMMAND`, or any

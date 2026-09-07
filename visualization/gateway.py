@@ -663,6 +663,7 @@ def parse_args(argv):
 
     live = subparsers.add_parser("live", help="consume visualization_dds_feed")
     live.add_argument("--feed-executable", required=True)
+    live.add_argument("--domain-id", type=int, default=80)
     live.add_argument("--monitor-id", type=int, default=9001)
     live.add_argument("--source-kind", choices=("simulation", "real", "unspecified"),
                       default="unspecified",
@@ -687,6 +688,8 @@ def parse_args(argv):
         parser.error("--speed must be positive")
     if args.mode == "live" and args.monitor_id <= 0:
         parser.error("--monitor-id must be positive")
+    if args.mode == "live" and not 0 <= args.domain_id <= 230:
+        parser.error("--domain-id must be in [0, 230]")
     return args
 
 
@@ -705,6 +708,7 @@ def make_source(args, hub):
     command = [
         os.path.abspath(args.feed_executable),
         "--monitor-id", str(args.monitor_id),
+        "--domain-id", str(args.domain_id),
         "--interval-ms", str(args.interval_ms),
         "--stale-after-ms", str(args.stale_after_ms),
     ]

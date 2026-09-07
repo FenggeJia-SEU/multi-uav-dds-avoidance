@@ -106,6 +106,85 @@ void writeVelocity(std::ostringstream& output, const core::Velocity3D& velocity)
     output << "}";
 }
 
+void writeDuration(std::ostringstream& output, std::int64_t value)
+{
+    if (value < 0) output << "null";
+    else output << value;
+}
+
+void writeQos(std::ostringstream& output, const communication::EndpointQosProfile& qos,
+              bool writer)
+{
+    output << "{\"reliability\":\"" << escapeJson(qos.reliability)
+           << "\",\"durability\":\"" << escapeJson(qos.durability)
+           << "\",\"history\":\"" << escapeJson(qos.history)
+           << "\",\"history_depth\":" << qos.history_depth << ",\"deadline_ms\":";
+    writeDuration(output, qos.deadline_ms);
+    // Lifespan is a Writer policy; do not invent a Reader policy.
+    if (writer) {
+        output << ",\"lifespan_ms\":";
+        writeDuration(output, qos.lifespan_ms);
+    }
+    output << ",\"liveliness\":\"" << escapeJson(qos.liveliness) << "\",\"lease_ms\":";
+    writeDuration(output, qos.lease_ms);
+    output << "}";
+}
+
+void writeDiagnostics(std::ostringstream& output,
+                      const communication::CommunicationDiagnosticsSnapshot& dds)
+{
+    output << "{\"available\":" << (dds.available ? "true" : "false")
+           << ",\"domain_id\":" << dds.domain_id
+           << ",\"observer_id\":" << dds.observer_id
+           << ",\"observed_at_ms\":" << dds.observed_at_ms
+           << ",\"observer_uptime_ms\":" << dds.observer_uptime_ms
+           << ",\"topics\":[";
+    bool first = true;
+    for (const auto& topic : dds.topics) {
+        if (!first) output << ",";
+        first = false;
+        output << "{\"name\":\"" << communication::communicationTopicName(topic.topic)
+               << "\",\"samples_total\":" << topic.samples_total
+               << ",\"last_received_ms\":";
+        if (topic.samples_total) output << topic.last_received_ms; else output << "null";
+        output << ",\"last_source_timestamp_ms\":";
+        if (topic.samples_total) output << topic.last_source_timestamp_ms; else output << "null";
+        output << ",\"last_receive_age_ms\":";
+        if (topic.samples_total) output << topic.last_receive_age_ms; else output << "null";
+        output << ",\"reader_qos\":";
+        if (topic.qos_configured) writeQos(output, topic.reader_qos, false); else output << "null";
+        output << ",\"writer_qos\":";
+        if (topic.qos_configured) writeQos(output, topic.writer_qos, true); else output << "null";
+        output << ",\"qos_events_supported\":" << (topic.qos_events_supported ? "true" : "false")
+               << ",\"deadline_missed_total\":";
+        if (topic.qos_events_supported) output << topic.deadline_missed_total; else output << "null";
+        output << ",\"liveliness_changes_total\":";
+        if (topic.qos_events_supported) output << topic.liveliness_changes_total; else output << "null";
+        output << ",\"liveliness_alive\":";
+        if (topic.liveliness_known) output << (topic.liveliness_alive ? "true" : "false"); else output << "null";
+        output << ",\"alive_writers\":";
+        if (topic.liveliness_known) output << topic.alive_writers; else output << "null";
+        output << ",\"not_alive_writers\":";
+        if (topic.liveliness_known) output << topic.not_alive_writers; else output << "null";
+        output << "}";
+    }
+    output << "],\"events\":[";
+    first = true;
+    for (const auto& event : dds.events) {
+        if (!first) output << ",";
+        first = false;
+        output << "{\"id\":" << event.id << ",\"topic\":\""
+               << communication::communicationTopicName(event.topic)
+               << "\",\"kind\":\"" << escapeJson(event.kind)
+               << "\",\"observed_at_ms\":" << event.observed_at_ms
+               << ",\"count\":" << event.count << ",\"alive\":";
+        if (event.kind == "LIVELINESS_CHANGED") output << (event.alive ? "true" : "false");
+        else output << "null";
+        output << "}";
+    }
+    output << "]}";
+}
+
 core::TimestampMs stateAge(
     core::TimestampMs now_ms,
     core::TimestampMs state_timestamp_ms)
@@ -130,6 +209,14 @@ const char* visualizationDataModeName(VisualizationDataMode mode)
     default:
         return "UNKNOWN";
     }
+}
+
+void VisualizationSnapshotStore::setCommunicationDiagnostics(
+    const communication::CommunicationDiagnosticsSnapshot& diagnostics)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    diagnostics_ = diagnostics;
+    has_diagnostics_ = true;
 }
 
 void VisualizationSnapshotStore::updateStates(
@@ -385,7 +472,12 @@ std::string VisualizationSnapshotStore::toJson(
         output << "null";
     }
     output << ",\"source\":\"" << escapeJson(safety_envelope_.source)
-           << "\"}}";
+           << "\"}";
+    if (has_diagnostics_) {
+        output << ",\"dds\":";
+        writeDiagnostics(output, diagnostics_);
+    }
+    output << "}";
     return output.str();
 }
 

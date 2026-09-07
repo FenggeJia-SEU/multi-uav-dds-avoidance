@@ -1,3 +1,4 @@
+import { isDdsDiagnostics } from "./ddsDiagnostics";
 import type {
   AlertSnapshot,
   EnuVector,
@@ -146,6 +147,7 @@ export function isVisualizationSnapshot(
 ): value is VisualizationSnapshot {
   if (!isRecord(value)) return false;
   if (value.schema_version !== "1.0") return false;
+  if (value.dds !== undefined && !isDdsDiagnostics(value.dds)) return false;
   if (!isFiniteNumber(value.timestamp_ms)) return false;
   if (value.source !== undefined) {
     const source = value.source;
