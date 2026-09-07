@@ -491,3 +491,42 @@ h2 { font-size: 1rem; font-weight: 650; letter-spacing: 0.05em; }
   .dds-explain p { margin-top: 8px; }
   .view-switch { margin-left: 0; }
 }
+
+.algorithm-lab { position: relative; margin: 0 0 16px; padding: 18px 22px; border: 1px solid #235158; border-radius: 14px; background: linear-gradient(125deg, #0d252c, #111a28 75%); }
+.algorithm-heading, .algorithm-heading h2, .algorithm-controls, .algorithm-controls button { display: flex; align-items: center; gap: 9px; }
+.algorithm-heading { justify-content: space-between; flex-wrap: wrap; }
+.algorithm-heading h2 { margin: 3px 0; font-size: 19px; }
+.algorithm-path, .algorithm-caption, .algorithm-footnote { color: #a8bcc8; font-size: 12px; line-height: 1.7; }
+.algorithm-controls { flex-wrap: wrap; margin: 14px 0; }
+.algorithm-controls label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #b4c9d4; }
+.algorithm-controls select, .algorithm-controls button { border: 1px solid #315260; border-radius: 7px; background: #152b37; color: #e0edf4; padding: 9px 12px; }
+.algorithm-controls select { max-width: 210px; }
+.algorithm-controls .run-algorithm { background: #116f70; border-color: #2dbabc; }
+.algorithm-controls button:disabled, .algorithm-controls select:disabled { opacity: .48; cursor: not-allowed; }
+.algorithm-controls button:focus-visible, .algorithm-controls select:focus-visible { outline: 2px solid #59ded8; outline-offset: 2px; }
+.experiment-phase { padding: 6px 11px; border-radius: 20px; background: #253846; color: #c0d2df; font-size: 12px; }
+.phase-running, .phase-completed { color: #63e3c4; background: #123f3c; }
+.phase-failed, .algorithm-error { color: #ffa4a4; }
+.phase-timed_out, .phase-stopped { color: #f2cc83; }
+.algorithm-error { padding: 10px; background: #3b252e; border-radius: 7px; font-size: 13px; }
+.experiment-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; border: 1px solid #28414d; border-radius: 9px; overflow: hidden; background: #28414d; }
+.experiment-metrics > div { padding: 12px 16px; background: #112630; }
+.experiment-metrics span { display: block; font-size: 11px; color: #9eb6c5; margin-bottom: 7px; }
+.experiment-metrics strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+.experiment-metrics small { font-size: 12px; font-weight: 400; color: #acbdcd; }
+.experiment-results { margin-top: 15px; font-size: 12px; }
+.experiment-results summary { cursor: pointer; color: #b9d4db; padding: 6px 0; }
+.experiment-table-scroll { overflow-x: auto; }
+.experiment-results table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+.experiment-results th, .experiment-results td { text-align: left; border-bottom: 1px solid #233e48; padding: 9px 12px; }
+.experiment-results th { color: #91b4c1; font-weight: 500; }
+.experiment-results td small { color: #7f9eab; margin-left: 7px; }
+.baseline-result { background: #322d26; }
+.algorithm-footnote { margin-bottom: 0; color: #819cab; }
+@media (max-width: 760px) { .experiment-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .algorithm-lab { padding: 14px; } .algorithm-controls { align-items: stretch; } .algorithm-controls label { flex-direction: column; align-items: flex-start; } }
+/* Managed simulation adds a fifth row; preserve a usable 3D viewport. */
+.dashboard-shell.has-algorithm-lab { grid-template-rows: 70px auto auto minmax(620px, 1fr) 66px; overflow-y: auto; }
+@media (min-width: 1500px) { .experiment-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@media (max-width: 1180px), (max-height: 850px) {
+  .dashboard-shell.has-algorithm-lab { height: auto; grid-template-rows: auto auto auto auto auto; overflow: visible; }
+}

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Read-only HTTP/WebSocket gateway for multi-UAV visualization data.
 
-Only Python's standard library is used.  The gateway deliberately exposes no
-POST endpoint and no path that can publish mission or flight-control commands.
+Only Python's standard library is used. Live/CSV/demo modes are read-only.
+The explicit algorithm mode can manage its own software simulation processes;
+it cannot control aircraft or select a DDS domain through HTTP.
 """
 
 from __future__ import print_function
@@ -21,8 +22,10 @@ import struct
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 import uuid
+from urllib.parse import urlsplit
 
 try:
     from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -134,6 +137,17 @@ class SnapshotHub(object):
         self._source_timeout_ms = source_timeout_ms
         self._session_id = uuid.uuid4().hex
         self._last_publish = None
+
+    def reset_session(self):
+        """Begin a new managed experiment; caller first retires old producers."""
+        with self._condition:
+            self._snapshot = None
+            self._generation = 0
+            self._session_id = uuid.uuid4().hex
+            self._last_publish = None
+            self._source_state = "STARTING"
+            self._source_detail = "waiting for first snapshot"
+            self._condition.notify_all()
 
     def publish(self, snapshot):
         validate_snapshot(snapshot)
@@ -493,14 +507,19 @@ class LiveFeedSource(SourceThread):
             self.hub.stop("DDS feed stopped")
 
 
+def _local_origin(origin):
+    try:
+        parsed = urlsplit(origin or "")
+        return (parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1")
+                and parsed.username is None and parsed.password is None
+                and not parsed.path and not parsed.query and not parsed.fragment
+                and (parsed.port is None or 1 <= parsed.port <= 65535))
+    except ValueError:
+        return False
+
+
 def _allowed_origin(origin):
-    if not origin:
-        return "http://127.0.0.1"
-    if origin == "http://localhost" or origin.startswith("http://localhost:"):
-        return origin
-    if origin == "http://127.0.0.1" or origin.startswith("http://127.0.0.1:"):
-        return origin
-    return "http://127.0.0.1"
+    return origin if _local_origin(origin) else "http://127.0.0.1"
 
 
 def _websocket_accept(key):
@@ -523,6 +542,7 @@ def _websocket_text_frame(text):
 
 class GatewayRequestHandler(BaseHTTPRequestHandler):
     hub = None
+    simulation_control = None
     server_version = "MultiUavVisualizationGateway/1.0"
 
     def log_message(self, fmt, *args):
@@ -532,7 +552,8 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", _allowed_origin(
             self.headers.get("Origin")))
         self.send_header("Vary", "Origin")
-        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods",
+                         "GET, POST, OPTIONS" if self.simulation_control is not None else "GET, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
     def _send_json(self, status, payload):
@@ -551,19 +572,63 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        if self.simulation_control is not None and self.path == "/api/v1/simulation":
+            origin = self.headers.get("Origin")
+            # JSON-only + exact loopback Origin validation prevent an unrelated
+            # web page from issuing cross-origin simulation commands.
+            if origin is not None and not _local_origin(origin):
+                self._send_json(403, {"error": "local_origin_required"})
+                return
+            if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+                self._send_json(415, {"error": "application_json_required"})
+                return
+            if self.headers.get("Transfer-Encoding"):
+                self._send_json(400, {"error": "chunked_requests_not_supported"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 4096:
+                    raise ValueError("request body must be 1..4096 bytes")
+                self.connection.settimeout(3)
+                body = self.rfile.read(length)
+                if len(body) != length:
+                    raise ValueError("incomplete request body")
+                request = json.loads(body.decode("utf-8"))
+                result = self.simulation_control.command(request)
+            except (ValueError, UnicodeError) as error:
+                self._send_json(400, {"error": str(error)})
+                return
+            except RuntimeError as error:
+                self._send_json(409, {"error": str(error)})
+                return
+            except OSError as error:
+                self._send_json(503, {"error": str(error)})
+                return
+            self._send_json(200, result)
+            return
+        self._reject_mutation()
+
+    def _reject_mutation(self):
         self._send_json(405, {
             "error": "read_only_gateway",
             "message": "control and mutation endpoints are not available",
         })
 
     def do_PUT(self):
-        self.do_POST()
+        self._reject_mutation()
 
     def do_DELETE(self):
-        self.do_POST()
+        self._reject_mutation()
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if path == "/api/v1/simulation" and self.simulation_control is not None:
+            origin = self.headers.get("Origin")
+            if origin is not None and not _local_origin(origin):
+                self._send_json(403, {"error": "local_origin_required"})
+            else:
+                self._send_json(200, self.simulation_control.status())
+            return
         if path == "/api/v1/snapshot":
             snapshot, _ = self.hub.snapshot()
             if snapshot is None:
@@ -576,6 +641,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/v1/healthz":
             health = self.hub.health()
+            health["read_only"] = self.simulation_control is None
             status = 200 if health["status"] == "HEALTHY" else 503
             self._send_json(status, health)
             return
@@ -586,7 +652,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, {
                 "service": "multi-uav-visualization-gateway",
                 "schema_version": SCHEMA_VERSION,
-                "read_only": True,
+                "read_only": self.simulation_control is None,
                 "snapshot": "/api/v1/snapshot",
                 "health": "/api/v1/healthz",
                 "websocket": "/ws",
@@ -629,8 +695,9 @@ class GatewayHttpServer(socketserver.ThreadingMixIn, HTTPServer):
     allow_reuse_address = True
 
 
-def create_server(host, port, hub):
-    handler = type("BoundGatewayRequestHandler", (GatewayRequestHandler,), {"hub": hub})
+def create_server(host, port, hub, simulation_control=None):
+    handler = type("BoundGatewayRequestHandler", (GatewayRequestHandler,),
+                   {"hub": hub, "simulation_control": simulation_control})
     return GatewayHttpServer((host, port), handler)
 
 
@@ -670,9 +737,15 @@ def parse_args(argv):
                       help="declare the DDS publishers' origin; not auto-detected")
     add_common_source_arguments(live)
 
+    algorithm = subparsers.add_parser("algorithm", help="manage native C++ DDS software experiments (domain 84)")
+    algorithm.add_argument("--node-executable", required=True)
+    algorithm.add_argument("--feed-executable", required=True)
+    algorithm.add_argument("--log-dir", default=os.path.join(tempfile.gettempdir(), "multi-uav-algorithm-logs"))
+    add_common_source_arguments(algorithm)
+
     args = parser.parse_args(argv)
     if args.mode is None:
-        parser.error("a data mode is required: demo, csv, or live")
+        parser.error("a data mode is required: demo, csv, live, or algorithm")
     if args.host != "127.0.0.1" and args.host != "localhost":
         parser.error("PR1 only permits loopback binding (127.0.0.1 or localhost)")
     if not (1 <= args.port <= 65535):
@@ -690,10 +763,21 @@ def parse_args(argv):
         parser.error("--monitor-id must be positive")
     if args.mode == "live" and not 0 <= args.domain_id <= 230:
         parser.error("--domain-id must be in [0, 230]")
+    if args.mode == "algorithm" and (args.once or args.horizontal_safety_m is not None or args.interval_ms != 100):
+        parser.error("algorithm uses its fixed comparison configuration; --once/custom safety/interval are unavailable")
     return args
 
 
 def make_source(args, hub):
+    if args.mode == "algorithm":
+        # Also works when tests load gateway.py by an absolute file path.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("algorithm_simulation_control",
+            os.path.join(os.path.dirname(__file__), "simulation_control.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.AlgorithmSimulationSource(hub, args.node_executable,
+            args.feed_executable, args.log_dir, validate_snapshot)
     envelope = safety_envelope(
         args.horizontal_safety_m,
         args.vertical_safety_m,
@@ -722,9 +806,9 @@ def make_source(args, hub):
 
 def main(argv=None):
     args = parse_args(argv)
-    source_kind = (args.source_kind.upper() if args.mode == "live" else
+    source_kind = ("SIMULATION" if args.mode == "algorithm" else args.source_kind.upper() if args.mode == "live" else
                    "REPLAY" if args.mode == "csv" else "DEMO")
-    hub = SnapshotHub(args.stale_after_ms, source_kind,
+    hub = SnapshotHub(300 if args.mode == "algorithm" else args.stale_after_ms, source_kind,
                       max(3000, args.interval_ms * 3))
     try:
         source = make_source(args, hub)
@@ -750,9 +834,14 @@ def main(argv=None):
             print("[gateway] {}".format(error), file=sys.stderr)
             return 2
 
+    try:
+        server = create_server(args.host, args.port, hub, getattr(source, "simulation_control", None))
+    except OSError as error:
+        print("[gateway] cannot bind server: {}".format(error), file=sys.stderr)
+        source.stop()
+        return 2
     source.start()
-    server = create_server(args.host, args.port, hub)
-    print("[gateway] read-only {} mode on http://{}:{}".format(
+    print("[gateway] {} mode on http://{}:{}".format(
         args.mode, args.host, args.port))
 
     def request_shutdown(signum, frame):

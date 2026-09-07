@@ -1,0 +1,383 @@
+#include "multi_uav/simulation/AlgorithmSimulation.hpp"
+#include "multi_uav/simulation/ScenarioFactory.hpp"
+#include "multi_uav/simulation/SimulationUavNode.hpp"
+#include "multi_uav/communication/IMonitoringEventSource.hpp"
+#include "multi_uav/application/CollisionAlertApplication.hpp"
+#include "multi_uav/application/CommunicationCollisionAlertSink.hpp"
+#include "multi_uav/avoidance/AvoidanceService.hpp"
+#include "multi_uav/avoidance/ApfPlanner.hpp"
+#include "multi_uav/avoidance/VelocityObstaclePlanner.hpp"
+#include "multi_uav/avoidance/OrcaPlanner.hpp"
+#include "multi_uav/avoidance/DelayAwareOrcaPlanner.hpp"
+#include "multi_uav/detection/ConflictDetectionService.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <iomanip>
+#include <locale>
+#include <map>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+
+namespace multi_uav { namespace simulation {
+namespace {
+constexpr double safetyDistance = 3.0;
+constexpr double collisionDistance = 1.0;
+constexpr double goalTolerance = 0.25;
+constexpr core::TimestampMs stateFreshness = 300;
+
+detection::UavStateCacheConfig stateCacheConfig() {
+    // v140 cannot aggregate-initialize configs with default member initializers.
+    detection::UavStateCacheConfig config;
+    config.max_state_age_ms = stateFreshness;
+    return config;
+}
+
+double distance(const core::Position3D& a, const core::Position3D& b) {
+    const double e = a.east_m-b.east_m, n = a.north_m-b.north_m, u = a.up_m-b.up_m;
+    return std::sqrt(e*e+n*n+u*u);
+}
+double speed(const core::Velocity3D& v) {
+    return std::sqrt(v.east_mps*v.east_mps+v.north_mps*v.north_mps+v.up_mps*v.up_mps);
+}
+core::Velocity3D guidance(const core::UavState& state, const AlgorithmVehicle& vehicle) {
+    core::Velocity3D v;
+    const double d = distance(state.position, vehicle.goal);
+    if (d <= goalTolerance) return v;
+    const double gain = std::min(0.8, vehicle.cruise_speed_mps/d);
+    v.east_mps = (vehicle.goal.east_m-state.position.east_m)*gain;
+    v.north_mps = (vehicle.goal.north_m-state.position.north_m)*gain;
+    v.up_mps = (vehicle.goal.up_m-state.position.up_m)*gain;
+    return v;
+}
+class NoAvoidancePlanner final : public avoidance::IAvoidancePlanner {
+public:
+    core::AvoidanceCommand plan(const avoidance::AvoidancePlanningContext& c) override {
+        core::AvoidanceCommand command;
+        command.uav_id = c.self_state.uav_id;
+        command.timestamp_ms = c.now_ms;
+        command.desired_velocity = c.preferred_velocity;
+        // inactive still executes desired_velocity, per the shared contract.
+        return command;
+    }
+    const char* name() const override { return "NONE"; }
+};
+std::unique_ptr<avoidance::IAvoidancePlanner> makePlanner(const std::string& name) {
+    if (name == "none") return std::unique_ptr<avoidance::IAvoidancePlanner>(new NoAvoidancePlanner());
+    if (name == "apf") return std::unique_ptr<avoidance::IAvoidancePlanner>(new avoidance::ApfPlanner());
+    if (name == "orca") return std::unique_ptr<avoidance::IAvoidancePlanner>(new avoidance::OrcaPlanner());
+    if (name == "delay-aware-orca") return std::unique_ptr<avoidance::IAvoidancePlanner>(new avoidance::DelayAwareOrcaPlanner());
+    if (name == "vo" || name == "rvo") {
+        avoidance::VelocityObstacleConfig config;
+        config.mode = name == "vo" ? avoidance::VelocityObstacleMode::VO : avoidance::VelocityObstacleMode::RVO;
+        return std::unique_ptr<avoidance::IAvoidancePlanner>(new avoidance::VelocityObstaclePlanner(config));
+    }
+    throw std::invalid_argument("unknown algorithm planner");
+}
+detection::CpaConflictConfig detectionConfig() {
+    detection::CpaConflictConfig c;
+    c.horizontal_threshold_m = safetyDistance;
+    c.vertical_threshold_m = 1.0;
+    c.lookahead_time_s = 8.0;
+    return c;
+}
+class ReportHolder final : public application::IDetectionReportSource {
+public:
+    detection::ConflictDetectionReport value;
+    detection::ConflictDetectionReport detect() override { return value; }
+};
+void vectorJson(std::ostream& out, const core::Position3D& p) {
+    out << "{\"east\":" << p.east_m << ",\"north\":" << p.north_m << ",\"up\":" << p.up_m << '}';
+}
+}
+
+std::vector<AlgorithmVehicle> makeAlgorithmScenario(
+    const AlgorithmSimulationConfig& config, core::TimestampMs initial_time) {
+    makePlanner(config.planner); // Validate the same allowlist at every entry.
+    if (config.duration_ms < 1000 || config.duration_ms > 120000)
+        throw std::invalid_argument("experiment duration must be in [1000, 120000] ms");
+    std::vector<core::UavId> ids = {64001, 64002};
+    if (config.scenario == "convergence") ids.push_back(64003);
+    std::vector<AlgorithmVehicle> result;
+    if (config.scenario == "recovery") {
+        RecoveryScenarioConfig c;
+        c.initial_timestamp_ms = initial_time;
+        c.center.up_m = 5.0;
+        c.start_distance_m = 12.0;
+        c.goal_distance_m = 24.0;
+        c.cruise_speed_mps = 2.0;
+        for (const auto& item : ScenarioFactory::createPostAvoidanceRecovery(ids, c).uavs) {
+            AlgorithmVehicle v;
+            v.initial_state = item.initial_state;
+            v.goal = item.goal_position;
+            result.push_back(v);
+        }
+        return result;
+    }
+    ScenarioType type;
+    if (config.scenario == "head-on") type = ScenarioType::HeadOn;
+    else if (config.scenario == "crossing") type = ScenarioType::Crossing;
+    else if (config.scenario == "overtaking") type = ScenarioType::Overtaking;
+    else if (config.scenario == "convergence") type = ScenarioType::ThreeUavConvergence;
+    else throw std::invalid_argument("unknown algorithm scenario");
+    ScenarioConfig c;
+    c.initial_timestamp_ms = initial_time;
+    c.center.up_m = 5.0;
+    c.initial_distance_m = 12.0;
+    c.speed_mps = 2.0;
+    c.lead_speed_mps = 1.0;
+    for (const auto& state : ScenarioFactory::create(type, ids, c)) {
+        AlgorithmVehicle v;
+        v.initial_state = state;
+        v.goal = state.position;
+        v.goal.east_m = -state.position.east_m;
+        v.goal.north_m = -state.position.north_m;
+        if (type == ScenarioType::Overtaking) {
+            // Different endpoints; the collision baseline comes from catching
+            // the moving lead UAV, not two vehicles sharing a destination.
+            v.goal.east_m = state.uav_id == ids[0] ? 36.0 : 24.0;
+            v.cruise_speed_mps = state.uav_id == ids[0] ? 2.0 : 1.0;
+        }
+        result.push_back(v);
+    }
+    return result;
+}
+
+struct AlgorithmSimulationController::Impl {
+    communication::ICommunication& communication;
+    AlgorithmSimulationConfig config;
+    std::vector<AlgorithmVehicle> vehicles;
+    detection::UavStateCache cache;
+    detection::ConflictDetectionService detector;
+    std::vector<std::unique_ptr<avoidance::IAvoidancePlanner>> planners;
+    AlgorithmSimulationMetrics metrics;
+    std::string phase = "WAITING";
+    core::TimestampMs first_time = 0, last_time = 0, started = 0, ready_since = 0;
+    core::TimestampMs last_status = 0, last_mission = 0;
+    bool has_time = false, was_ready = false;
+    std::uint64_t mission_sequence = 0, status_sequence = 0, rejected_states = 0;
+    std::map<core::UavId, core::UavState> previous;
+    std::set<std::pair<core::UavId, core::UavId>> collisions, violations;
+
+    Impl(communication::ICommunication& comm, const AlgorithmSimulationConfig& cfg)
+        : communication(comm), config(cfg), vehicles(makeAlgorithmScenario(cfg, 0)),
+          cache(stateCacheConfig()), detector(detectionConfig()) {
+        for (std::size_t i=0; i<vehicles.size(); ++i) {
+            planners.push_back(makePlanner(config.planner));
+        }
+    }
+    bool terminal() const { return phase == "COMPLETED" || phase == "TIMED_OUT" || phase == "FAILED"; }
+    bool mission(core::TimestampMs now, core::MissionCommandType type) {
+        core::MissionCommand m;
+        m.mission_id = 1;
+        m.sequence_number = ++mission_sequence;
+        m.timestamp_ms = now;
+        m.valid_until_ms = now+1000;
+        m.command_type = type;
+        // Broadcast only inside the restricted simulation domain.
+        last_mission = now;
+        return communication.publishMissionCommand(m);
+    }
+    bool step(core::TimestampMs now) {
+        if (has_time && now <= last_time) return false;
+        if (!has_time) { first_time = now; has_time = true; }
+        last_time = now;
+        const auto compute_start = std::chrono::steady_clock::now();
+        if (auto* events = dynamic_cast<communication::IMonitoringEventSource*>(&communication)) {
+            for (const auto& alert : events->takeObservedCollisionAlerts()) {
+                const auto known = [&](core::UavId id) { return std::any_of(vehicles.begin(), vehicles.end(),
+                    [&](const AlgorithmVehicle& v) { return v.initial_state.uav_id == id; }); };
+                if (!terminal() && known(alert.self_id) && known(alert.peer_id)) ++metrics.alerts_observed;
+            }
+        }
+        for (const auto& state : communication.takeReceivedStates()) {
+            const bool expected = std::any_of(vehicles.begin(), vehicles.end(), [&](const AlgorithmVehicle& v) {
+                return state.uav_id == v.initial_state.uav_id;
+            });
+            // Future data must not poison the cache's sequence baseline.
+            if (!expected || state.timestamp_ms > now || now-state.timestamp_ms > stateFreshness) {
+                ++rejected_states;
+                continue;
+            }
+            const auto accepted = cache.update(state);
+            if (accepted != detection::StateUpdateStatus::Inserted && accepted != detection::StateUpdateStatus::Updated) {
+                ++rejected_states;
+                continue;
+            }
+            if (!terminal()) {
+                ++metrics.state_samples;
+                auto it = previous.find(state.uav_id);
+                if (phase == "RUNNING" && it != previous.end() && state.timestamp_ms-it->second.timestamp_ms <= stateFreshness)
+                    metrics.path_length_m += distance(state.position, it->second.position);
+            }
+            previous[state.uav_id] = state;
+        }
+        std::vector<core::UavState> states;
+        core::TimestampMs maximum_age = 0;
+        for (const auto& v : vehicles) {
+            core::UavState s;
+            if (cache.readFresh(v.initial_state.uav_id, now, s) == detection::StateReadStatus::Fresh) {
+                states.push_back(s);
+                maximum_age = std::max(maximum_age, now-s.timestamp_ms);
+            }
+        }
+        const bool ready = states.size() == vehicles.size();
+        if (phase == "WAITING") {
+            if (!ready) was_ready = false;
+            else if (!was_ready) { ready_since = now; was_ready = true; }
+            if (ready && now-ready_since >= 1000) { phase = "RUNNING"; started = now; }
+            else if (now-first_time >= 15000) phase = "FAILED";
+        }
+        bool ok = true;
+        if (phase == "RUNNING") {
+            metrics.elapsed_ms = now-started;
+            if (!ready) ++metrics.incomplete_state_ticks;
+            else {
+                ++metrics.complete_state_ticks;
+                metrics.reached_uavs = 0;
+                for (std::size_t i=0; i<states.size(); ++i) {
+                    if (distance(states[i].position, vehicles[i].goal) <= goalTolerance && speed(states[i].velocity) <= 0.1)
+                        ++metrics.reached_uavs;
+                    for (std::size_t j=i+1; j<states.size(); ++j) {
+                        const double d = distance(states[i].position, states[j].position);
+                        if (!metrics.has_separation || d < metrics.minimum_separation_m) metrics.minimum_separation_m = d;
+                        metrics.has_separation = true;
+                        const auto key = std::make_pair(states[i].uav_id, states[j].uav_id);
+                        if (d < collisionDistance) collisions.insert(key);
+                        if (d < safetyDistance) violations.insert(key);
+                    }
+                }
+                metrics.collision_pairs = static_cast<unsigned>(collisions.size());
+                metrics.safety_violation_pairs = static_cast<unsigned>(violations.size());
+                if (metrics.reached_uavs == vehicles.size()) phase = "COMPLETED";
+            }
+            if (phase == "RUNNING" && metrics.elapsed_ms >= config.duration_ms) phase = "TIMED_OUT";
+        }
+        if (phase == "RUNNING") {
+            if (last_mission == 0 || now-last_mission >= (metrics.elapsed_ms < 2000 ? 100 : 1000))
+                ok = mission(now, core::MissionCommandType::START) && ok;
+            if (ready) {
+                for (std::size_t i=0; i<vehicles.size(); ++i) {
+                    const auto report = detector.detectAll(cache, states[i].uav_id, now);
+                    avoidance::AvoidanceService service(*planners[i]);
+                    core::AvoidanceCommand command;
+                    if (service.tryPlan(report, guidance(states[i], vehicles[i]), command) == avoidance::AvoidanceServicePlanStatus::Success) {
+                        const bool published = communication.publishAvoidanceCommand(command);
+                        if (published) ++metrics.commands_published;
+                        ok = published && ok;
+                    }
+                }
+            }
+        } else if (terminal() && (last_mission == 0 || now-last_mission >= 100)) {
+            ok = mission(now, core::MissionCommandType::PAUSE) && ok;
+        }
+        if (phase == "RUNNING") {
+            metrics.max_compute_time_ms = std::max(metrics.max_compute_time_ms,
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-compute_start).count());
+        }
+        if (last_status == 0 || now-last_status >= 1000) {
+            core::SystemStatus s;
+            s.reporter_id = algorithmControllerId;
+            s.sequence_number = ++status_sequence;
+            s.timestamp_ms = now;
+            s.experiment_running = phase == "RUNNING";
+            s.communication_healthy = ready;
+            s.health_level = ready ? core::SystemHealthLevel::HEALTHY : core::SystemHealthLevel::DEGRADED;
+            s.active_uav_count = static_cast<std::uint32_t>(states.size());
+            s.stale_uav_count = static_cast<std::uint32_t>(vehicles.size()-states.size());
+            s.dropped_state_count = rejected_states;
+            s.max_state_age_ms = maximum_age;
+            s.max_compute_time_ms = metrics.max_compute_time_ms;
+            ok = communication.publishSystemStatus(s) && ok;
+            last_status = now;
+        }
+        if (!ok) phase = "FAILED";
+        return ok;
+    }
+};
+
+AlgorithmSimulationController::AlgorithmSimulationController(communication::ICommunication& comm, const AlgorithmSimulationConfig& config)
+    : impl_(new Impl(comm, config)) {}
+AlgorithmSimulationController::~AlgorithmSimulationController() = default;
+bool AlgorithmSimulationController::step(core::TimestampMs now) { return impl_->step(now); }
+const AlgorithmSimulationMetrics& AlgorithmSimulationController::metrics() const { return impl_->metrics; }
+const std::string& AlgorithmSimulationController::phase() const { return impl_->phase; }
+std::string AlgorithmSimulationController::metadataJson(core::TimestampMs now) const {
+    const auto& p = *impl_;
+    const auto& m = p.metrics;
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(12)
+        << "{\"protocol\":\"algorithm-simulation/1\",\"timestamp_ms\":" << now
+        << ",\"scenario\":\"" << p.config.scenario << "\",\"planner\":\"" << p.config.planner
+        << "\",\"config_id\":\"pr3-v1:" << p.config.scenario << ':' << p.config.duration_ms
+        << "\",\"phase\":\"" << p.phase << "\",\"duration_ms\":" << p.config.duration_ms
+        << ",\"step_ms\":100,\"safety_distance_m\":3,\"collision_distance_m\":1,\"goal_tolerance_m\":0.25"
+        << ",\"metrics\":{\"elapsed_ms\":" << m.elapsed_ms
+        << ",\"state_samples\":" << m.state_samples << ",\"complete_state_ticks\":" << m.complete_state_ticks
+        << ",\"incomplete_state_ticks\":" << m.incomplete_state_ticks << ",\"commands_published\":" << m.commands_published
+        << ",\"alerts_observed\":" << m.alerts_observed << ",\"reached_uavs\":" << m.reached_uavs
+        << ",\"collision_pairs\":" << m.collision_pairs << ",\"safety_violation_pairs\":" << m.safety_violation_pairs
+        << ",\"minimum_separation_m\":";
+    if (m.has_separation) out << m.minimum_separation_m; else out << "null";
+    out << ",\"path_length_m\":" << m.path_length_m << ",\"max_compute_time_ms\":" << m.max_compute_time_ms << "},\"vehicles\":[";
+    for (std::size_t i=0; i<p.vehicles.size(); ++i) {
+        if (i) out << ',';
+        const auto& v = p.vehicles[i];
+        out << "{\"uav_id\":" << v.initial_state.uav_id << ",\"start_enu_m\":";
+        vectorJson(out, v.initial_state.position);
+        out << ",\"goal_enu_m\":";
+        vectorJson(out, v.goal);
+        out << ",\"cruise_speed_mps\":" << v.cruise_speed_mps << '}';
+    }
+    out << "]}";
+    return out.str();
+}
+struct AlgorithmSimulationVehicle::Impl {
+    communication::ICommunication& communication;
+    std::vector<AlgorithmVehicle> vehicles;
+    core::UavId id;
+    std::unique_ptr<SimulationUavNode> node;
+    detection::UavStateCache cache;
+    detection::ConflictDetectionService detector;
+    ReportHolder report;
+    application::CommunicationCollisionAlertSink sink;
+    application::CollisionAlertApplication alerts;
+    Impl(communication::ICommunication& comm, const AlgorithmSimulationConfig& config,
+         core::UavId identity, core::TimestampMs now)
+        : communication(comm), vehicles(makeAlgorithmScenario(config, now)), id(identity),
+          cache(stateCacheConfig()), detector(detectionConfig()),
+          sink(comm), alerts(application::CollisionAlertApplicationConfig(), report, sink) {
+        SimulationUavNodeConfig node_config;
+        node_config.max_speed_mps = 8.0;
+        for (const auto& v : vehicles) if (v.initial_state.uav_id == id)
+            node.reset(new SimulationUavNode(comm, v.initial_state, node_config));
+        if (!node) throw std::invalid_argument("vehicle identity outside scenario");
+    }
+    bool tick(core::TimestampMs now) {
+        const auto result = node->tick(now);
+        if (!result.state_published) return false;
+        // Preserve the communication layer's UAV_STATE self-message filter.
+        cache.update(node->currentObservation());
+        for (const auto& state : communication.takeReceivedStates()) {
+            if (state.timestamp_ms > now || now-state.timestamp_ms > stateFreshness) continue;
+            const bool known = std::any_of(vehicles.begin(), vehicles.end(), [&](const AlgorithmVehicle& v) {
+                return v.initial_state.uav_id == state.uav_id && state.uav_id != id;
+            });
+            if (known) cache.update(state);
+        }
+        report.value = detector.detectAll(cache, id, now);
+        application::CollisionAlertStepOptions options;
+        options.allow_clear_updates = report.value.peer_evaluations.size()+1 == vehicles.size();
+        return alerts.step(report.value, options).failed_count == 0;
+    }
+};
+AlgorithmSimulationVehicle::AlgorithmSimulationVehicle(communication::ICommunication& comm,
+    const AlgorithmSimulationConfig& config, core::UavId id, core::TimestampMs now)
+    : impl_(new Impl(comm, config, id, now)) {}
+AlgorithmSimulationVehicle::~AlgorithmSimulationVehicle() = default;
+bool AlgorithmSimulationVehicle::tick(core::TimestampMs now) { return impl_->tick(now); }
+core::UavState AlgorithmSimulationVehicle::currentObservation() const { return impl_->node->currentObservation(); }
+}} // namespace multi_uav::simulation

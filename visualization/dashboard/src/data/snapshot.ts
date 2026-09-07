@@ -1,3 +1,4 @@
+import { isSimulationMetadata } from "./algorithmSimulation";
 import { isDdsDiagnostics } from "./ddsDiagnostics";
 import type {
   AlertSnapshot,
@@ -148,6 +149,8 @@ export function isVisualizationSnapshot(
   if (!isRecord(value)) return false;
   if (value.schema_version !== "1.0") return false;
   if (value.dds !== undefined && !isDdsDiagnostics(value.dds)) return false;
+  if (value.simulation !== undefined && (!isSimulationMetadata(value.simulation)
+    || value.data_mode !== "LIVE" || !isRecord(value.source) || value.source.kind !== "SIMULATION")) return false;
   if (!isFiniteNumber(value.timestamp_ms)) return false;
   if (value.source !== undefined) {
     const source = value.source;

@@ -157,3 +157,5 @@ hardware detection. It neither isolates DDS domains nor filters mixed publishers
 All mutation endpoints remain disabled. Source selection only chooses which
 incoming data the browser displays; restarting the gateway with the desired
 source is an explicit terminal operation.
+
+PR3 新增显式 `algorithm` 模式管理本机软件仿真进程；仅该模式提供 `/api/v1/simulation`，现有 `live/csv/demo` 保持只读。运行与证据边界见 [DdsAlgorithmSimulation.md](DdsAlgorithmSimulation.md)。

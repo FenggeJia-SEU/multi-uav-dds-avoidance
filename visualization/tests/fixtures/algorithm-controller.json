@@ -1,0 +1,57 @@
+{
+  "protocol": "algorithm-simulation/1",
+  "timestamp_ms": 114900,
+  "scenario": "head-on",
+  "planner": "orca",
+  "config_id": "pr3-v1:head-on:60000",
+  "phase": "COMPLETED",
+  "duration_ms": 60000,
+  "step_ms": 100,
+  "safety_distance_m": 3,
+  "collision_distance_m": 1,
+  "goal_tolerance_m": 0.25,
+  "metrics": {
+    "elapsed_ms": 13900,
+    "state_samples": 300,
+    "complete_state_ticks": 140,
+    "incomplete_state_ticks": 0,
+    "commands_published": 278,
+    "alerts_observed": 126,
+    "reached_uavs": 2,
+    "collision_pairs": 0,
+    "safety_violation_pairs": 1,
+    "minimum_separation_m": 2.95415573157,
+    "path_length_m": 47.9819110673,
+    "max_compute_time_ms": 0.11536
+  },
+  "vehicles": [
+    {
+      "uav_id": 64001,
+      "start_enu_m": {
+        "east": -12,
+        "north": 0,
+        "up": 5
+      },
+      "goal_enu_m": {
+        "east": 12,
+        "north": 0,
+        "up": 5
+      },
+      "cruise_speed_mps": 2
+    },
+    {
+      "uav_id": 64002,
+      "start_enu_m": {
+        "east": 12,
+        "north": 0,
+        "up": 5
+      },
+      "goal_enu_m": {
+        "east": -12,
+        "north": 0,
+        "up": 5
+      },
+      "cruise_speed_mps": 2
+    }
+  ]
+}
