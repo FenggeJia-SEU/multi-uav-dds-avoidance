@@ -27,6 +27,12 @@ option(
     ON
 )
 
+option(
+    ENABLE_ROS2_VENDOR_MISSION_SINK
+    "Build the optional PR10 ROS 2 vendor mission transport sink"
+    OFF
+)
+
 # 创建当前阶段的主程序。
 add_executable(multi_uav_dds
     apps/main.cpp
@@ -80,6 +86,7 @@ add_library(
     src/application/DetectionReportSource.cpp
     src/application/MissionCommandApplication.cpp
     src/application/PreferredVelocitySource.cpp
+    src/application/RealUavAvoidanceNode.cpp
     src/application/StateReceiveStatisticsForwarder.cpp
     src/application/SystemStatusMonitoringPipeline.cpp
     src/application/UavStateIngestionService.cpp
@@ -92,6 +99,27 @@ add_library(
     src/detection/ConstantVelocityStateProjector.cpp
     src/detection/CpaConflictDetector.cpp
     src/detection/UavStateCache.cpp
+)
+
+# Reviewed initial-flight safety distances and mappings. Algorithm defaults
+# remain unchanged so simulation and comparison baselines stay reproducible.
+add_library(
+    multi_uav_safety
+    STATIC
+    src/safety/RealUavSafetyProfile.cpp
+)
+
+target_include_directories(
+    multi_uav_safety
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(
+    multi_uav_safety
+    PUBLIC
+    multi_uav_avoidance
+    multi_uav_detection
 )
 
 target_include_directories(
@@ -111,6 +139,7 @@ target_link_libraries(
     PUBLIC
     multi_uav_avoidance
     multi_uav_detection
+    multi_uav_safety
 )
 
 # 与具体通信中间件无关的系统健康监控应用层。
@@ -122,6 +151,20 @@ add_library(
     src/monitoring/CommunicationSystemStatusSink.cpp
     src/monitoring/csv_logger.cpp
     src/monitoring/system_monitor_node.cpp
+)
+
+# Transport-neutral, read-only JSON projection used by the visualization
+# gateway. The library has no HTTP, Python or DDS SDK dependency.
+add_library(
+    multi_uav_visualization
+    STATIC
+    src/visualization/VisualizationSnapshot.cpp
+)
+
+target_include_directories(
+    multi_uav_visualization
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
 target_include_directories(
@@ -170,6 +213,7 @@ add_library(
     src/platform/RealUavUdpCommandEgress.cpp
     src/platform/RealUavUdpCommandIngress.cpp
     src/platform/RealUavCommandForwarder.cpp
+    src/platform/VendorMissionAdapter.cpp
 )
 
 target_include_directories(
@@ -177,6 +221,114 @@ target_include_directories(
     PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+
+if(ENABLE_ROS2_VENDOR_MISSION_SINK)
+    find_package(ament_cmake REQUIRED)
+    find_package(rclcpp REQUIRED)
+    find_package(std_msgs REQUIRED)
+    find_package(nav_msgs REQUIRED)
+
+    add_library(
+        multi_uav_vendor_mission_ros2
+        STATIC
+        src/platform/Ros2VendorMissionCommandSink.cpp
+        src/platform/Ros2OdometryStateProvider.cpp
+    )
+
+    target_include_directories(
+        multi_uav_vendor_mission_ros2
+        PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        multi_uav_vendor_mission_ros2
+        multi_uav_real_platform
+    )
+
+    ament_target_dependencies(
+        multi_uav_vendor_mission_ros2
+        rclcpp
+        std_msgs
+        nav_msgs
+    )
+endif()
+
+# Raspberry Pi/POSIX UDP command ingress. This layer only receives and
+# validates datagrams; it has no ROS 2, serial or flight-control output.
+if(UNIX AND NOT WIN32)
+    add_library(
+        multi_uav_real_platform_posix
+        STATIC
+        src/platform/RealUavUdpCommandSocketReceiver.cpp
+    )
+
+    target_include_directories(
+        multi_uav_real_platform_posix
+        PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        multi_uav_real_platform_posix
+        PUBLIC
+        multi_uav_real_platform
+    )
+
+    add_executable(
+        real_uav_udp_command_receiver_dry_run
+        apps/real_uav_udp_command_receiver_dry_run.cpp
+    )
+
+    target_link_libraries(
+        real_uav_udp_command_receiver_dry_run
+        PRIVATE
+        multi_uav_real_platform_posix
+    )
+
+    if(ENABLE_ROS2_VENDOR_MISSION_SINK)
+        add_executable(
+            real_uav_ros2_command_adapter
+            apps/real_uav_ros2_command_adapter.cpp
+        )
+
+        target_link_libraries(
+            real_uav_ros2_command_adapter
+            multi_uav_real_platform_posix
+            multi_uav_vendor_mission_ros2
+        )
+
+        ament_target_dependencies(
+            real_uav_ros2_command_adapter
+            rclcpp
+            std_msgs
+            nav_msgs
+        )
+    endif()
+endif()
+
+# Windows-only fixed UDP unicast output. The transport-neutral validation and
+# retry layers remain in multi_uav_real_platform.
+if(WIN32)
+    add_library(
+        multi_uav_real_platform_windows
+        STATIC
+        src/platform/RealUavUdpCommandSocketSender.cpp
+    )
+
+    target_include_directories(
+        multi_uav_real_platform_windows
+        PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        multi_uav_real_platform_windows
+        PUBLIC
+        multi_uav_real_platform
+        ws2_32
+    )
+endif()
 
 # Mock-only multi-node simulation demo. It remains buildable without ZRDDS.
 add_executable(
@@ -351,6 +503,97 @@ if(ENABLE_ZRDDS)
 
     configure_zrdds_license(multi_uav_dds)
 
+    # Read-only DDS-to-NDJSON feed consumed by visualization/gateway.py.
+    # It projects four payload topics plus diagnostics for all five DDS topics.
+    add_executable(
+        visualization_dds_feed
+        apps/visualization_dds_feed.cpp
+        src/communication/ZrddsCommunication.cpp
+        dds/generated/UavState.cpp
+        dds/generated/UavStateTypeSupport.cpp
+        dds/generated/AvoidanceCommand.cpp
+        dds/generated/AvoidanceCommandTypeSupport.cpp
+        dds/generated/CollisionAlert.cpp
+        dds/generated/CollisionAlertTypeSupport.cpp
+        dds/generated/MissionCommand.cpp
+        dds/generated/MissionCommandTypeSupport.cpp
+        dds/generated/SystemStatus.cpp
+        dds/generated/SystemStatusTypeSupport.cpp
+    )
+
+    target_include_directories(
+        visualization_dds_feed
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+        "${ZRDDS_CORE_INCLUDE_DIR}"
+        "${ZRDDS_CPP_INCLUDE_DIR}"
+    )
+
+    target_compile_definitions(
+        visualization_dds_feed
+        PRIVATE
+        _ZRDDSCPPINTERFACE
+        _ZRDDSDLLIMPORT
+    )
+
+    if(MSVC)
+        target_compile_options(visualization_dds_feed PRIVATE /bigobj)
+    endif()
+
+    target_link_libraries(
+        visualization_dds_feed
+        PRIVATE
+        multi_uav_visualization
+        debug
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+        optimized
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+    )
+
+    add_custom_command(
+        TARGET visualization_dds_feed
+        POST_BUILD
+        COMMAND
+            ${CMAKE_COMMAND} -E copy_if_different
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
+            "$<TARGET_FILE_DIR:visualization_dds_feed>"
+        COMMENT
+            "Copying ZRDDS runtime DLLs for visualization feed"
+    )
+
+    configure_zrdds_license(visualization_dds_feed)
+
+    # Reuse the feed's adapter/generated sources, SDK settings and runtime deploy.
+    # Domain 81 is fixed in this sample; it never connects to a flight platform.
+    function(add_visualization_dds_tool TARGET_NAME APP_SOURCE)
+        get_target_property(FEED_SOURCES visualization_dds_feed SOURCES)
+        list(REMOVE_ITEM FEED_SOURCES apps/visualization_dds_feed.cpp)
+        add_executable(${TARGET_NAME} ${APP_SOURCE} ${FEED_SOURCES})
+        get_target_property(FEED_INCLUDES visualization_dds_feed INCLUDE_DIRECTORIES)
+        get_target_property(FEED_DEFINITIONS visualization_dds_feed COMPILE_DEFINITIONS)
+        target_include_directories(${TARGET_NAME} PRIVATE ${FEED_INCLUDES})
+        target_compile_definitions(${TARGET_NAME} PRIVATE ${FEED_DEFINITIONS})
+        if(MSVC)
+            target_compile_options(${TARGET_NAME} PRIVATE /bigobj)
+        endif()
+        target_link_libraries(${TARGET_NAME} PRIVATE multi_uav_visualization
+            debug "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+            optimized "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib")
+        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+                "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
+                "$<TARGET_FILE_DIR:${TARGET_NAME}>")
+        configure_zrdds_license(${TARGET_NAME})
+    endfunction()
+    add_visualization_dds_tool(visualization_dds_demo apps/visualization_dds_demo.cpp)
+
     # Read-only real UAV UDP state ingress. One process represents one UAV and
     # republishes only validated state through the existing ZRDDS adapter.
     add_executable(
@@ -484,6 +727,139 @@ if(ENABLE_ZRDDS)
 
     configure_zrdds_license(real_uav_zrdds_command_dry_run)
 
+    # PR8 Windows real-UAV detection and avoidance node. It consumes UAV_STATE
+    # and publishes DDS AVOIDANCE_COMMAND only; it contains no UDP or ROS 2 I/O.
+    add_executable(
+        real_uav_avoidance_node
+        apps/real_uav_avoidance_node.cpp
+        src/communication/ZrddsCommunication.cpp
+        dds/generated/UavState.cpp
+        dds/generated/UavStateTypeSupport.cpp
+        dds/generated/AvoidanceCommand.cpp
+        dds/generated/AvoidanceCommandTypeSupport.cpp
+        dds/generated/CollisionAlert.cpp
+        dds/generated/CollisionAlertTypeSupport.cpp
+        dds/generated/MissionCommand.cpp
+        dds/generated/MissionCommandTypeSupport.cpp
+        dds/generated/SystemStatus.cpp
+        dds/generated/SystemStatusTypeSupport.cpp
+    )
+
+    target_include_directories(
+        real_uav_avoidance_node
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+        "${ZRDDS_CORE_INCLUDE_DIR}"
+        "${ZRDDS_CPP_INCLUDE_DIR}"
+    )
+
+    target_compile_definitions(
+        real_uav_avoidance_node
+        PRIVATE
+        _ZRDDSCPPINTERFACE
+        _ZRDDSDLLIMPORT
+    )
+
+    if(MSVC)
+        target_compile_options(real_uav_avoidance_node PRIVATE /bigobj)
+    endif()
+
+    target_link_libraries(
+        real_uav_avoidance_node
+        PRIVATE
+        multi_uav_application
+        debug
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+        optimized
+        "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+    )
+
+    add_custom_command(
+        TARGET real_uav_avoidance_node
+        POST_BUILD
+        COMMAND
+            ${CMAKE_COMMAND} -E copy_if_different
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
+            "$<TARGET_FILE_DIR:real_uav_avoidance_node>"
+        COMMENT "Copying ZRDDS runtime DLLs for real-UAV avoidance node"
+    )
+
+    configure_zrdds_license(real_uav_avoidance_node)
+
+    # PR9 Windows ZRDDS command reader with one fixed, connected UDP unicast
+    # destination. Unlike the dry-run observer above, this target opens a
+    # socket only after all required endpoint arguments are supplied.
+    if(WIN32)
+        add_executable(
+            real_uav_zrdds_udp_command_sender
+            apps/real_uav_zrdds_udp_command_sender.cpp
+            src/communication/ZrddsCommunication.cpp
+            dds/generated/UavState.cpp
+            dds/generated/UavStateTypeSupport.cpp
+            dds/generated/AvoidanceCommand.cpp
+            dds/generated/AvoidanceCommandTypeSupport.cpp
+            dds/generated/CollisionAlert.cpp
+            dds/generated/CollisionAlertTypeSupport.cpp
+            dds/generated/MissionCommand.cpp
+            dds/generated/MissionCommandTypeSupport.cpp
+            dds/generated/SystemStatus.cpp
+            dds/generated/SystemStatusTypeSupport.cpp
+        )
+
+        target_include_directories(
+            real_uav_zrdds_udp_command_sender
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+            "${ZRDDS_CORE_INCLUDE_DIR}"
+            "${ZRDDS_CPP_INCLUDE_DIR}"
+        )
+
+        target_compile_definitions(
+            real_uav_zrdds_udp_command_sender
+            PRIVATE
+            _ZRDDSCPPINTERFACE
+            _ZRDDSDLLIMPORT
+        )
+
+        if(MSVC)
+            target_compile_options(
+                real_uav_zrdds_udp_command_sender
+                PRIVATE
+                /bigobj
+            )
+        endif()
+
+        target_link_libraries(
+            real_uav_zrdds_udp_command_sender
+            PRIVATE
+            multi_uav_real_platform_windows
+            debug
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+            optimized
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+        )
+
+        add_custom_command(
+            TARGET real_uav_zrdds_udp_command_sender
+            POST_BUILD
+            COMMAND
+                ${CMAKE_COMMAND} -E copy_if_different
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+                "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
+                "$<TARGET_FILE_DIR:real_uav_zrdds_udp_command_sender>"
+            COMMENT "Copying ZRDDS runtime DLLs for real UDP command sender"
+        )
+
+        configure_zrdds_license(real_uav_zrdds_udp_command_sender)
+    endif()
+
     message(STATUS "ZRDDS support enabled")
     message(STATUS "ZRDDS_HOME: ${ZRDDS_HOME_DIR}")
 
@@ -497,7 +873,128 @@ include(CTest)
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
 
+    add_executable(
+        visualization_snapshot_tests
+        tests/VisualizationSnapshotTests.cpp
+    )
+
+    target_link_libraries(
+        visualization_snapshot_tests
+        PRIVATE
+        multi_uav_visualization
+    )
+
+    add_test(
+        NAME visualization_snapshot_tests
+        COMMAND visualization_snapshot_tests
+    )
+
+    add_executable(communication_diagnostics_tests tests/CommunicationDiagnosticsTests.cpp)
+    target_link_libraries(communication_diagnostics_tests PRIVATE multi_uav_visualization Threads::Threads)
+    add_test(NAME communication_diagnostics_tests COMMAND communication_diagnostics_tests)
+
+    find_package(PythonInterp 3 QUIET)
+    if(PYTHONINTERP_FOUND)
+        add_test(
+            NAME visualization_gateway_tests
+            COMMAND
+                "${PYTHON_EXECUTABLE}" -m unittest discover
+                -s "${CMAKE_CURRENT_SOURCE_DIR}/visualization/tests"
+                -p "test_gateway.py"
+        )
+
+        add_test(
+            NAME ros2_udp_state_bridge_tests
+            COMMAND
+                "${CMAKE_COMMAND}" -E env
+                "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}"
+                "${PYTHON_EXECUTABLE}" -m unittest
+                tools.test_ros2_udp_state_bridge
+        )
+
+        add_test(
+            NAME visualization_gateway_demo_smoke
+            COMMAND
+                "${PYTHON_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/visualization/gateway.py"
+                --once
+                demo
+        )
+        set_tests_properties(
+            visualization_gateway_demo_smoke
+            PROPERTIES
+            PASS_REGULAR_EXPRESSION
+                "\\\"schema_version\\\":\\\"1.0\\\".*\\\"data_mode\\\":\\\"DEMO\\\""
+        )
+    else()
+        message(WARNING
+            "Python 3 was not found; visualization gateway tests are skipped.")
+    endif()
+
     if(ENABLE_ZRDDS)
+        add_test(
+            NAME real_uav_avoidance_node_help
+            COMMAND real_uav_avoidance_node --help
+        )
+        set_tests_properties(
+            real_uav_avoidance_node_help
+            PROPERTIES
+            PASS_REGULAR_EXPRESSION "DDS AVOIDANCE_COMMAND output only"
+            TIMEOUT 10
+        )
+
+        add_test(
+            NAME real_uav_avoidance_node_rejects_warning_below_floor
+            COMMAND real_uav_avoidance_node
+                --uav-id 3
+                --horizontal-warning-m 1.499
+        )
+        set_tests_properties(
+            real_uav_avoidance_node_rejects_warning_below_floor
+            PROPERTIES
+            WILL_FAIL TRUE
+            TIMEOUT 10
+        )
+
+        add_test(
+            NAME real_uav_avoidance_node_rejects_planning_below_floor
+            COMMAND real_uav_avoidance_node
+                --uav-id 3
+                --minimum-planning-distance-m 0.999
+        )
+        set_tests_properties(
+            real_uav_avoidance_node_rejects_planning_below_floor
+            PROPERTIES
+            WILL_FAIL TRUE
+            TIMEOUT 10
+        )
+
+        add_visualization_dds_tool(visualization_dds_diagnostics_integration_tests
+            tests/VisualizationDdsDiagnosticsIntegrationTests.cpp)
+        add_test(NAME visualization_dds_diagnostics_integration_tests
+            COMMAND visualization_dds_diagnostics_integration_tests)
+        set_tests_properties(visualization_dds_diagnostics_integration_tests PROPERTIES
+            WORKING_DIRECTORY "$<TARGET_FILE_DIR:visualization_dds_diagnostics_integration_tests>"
+            TIMEOUT 45 RUN_SERIAL TRUE)
+        add_test(NAME visualization_dds_demo_help COMMAND visualization_dds_demo --help)
+        add_test(NAME visualization_dds_demo_rejects_domain_80
+            COMMAND visualization_dds_demo --domain-id 80)
+        set_tests_properties(visualization_dds_demo_rejects_domain_80 PROPERTIES WILL_FAIL TRUE TIMEOUT 10)
+        add_test(NAME visualization_dds_feed_rejects_invalid_domain
+            COMMAND visualization_dds_feed --domain-id 231)
+        set_tests_properties(visualization_dds_feed_rejects_invalid_domain PROPERTIES WILL_FAIL TRUE TIMEOUT 10)
+
+        add_test(
+            NAME visualization_dds_feed_help
+            COMMAND visualization_dds_feed --help
+        )
+        set_tests_properties(
+            visualization_dds_feed_help
+            PROPERTIES
+            PASS_REGULAR_EXPRESSION "Read-only ZRDDS feed"
+            TIMEOUT 10
+        )
+
         add_test(
             NAME real_uav_zrdds_command_dry_run_help
             COMMAND real_uav_zrdds_command_dry_run --help
@@ -549,6 +1046,65 @@ if(BUILD_TESTING)
             WILL_FAIL TRUE
             TIMEOUT 10
         )
+
+        if(WIN32)
+            add_test(
+                NAME real_uav_zrdds_udp_command_sender_help
+                COMMAND real_uav_zrdds_udp_command_sender --help
+            )
+            set_tests_properties(
+                real_uav_zrdds_udp_command_sender_help
+                PROPERTIES
+                PASS_REGULAR_EXPRESSION "REAL UDP OUTPUT ENABLED"
+                TIMEOUT 10
+            )
+
+            add_test(
+                NAME real_uav_zrdds_udp_command_sender_rejects_missing_config
+                COMMAND real_uav_zrdds_udp_command_sender --uav-id 3
+            )
+            set_tests_properties(
+                real_uav_zrdds_udp_command_sender_rejects_missing_config
+                PROPERTIES
+                WILL_FAIL TRUE
+                TIMEOUT 10
+            )
+
+            add_test(
+                NAME real_uav_zrdds_udp_command_sender_rejects_broadcast
+                COMMAND real_uav_zrdds_udp_command_sender
+                    --uav-id 3
+                    --source-address 127.0.0.1
+                    --destination-address 255.255.255.255
+                    --destination-port 16003
+                    --max-horizontal-speed-mps 1.0
+                    --max-vertical-speed-mps 1.0
+            )
+            set_tests_properties(
+                real_uav_zrdds_udp_command_sender_rejects_broadcast
+                PROPERTIES
+                WILL_FAIL TRUE
+                TIMEOUT 10
+            )
+
+            add_test(
+                NAME real_uav_zrdds_udp_command_sender_rejects_unsafe_timing
+                COMMAND real_uav_zrdds_udp_command_sender
+                    --uav-id 3
+                    --source-address 127.0.0.1
+                    --destination-address 127.0.0.1
+                    --destination-port 16003
+                    --max-horizontal-speed-mps 1.0
+                    --max-vertical-speed-mps 1.0
+                    --max-age-ms 301
+            )
+            set_tests_properties(
+                real_uav_zrdds_udp_command_sender_rejects_unsafe_timing
+                PROPERTIES
+                WILL_FAIL TRUE
+                TIMEOUT 10
+            )
+        endif()
     endif()
 
     add_executable(
@@ -602,6 +1158,108 @@ if(BUILD_TESTING)
     )
 
     add_executable(
+        vendor_mission_adapter_tests
+        tests/VendorMissionAdapterTests.cpp
+    )
+
+    target_link_libraries(
+        vendor_mission_adapter_tests
+        PRIVATE
+        multi_uav_real_platform
+    )
+
+    add_test(
+        NAME vendor_mission_adapter_tests
+        COMMAND vendor_mission_adapter_tests
+    )
+
+    if(ENABLE_ROS2_VENDOR_MISSION_SINK)
+        add_executable(
+            ros2_vendor_mission_command_sink_tests
+            tests/Ros2VendorMissionCommandSinkTests.cpp
+        )
+
+        target_link_libraries(
+            ros2_vendor_mission_command_sink_tests
+            multi_uav_vendor_mission_ros2
+        )
+
+        ament_target_dependencies(
+            ros2_vendor_mission_command_sink_tests
+            rclcpp
+            std_msgs
+            nav_msgs
+        )
+
+        add_test(
+            NAME ros2_vendor_mission_command_sink_tests
+            COMMAND ros2_vendor_mission_command_sink_tests
+        )
+
+        add_executable(
+            ros2_vendor_mission_adapter_integration_tests
+            tests/Ros2VendorMissionAdapterIntegrationTests.cpp
+        )
+
+        target_link_libraries(
+            ros2_vendor_mission_adapter_integration_tests
+            multi_uav_vendor_mission_ros2
+        )
+
+        ament_target_dependencies(
+            ros2_vendor_mission_adapter_integration_tests
+            rclcpp
+            std_msgs
+            nav_msgs
+        )
+
+        add_test(
+            NAME ros2_vendor_mission_adapter_integration_tests
+            COMMAND ros2_vendor_mission_adapter_integration_tests
+        )
+
+        if(TARGET real_uav_ros2_command_adapter)
+            add_test(
+                NAME real_uav_ros2_command_adapter_help
+                COMMAND real_uav_ros2_command_adapter --help
+            )
+
+            add_test(
+                NAME real_uav_ros2_command_adapter_disabled_smoke
+                COMMAND
+                    real_uav_ros2_command_adapter
+                    --uav-id 3
+                    --listen-address 127.0.0.1
+                    --listen-port 16003
+                    --source-address 127.0.0.1
+                    --max-horizontal-speed-mps 2.0
+                    --max-vertical-speed-mps 1.0
+                    --odometry-topic /pr10_test/odom
+                    --mission-topic /pr10_test/mission
+                    --duration-ms 1
+            )
+        endif()
+
+        set_tests_properties(
+            ros2_vendor_mission_command_sink_tests
+            ros2_vendor_mission_adapter_integration_tests
+            PROPERTIES
+            RUN_SERIAL TRUE
+            TIMEOUT 60
+        )
+
+        if(TARGET real_uav_ros2_command_adapter)
+            set_tests_properties(
+                real_uav_ros2_command_adapter_help
+                real_uav_ros2_command_adapter_disabled_smoke
+                PROPERTIES
+                RUN_SERIAL TRUE
+                TIMEOUT 30
+            )
+        endif()
+    endif()
+
+    add_executable(
         real_uav_command_forwarder_tests
         tests/RealUavCommandForwarderTests.cpp
         src/communication/MockCommunication.cpp
@@ -617,6 +1275,101 @@ if(BUILD_TESTING)
     add_test(
         NAME real_uav_command_forwarder_tests
         COMMAND real_uav_command_forwarder_tests
+    )
+
+    if(WIN32)
+        add_executable(
+            real_uav_udp_command_socket_sender_tests
+            tests/RealUavUdpCommandSocketSenderTests.cpp
+            src/communication/MockCommunication.cpp
+        )
+
+        target_link_libraries(
+            real_uav_udp_command_socket_sender_tests
+            PRIVATE
+            multi_uav_real_platform_windows
+            Threads::Threads
+        )
+
+        add_test(
+            NAME real_uav_udp_command_socket_sender_tests
+            COMMAND real_uav_udp_command_socket_sender_tests
+        )
+    endif()
+
+    if(UNIX AND NOT WIN32)
+        add_executable(
+            real_uav_udp_command_socket_receiver_tests
+            tests/RealUavUdpCommandSocketReceiverTests.cpp
+        )
+
+        target_link_libraries(
+            real_uav_udp_command_socket_receiver_tests
+            PRIVATE
+            multi_uav_real_platform_posix
+        )
+
+        add_test(
+            NAME real_uav_udp_command_socket_receiver_tests
+            COMMAND real_uav_udp_command_socket_receiver_tests
+        )
+
+        add_test(
+            NAME real_uav_udp_command_receiver_dry_run_help
+            COMMAND real_uav_udp_command_receiver_dry_run --help
+        )
+        set_tests_properties(
+            real_uav_udp_command_receiver_dry_run_help
+            PROPERTIES
+            PASS_REGULAR_EXPRESSION "DRY RUN ONLY"
+            TIMEOUT 10
+        )
+
+        add_test(
+            NAME real_uav_udp_command_receiver_dry_run_rejects_missing_config
+            COMMAND real_uav_udp_command_receiver_dry_run --uav-id 3
+        )
+        set_tests_properties(
+            real_uav_udp_command_receiver_dry_run_rejects_missing_config
+            PROPERTIES
+            WILL_FAIL TRUE
+            TIMEOUT 10
+        )
+
+        add_test(
+            NAME real_uav_udp_command_receiver_dry_run_rejects_unsafe_timing
+            COMMAND real_uav_udp_command_receiver_dry_run
+                --uav-id 3
+                --listen-port 16003
+                --source-address 127.0.0.1
+                --max-horizontal-speed-mps 1.0
+                --max-vertical-speed-mps 1.0
+                --max-validity-ms 301
+        )
+        set_tests_properties(
+            real_uav_udp_command_receiver_dry_run_rejects_unsafe_timing
+            PROPERTIES
+            WILL_FAIL TRUE
+            TIMEOUT 10
+        )
+    endif()
+
+    add_executable(
+        real_uav_avoidance_node_tests
+        tests/RealUavAvoidanceNodeTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+
+    target_link_libraries(
+        real_uav_avoidance_node_tests
+        PRIVATE
+        multi_uav_application
+        Threads::Threads
+    )
+
+    add_test(
+        NAME real_uav_avoidance_node_tests
+        COMMAND real_uav_avoidance_node_tests
     )
 
     # 系统健康指标汇总、等级策略和 1 Hz 发布周期的纯逻辑测试。
@@ -804,6 +1557,22 @@ if(BUILD_TESTING)
     add_test(
         NAME cpa_conflict_detector_tests
         COMMAND cpa_conflict_detector_tests
+    )
+
+    add_executable(
+        real_uav_safety_profile_tests
+        tests/RealUavSafetyProfileTests.cpp
+    )
+
+    target_link_libraries(
+        real_uav_safety_profile_tests
+        PRIVATE
+        multi_uav_safety
+    )
+
+    add_test(
+        NAME real_uav_safety_profile_tests
+        COMMAND real_uav_safety_profile_tests
     )
 
     # UAV state cache tests.
@@ -1756,6 +2525,150 @@ if(BUILD_TESTING)
             COMMAND detection_avoidance_command_simulation_zrdds_integration_tests
         )
 
+        add_executable(
+            real_uav_avoidance_node_zrdds_integration_tests
+            tests/RealUavAvoidanceNodeZrddsIntegrationTests.cpp
+            src/communication/ZrddsCommunication.cpp
+            dds/generated/UavState.cpp
+            dds/generated/UavStateTypeSupport.cpp
+            dds/generated/AvoidanceCommand.cpp
+            dds/generated/AvoidanceCommandTypeSupport.cpp
+            dds/generated/CollisionAlert.cpp
+            dds/generated/CollisionAlertTypeSupport.cpp
+            dds/generated/MissionCommand.cpp
+            dds/generated/MissionCommandTypeSupport.cpp
+            dds/generated/SystemStatus.cpp
+            dds/generated/SystemStatusTypeSupport.cpp
+        )
+
+        target_include_directories(
+            real_uav_avoidance_node_zrdds_integration_tests
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+            "${ZRDDS_CORE_INCLUDE_DIR}"
+            "${ZRDDS_CPP_INCLUDE_DIR}"
+        )
+
+        target_compile_definitions(
+            real_uav_avoidance_node_zrdds_integration_tests
+            PRIVATE
+            _ZRDDSCPPINTERFACE
+            _ZRDDSDLLIMPORT
+        )
+
+        if(MSVC)
+            target_compile_options(
+                real_uav_avoidance_node_zrdds_integration_tests
+                PRIVATE
+                /bigobj
+            )
+        endif()
+
+        target_link_libraries(
+            real_uav_avoidance_node_zrdds_integration_tests
+            PRIVATE
+            multi_uav_application
+            Threads::Threads
+            debug
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+            optimized
+            "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+        )
+
+        add_test(
+            NAME real_uav_avoidance_node_zrdds_integration_tests
+            COMMAND real_uav_avoidance_node_zrdds_integration_tests
+        )
+        set_tests_properties(
+            real_uav_avoidance_node_zrdds_integration_tests
+            PROPERTIES
+            WORKING_DIRECTORY
+                "$<TARGET_FILE_DIR:real_uav_avoidance_node_zrdds_integration_tests>"
+            TIMEOUT 60
+        )
+
+        if(WIN32)
+            add_executable(
+                real_uav_zrdds_udp_command_sender_integration_tests
+                tests/RealUavZrddsUdpCommandSenderIntegrationTests.cpp
+                src/communication/ZrddsCommunication.cpp
+                dds/generated/UavState.cpp
+                dds/generated/UavStateTypeSupport.cpp
+                dds/generated/AvoidanceCommand.cpp
+                dds/generated/AvoidanceCommandTypeSupport.cpp
+                dds/generated/CollisionAlert.cpp
+                dds/generated/CollisionAlertTypeSupport.cpp
+                dds/generated/MissionCommand.cpp
+                dds/generated/MissionCommandTypeSupport.cpp
+                dds/generated/SystemStatus.cpp
+                dds/generated/SystemStatusTypeSupport.cpp
+            )
+
+            target_include_directories(
+                real_uav_zrdds_udp_command_sender_integration_tests
+                PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/include
+                ${CMAKE_CURRENT_SOURCE_DIR}/dds/generated
+                "${ZRDDS_CORE_INCLUDE_DIR}"
+                "${ZRDDS_CPP_INCLUDE_DIR}"
+            )
+
+            target_compile_definitions(
+                real_uav_zrdds_udp_command_sender_integration_tests
+                PRIVATE
+                _ZRDDSCPPINTERFACE
+                _ZRDDSDLLIMPORT
+            )
+
+            if(MSVC)
+                target_compile_options(
+                    real_uav_zrdds_udp_command_sender_integration_tests
+                    PRIVATE
+                    /bigobj
+                )
+            endif()
+
+            target_link_libraries(
+                real_uav_zrdds_udp_command_sender_integration_tests
+                PRIVATE
+                multi_uav_real_platform_windows
+                Threads::Threads
+                debug
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
+                optimized
+                "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.lib"
+            )
+
+            add_custom_command(
+                TARGET real_uav_zrdds_udp_command_sender_integration_tests
+                POST_BUILD
+                COMMAND
+                    ${CMAKE_COMMAND} -E copy_if_different
+                    "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.dll"
+                    "${ZRDDS_LIBRARY_DIR}/ZRDDSCpp_VS2015.dll"
+                    "${ZRDDS_LIBRARY_DIR}/ZRDDScd_VS2015.dll"
+                    "${ZRDDS_LIBRARY_DIR}/ZRDDSC_VS2015.dll"
+                    "$<TARGET_FILE_DIR:real_uav_zrdds_udp_command_sender_integration_tests>"
+                COMMENT "Copying ZRDDS runtime DLLs for UDP sender integration"
+            )
+
+            add_test(
+                NAME real_uav_zrdds_udp_command_sender_integration_tests
+                COMMAND real_uav_zrdds_udp_command_sender_integration_tests
+            )
+            set_tests_properties(
+                real_uav_zrdds_udp_command_sender_integration_tests
+                PROPERTIES
+                WORKING_DIRECTORY
+                    "$<TARGET_FILE_DIR:real_uav_zrdds_udp_command_sender_integration_tests>"
+                TIMEOUT 60
+                RUN_SERIAL TRUE
+            )
+            configure_zrdds_license(
+                real_uav_zrdds_udp_command_sender_integration_tests)
+        endif()
+
         # These tests share the adapter's fixed DDS domain and UAV_STATE topic.
         # Serial execution prevents cross-test discovery and sample interference.
         set_tests_properties(
@@ -1764,6 +2677,7 @@ if(BUILD_TESTING)
             test_system_status_monitoring_zrdds_integration
             test_avoidance_zrdds_input_integration
             detection_avoidance_command_simulation_zrdds_integration_tests
+            real_uav_avoidance_node_zrdds_integration_tests
             PROPERTIES
             RUN_SERIAL TRUE
         )
@@ -1783,6 +2697,8 @@ if(BUILD_TESTING)
         configure_zrdds_license(test_avoidance_zrdds_input_integration)
         configure_zrdds_license(
             detection_avoidance_command_simulation_zrdds_integration_tests)
+        configure_zrdds_license(
+            real_uav_avoidance_node_zrdds_integration_tests)
 
     endif()
 

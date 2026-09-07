@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "multi_uav/communication/ICommunication.hpp"
+#include "multi_uav/communication/CommunicationDiagnostics.hpp"
 #include "multi_uav/communication/ICommunicationHealthSource.hpp"
 #include "multi_uav/communication/IMonitoringEventSource.hpp"
 #include "multi_uav/communication/IStateReceiveStatisticsSource.hpp"
@@ -26,10 +27,15 @@ namespace multi_uav
 			public ICommunication,
 			public IStateReceiveStatisticsSource,
 			public ICommunicationHealthSource,
-			public IMonitoringEventSource
+			public IMonitoringEventSource,
+			public ICommunicationDiagnosticsSource
 		{
 		public:
 			ZrddsCommunication();
+
+			explicit ZrddsCommunication(std::uint32_t domain_id);
+
+			CommunicationDiagnosticsSnapshot getCommunicationDiagnostics() const override;
 
 			~ZrddsCommunication() override;
 

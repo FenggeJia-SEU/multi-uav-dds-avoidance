@@ -19,13 +19,33 @@
 - A matching transport-neutral Raspberry Pi receiver core independently validates command records and resolves missing or expired input to a conservative zero velocity.
 - A transport-neutral real-UAV command forwarder composes DDS command consumption with egress validation and retry-safe datagram delivery.
 - A Windows ZRDDS dry-run observer exercises the real command path and prints would-be UDP records without opening a socket.
+- A Windows fixed-endpoint UDP sender consumes validated ZRDDS commands and sends only to one configured Raspberry Pi unicast address; it contains no ROS 2 or flight-control output.
+- A Raspberry Pi/POSIX dry-run receiver validates real UDP source addresses, command records and watchdog expiry without producing flight-control output.
+- A reviewed real-UAV safety profile maps the initial-flight 1.0 m combined planning floor and 1.5 m / 1.0 m CPA warning envelope into every supported real-aircraft detector and planner without changing experiment defaults.
 - Automated CTest coverage includes unit, closed-loop, communication and multi-node simulation integration tests.
+- A loopback-only, read-only visualization gateway exposes one frozen JSON
+  schema over HTTP/WebSocket and supports live ZRDDS, CSV replay and a
+  deterministic demo source.
+- A read-only React/TypeScript dashboard renders the gateway stream as a 3D ENU
+  airspace view with fleet health, conflict alerts, metrics and local history.
+
+Visualization data gateway and browser-facing contract:
+[`docs/visualization/VisualizationGateway.md`](docs/visualization/VisualizationGateway.md).
+
+3D visualization dashboard setup and operator guide:
+[`docs/visualization/VisualizationDashboard.md`](docs/visualization/VisualizationDashboard.md).
 
 Real-UAV state bridge protocol and bring-up notes:
 [`docs/real_uav/RealUavUdpStateBridge.md`](docs/real_uav/RealUavUdpStateBridge.md).
 
+Raspberry Pi ROS 2 state uplink:
+[`docs/real_uav/Ros2UdpStateUplink.md`](docs/real_uav/Ros2UdpStateUplink.md).
+
 Safety-gated command egress protocol core:
 [`docs/real_uav/RealUavUdpCommandEgress.md`](docs/real_uav/RealUavUdpCommandEgress.md).
+
+Windows ZRDDS-to-UDP unicast sender procedure:
+[`docs/real_uav/RealUavZrddsUdpCommandSender.md`](docs/real_uav/RealUavZrddsUdpCommandSender.md).
 
 Raspberry Pi command receiver validation and watchdog core:
 [`docs/real_uav/RealUavUdpCommandReceiverCore.md`](docs/real_uav/RealUavUdpCommandReceiverCore.md).
@@ -35,3 +55,15 @@ Real-UAV DDS command forwarding composition:
 
 Windows ZRDDS command dry-run procedure:
 [`docs/real_uav/RealUavCommandDryRun.md`](docs/real_uav/RealUavCommandDryRun.md).
+
+Raspberry Pi UDP command receiver dry-run procedure:
+[`docs/real_uav/RealUavUdpCommandReceiverDryRun.md`](docs/real_uav/RealUavUdpCommandReceiverDryRun.md).
+
+PR10 fail-closed UDP-to-ROS 2 vendor mission adapter and safety boundary:
+[`docs/real_uav/VendorMissionAdapter.md`](docs/real_uav/VendorMissionAdapter.md).
+
+Initial-flight safety-envelope contract:
+[`docs/real_uav/RealUavSafetyEnvelope.md`](docs/real_uav/RealUavSafetyEnvelope.md).
+
+Windows PR8 real-UAV CPA and Delay-aware ORCA node:
+[`docs/real_uav/RealUavAvoidanceNode.md`](docs/real_uav/RealUavAvoidanceNode.md).

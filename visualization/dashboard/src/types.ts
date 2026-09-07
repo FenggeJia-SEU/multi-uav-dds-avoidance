@@ -1,0 +1,98 @@
+import type { DdsDiagnostics } from "./data/ddsDiagnostics";
+
+export type DataMode = "LIVE" | "REPLAY" | "DEMO";
+export type SourceSelection = "DEMO" | "SIMULATION" | "REAL" | "REPLAY";
+export interface SourceMetadata {
+  kind: SourceSelection | "UNSPECIFIED";
+  session_id: string;
+  generation?: number;
+  state: "STARTING" | "HEALTHY" | "STALE" | "FAILED" | "STOPPED";
+  last_update_age_ms: number | null;
+  stale_after_ms: number;
+}
+export type RiskLevel = "NONE" | "WARNING" | "CRITICAL" | "UNKNOWN";
+export type UavStatus = "ONLINE" | "STALE";
+
+export interface EnuVector {
+  east: number;
+  north: number;
+  up: number;
+}
+
+export interface AvoidanceCommandSnapshot {
+  timestamp_ms: number;
+  active: boolean;
+  desired_velocity_enu_mps: EnuVector;
+}
+
+export interface MonitoringSnapshot {
+  planner: string;
+  mode: number;
+  risk_level: RiskLevel;
+  tcpa_s: number | null;
+  dcpa_m: number | null;
+  min_separation_m: number | null;
+  drop_count: number | null;
+  compute_time_ms: number | null;
+}
+
+export interface UavSnapshot {
+  uav_id: number;
+  state_timestamp_ms: number;
+  state_age_ms: number;
+  status: UavStatus;
+  position_enu_m: EnuVector;
+  velocity_enu_mps: EnuVector;
+  target_position_enu_m?: EnuVector | null;
+  latest_command: AvoidanceCommandSnapshot | null;
+  monitoring?: MonitoringSnapshot;
+}
+
+export interface AlertSnapshot {
+  self_id: number;
+  peer_id: number;
+  sequence_number: number;
+  alert_timestamp_ms: number;
+  active: boolean;
+  risk_level: Exclude<RiskLevel, "UNKNOWN">;
+  tcpa_s: number | null;
+  dcpa_3d_m: number | null;
+  horizontal_separation_m: number | null;
+  vertical_separation_m: number | null;
+}
+
+export interface SystemStatusSnapshot {
+  reporter_id: number;
+  sequence_number: number;
+  timestamp_ms: number;
+  health_level: "HEALTHY" | "DEGRADED" | "CRITICAL" | "UNKNOWN";
+  experiment_running: boolean;
+  communication_healthy: boolean;
+  active_uav_count: number;
+  stale_uav_count: number;
+  dropped_state_count: number;
+  max_state_age_ms: number;
+  max_compute_time_ms: number | null;
+}
+
+export interface SafetyEnvelopeSnapshot {
+  configured: boolean;
+  horizontal_m: number | null;
+  vertical_m: number | null;
+  source: string;
+}
+
+export interface VisualizationSnapshot {
+  schema_version: "1.0";
+  timestamp_ms: number;
+  data_mode: DataMode;
+  uavs: UavSnapshot[];
+  alerts: AlertSnapshot[];
+  system_status: SystemStatusSnapshot[];
+  safety_envelope: SafetyEnvelopeSnapshot;
+  source?: SourceMetadata;
+  dds?: DdsDiagnostics;
+}
+
+export type StreamState = "LOCAL_DEMO" | "CONNECTING" | "WAITING" | "CONNECTED"
+  | "DISCONNECTED" | "STALLED" | "SOURCE_MISMATCH" | "SOURCE_FAILED" | "REPLAY_ENDED";

@@ -1,4 +1,43 @@
+
 node_modules/ 
 frontend/node_modules/ 
 .vite/ 
 dist/ 
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.VC.db
+*.opendb
+
+# CMake
+out/
+build/
+cmake-build-*/
+
+# Compiled files
+*.exe
+*.dll
+*.lib
+*.obj
+*.pdb
+
+# ZRDDS generated files
+generated/zrdds/
+
+# Python auxiliary files
+__pycache__/
+*.pyc
+.venv/
+
+# Visualization dashboard
+visualization/dashboard/node_modules/
+visualization/dashboard/dist/
+visualization/dashboard/*.tsbuildinfo
+
+/out/
+
+# ZRDDS Licence File
+zrddslicence.lic
+
