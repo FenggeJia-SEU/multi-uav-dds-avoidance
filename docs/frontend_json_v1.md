@@ -4,10 +4,14 @@
 
 版本：v1
 
-当前版本描述的是 JsonSnapshotSerializer 当前实际输出。
+状态：
+PR1 设计冻结版本。
 
-FrontendSnapshot 内部存在但未序列化字段，
-标记为 "available but not exposed"。
+修改此文件需要同步检查：
+- JsonSnapshotSerializer
+- FrontendSnapshot
+- WebSocket/HTTP输出
+- PR2前端解析逻辑
 
 ## 1. 文档目的
 
@@ -64,7 +68,28 @@ v
 |uavs|array|无人机状态列表|已确认|
 |alerts|array|当前冲突告警列表|已确认|
 |system_status|object|系统健康状态|待补充|
-|safety_envelope|object|安全距离信息|待确认|
+|safety_envelope|object|安全距离信息|UNKNOWN|
+
+## System Status 对象
+
+最小字段：
+
+|JSON字段|描述|状态|
+|-|-|-|
+|communication_health|通信健康|已确认|
+|compute_time_ms|计算耗时|已确认|
+|dropped_state_count|丢失状态数量|已确认|
+
+## 数据来源审计
+
+|数据|来源|状态|
+|-|-|-|
+|UAV状态|monitoring::UAVStatus|已确认|
+|冲突告警|core::CollisionAlert|已确认|
+|避障状态|core::AvoidanceCommand|已确认|
+|系统状态|SystemStatusDataCollector|已确认|
+|CSV回放|csv_logger输出|待实现|
+|DEMO数据|frontend demo provider|待实现|
 
 ## 4. UAV 状态对象
 
@@ -216,3 +241,14 @@ DDS 修改。
 
 后续三维展示属于独立 PR。
 
+## 实现状态
+
+|功能|状态|
+|-|-|
+|FrontendSnapshot|部分完成|
+|JSON序列化|部分完成|
+|实时数据转换|未完成|
+|CSV回放|未实现|
+|DEMO模式|未实现|
+|HTTP/WebSocket|未实现|
+|测试覆盖|部分完成|
