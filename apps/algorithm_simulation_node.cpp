@@ -29,7 +29,7 @@ std::uint64_t number(const std::string& text) {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string(argv[1]) == "--describe") {
-            std::cout << "{\"protocol\":\"algorithm-simulation/1\",\"transport\":\"ZRDDS\",\"domains\":[84,85],\"formation_version\":1}\n";
+            std::cout << "{\"protocol\":\"algorithm-simulation/1\",\"transport\":\"ZRDDS\",\"domains\":[84,85],\"formation_version\":1,\"fault_version\":1}\n";
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--help") {
@@ -37,6 +37,7 @@ int main(int argc, char** argv) {
                 << "--role controller|uav --uav-id 64001|64002|64003|64004\n"
                 << "--scenario head-on|crossing|overtaking|convergence|recovery|formation-switch|formation-recovery\n"
                 << "--planner none|apf|vo|rvo|orca|delay-aware-orca\n"
+                << "--fault none|state-delay|state-loss|state-outage (UAV 64002, 4..7 s)\n"
                 << "--domain-id 84|85 (84 demonstration; 85 test)\n"
                 << "--duration-ms 1000..120000 (default 60000)\n"
                 << "--lifetime-ms 1000..300000 (default 180000)\n"
@@ -55,6 +56,7 @@ int main(int argc, char** argv) {
             if (arg == "--role") role = value;
             else if (arg == "--scenario") config.scenario = value;
             else if (arg == "--planner") config.planner = value;
+            else if (arg == "--fault") config.fault = value;
             else if (arg == "--duration-ms") config.duration_ms = number(value);
             else if (arg == "--lifetime-ms") lifetime_ms = number(value);
             else if (arg == "--domain-id") {

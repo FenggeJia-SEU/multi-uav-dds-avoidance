@@ -16,7 +16,7 @@ import time
 
 
 class Run:
-    def __init__(self, node, feed, planner, logs, scenario="head-on"):
+    def __init__(self, node, feed, planner, logs, scenario="head-on", fault="none"):
         self.processes = []
         self.readers = []
         self.messages = queue.Queue()
@@ -24,6 +24,7 @@ class Run:
         self.logs.mkdir(parents=True, exist_ok=True)
         common = ["--domain-id", "85", "--scenario", scenario, "--planner", planner,
                   "--duration-ms", "60000", "--lifetime-ms", "90000"]
+        if fault != "none": common += ["--fault", fault]
         try:
             self.spawn("feed", [str(feed), "--domain-id", "85", "--monitor-id", "64010", "--interval-ms", "100", "--stale-after-ms", "300", "--horizontal-safety-m", "3", "--vertical-safety-m", "1"])
             count = 4 if scenario == "formation-recovery" else 3 if scenario == "formation-switch" else 2

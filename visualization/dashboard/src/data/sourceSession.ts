@@ -2,9 +2,10 @@ import type { EnuVector, SourceSelection, StreamState, VisualizationSnapshot } f
 import { appendSnapshot } from "./snapshot";
 
 export const SOURCE_LABELS: Record<SourceSelection, string> = {
-  DEMO: "本地演示", SIMULATION: "DDS 仿真", REAL: "实机遥测", REPLAY: "CSV 回放",
+  DEMO: "本地演示", SIMULATION: "DDS 仿真", REAL: "实机遥测", REPLAY: "回放",
 };
 export const STREAM_LABELS: Record<StreamState, string> = {
+  FILE_REPLAY: "离线文件回放",
   LOCAL_DEMO: "本地演示 · 合成数据", CONNECTING: "正在连接网关",
   WAITING: "网关已连接 · 等待数据", CONNECTED: "正在接收数据",
   DISCONNECTED: "网关断开 · 自动重连", STALLED: "数据更新超时",

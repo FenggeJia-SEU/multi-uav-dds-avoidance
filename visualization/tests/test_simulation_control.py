@@ -107,6 +107,34 @@ class SimulationControlTests(unittest.TestCase):
         self.assertEqual([64001,64002,64003,64004],[u["uav_id"] for u in published["uavs"]])
         self.assertEqual(self.source._current["formation"],published["simulation"]["formation"])
 
+    def test_old_node_rejects_fault_before_stopping_any_process(self):
+        with mock.patch.object(self.source, "_end_run") as stop:
+            for fault in ("state-outage", "NETWORK_LOSS", [], None):
+                with self.assertRaises(ValueError):
+                    self.source.command({"action":"start","scenario":"head-on","planner":"orca","fault":fault})
+            stop.assert_not_called()
+
+    def test_fault_profile_reaches_only_native_simulation_roles(self):
+        self.source.fault_supported = True
+        with mock.patch.object(self.source, "_spawn") as spawn:
+            self.source.command({"action":"start","scenario":"head-on","planner":"orca","fault":"state-outage"})
+            for call in spawn.call_args_list:
+                args = call.args[1]
+                self.assertEqual("84", args[args.index("--domain-id")+1])
+                if call.args[0] == "feed": self.assertNotIn("--fault", args)
+                else: self.assertEqual("state-outage", args[args.index("--fault")+1])
+        self.assertEqual(1,self.source.status()["fault_version"])
+
+    def test_fault_metadata_must_match_requested_profile(self):
+        for fault in sim.FAULTS[1:]:
+            item = metadata(); item["fault"] = sim.fault_metadata(fault)
+            item["config_id"] = sim.config_id("head-on",fault)
+            sim.validate_metadata(item,"head-on","orca",fault)
+            with self.assertRaises(ValueError): sim.validate_metadata(item,"head-on","orca")
+            for key, value in (("target_uav_id",1),("scope","NETWORK_LOSS"),("start_ms",0),("version",True)):
+                corrupt = copy.deepcopy(item); corrupt["fault"][key] = value
+                with self.assertRaises(ValueError): sim.validate_metadata(corrupt,"head-on","orca",fault)
+
     def test_invalid_request_does_not_stop_existing_run(self):
         with mock.patch.object(self.source, "_end_run") as stop:
             for request in ({"action": "start", "scenario": "head-on", "planner": "orca", "domain_id": 80}, {"action": "start", "scenario": [], "planner": "orca"}, {"action": "stop", "exe": "arbitrary"}, None):

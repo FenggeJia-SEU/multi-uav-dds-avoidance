@@ -20,6 +20,7 @@ SCENARIOS = ("head-on", "crossing", "overtaking", "convergence", "recovery") + F
 PLANNERS = ("none", "apf", "vo", "rvo", "orca", "delay-aware-orca")
 TERMINAL = ("COMPLETED", "TIMED_OUT", "STOPPED", "FAILED")
 DOMAIN = 84
+FAULTS = ("none", "state-delay", "state-loss", "state-outage")
 
 
 def finite_number(value):
@@ -31,8 +32,14 @@ def scenario_ids(scenario):
     return list(range(64001, 64001+count))
 
 
-def config_id(scenario):
-    return ("pr5-v1:" if scenario in FORMATION_SCENARIOS else "pr3-v1:") + scenario + ":60000"
+def config_id(scenario, fault="none"):
+    base = ("pr5-v1:" if scenario in FORMATION_SCENARIOS else "pr3-v1:") + scenario + ":60000"
+    return base if fault == "none" else base + ":pr6-v1:" + fault
+
+
+def fault_metadata(profile):
+    return {"version": 1, "profile": profile, "target_uav_id": 64002,
+            "start_ms": 4000, "end_ms": 7000, "scope": "PRE_DDS_STATE_WRITER"}
 
 
 def validate_formation(f):
@@ -67,12 +74,21 @@ def validate_formation(f):
             raise ValueError("invalid formation member error")
 
 
-def validate_metadata(value, scenario, planner):
+def validate_metadata(value, scenario, planner, fault="none"):
     if not isinstance(value, dict) or value.get("protocol") != PROTOCOL:
         raise ValueError("invalid controller protocol")
+    if fault not in FAULTS:
+        raise ValueError("unsupported fault")
+    if fault == "none":
+        if "fault" in value: raise ValueError("unexpected fault metadata")
+    else:
+        expected = fault_metadata(fault); actual = value.get("fault")
+        if (not isinstance(actual, dict) or set(actual) != set(expected) or
+                any(type(actual[k]) is not type(v) or actual[k] != v for k,v in expected.items())):
+            raise ValueError("controller fault profile mismatch")
     if value.get("scenario") != scenario or value.get("planner") != planner:
         raise ValueError("controller scenario/planner mismatch")
-    if (value.get("config_id") != config_id(scenario) or
+    if (value.get("config_id") != config_id(scenario, fault) or
             value.get("duration_ms") != 60000 or value.get("step_ms") != 100 or
             value.get("safety_distance_m") != 3 or value.get("collision_distance_m") != 1 or
             value.get("goal_tolerance_m") != 0.25):
@@ -143,6 +159,8 @@ class AlgorithmSimulationSource(threading.Thread):
         except (subprocess.SubprocessError, ValueError) as error:
             raise ValueError("native simulation capability check failed: {}".format(error))
         self.formation_supported = capability.get("formation_version") == 1
+        self.fault_supported = capability.get("fault_version") == 1
+        self._fault = "none"
         self.simulation_control = self
         self.stop_event = threading.Event()
         self._operation = threading.Lock()
@@ -175,6 +193,7 @@ class AlgorithmSimulationSource(threading.Thread):
                     "phase": self._phase, "current": copy.deepcopy(self._current),
                     "results": copy.deepcopy(self._results), "error": self._error,
                     "formation_version": 1 if self.formation_supported else 0,
+                    "fault_version": 1 if self.fault_supported else 0,
                     "scenarios": list(SCENARIOS if self.formation_supported else SCENARIOS[:-2]), "planners": list(PLANNERS)}
 
     def command(self, request):
@@ -182,8 +201,11 @@ class AlgorithmSimulationSource(threading.Thread):
             raise ValueError("request must be an object")
         action = request.get("action")
         if action == "start":
-            if set(request) != {"action", "scenario", "planner"}:
-                raise ValueError("start accepts only action, scenario, planner")
+            if set(request) not in ({"action", "scenario", "planner"}, {"action", "scenario", "planner", "fault"}):
+                raise ValueError("start accepts only action, scenario, planner, optional fault")
+            fault = request.get("fault", "none")
+            if fault not in FAULTS or (fault != "none" and not self.fault_supported):
+                raise ValueError("unsupported fault profile; rebuild PR6 node and restart gateway")
             if request["scenario"] not in SCENARIOS or request["planner"] not in PLANNERS:
                 raise ValueError("unsupported scenario or planner")
             if request["scenario"] in FORMATION_SCENARIOS and not self.formation_supported:
@@ -199,7 +221,7 @@ class AlgorithmSimulationSource(threading.Thread):
             if self._processes:
                 raise SimulationBusyError("previous simulation processes could not be stopped; inspect gateway logs")
             if action == "start":
-                self._start_run(request["scenario"], request["planner"])
+                self._start_run(request["scenario"], request["planner"], fault)
             return self.status()
         finally:
             self._operation.release()
@@ -211,7 +233,7 @@ class AlgorithmSimulationSource(threading.Thread):
         self._results.append(copy.deepcopy(self._current))
         self._results = self._results[-20:]
 
-    def _start_run(self, scenario, planner):
+    def _start_run(self, scenario, planner, fault="none"):
         run_id = uuid.uuid4().hex
         run_dir = os.path.join(self.log_dir, run_id)
         os.makedirs(run_dir)
@@ -220,7 +242,7 @@ class AlgorithmSimulationSource(threading.Thread):
             self._current = None
             self._phase = "WAITING"
             self._error = self._pending_error = None
-            self._scenario, self._planner = scenario, planner
+            self._scenario, self._planner, self._fault = scenario, planner, fault
             self._started_at = time.monotonic()
             self._metadata_at = self._feed_at = self._finished_at = 0
             self._last_snapshot = self._empty_snapshot()
@@ -228,6 +250,7 @@ class AlgorithmSimulationSource(threading.Thread):
             self.hub.publish(self._last_snapshot)
         common = ["--domain-id", str(DOMAIN), "--scenario", scenario, "--planner", planner,
                   "--duration-ms", "60000", "--lifetime-ms", "180000"]
+        if fault != "none": common += ["--fault", fault]
         try:
             self._spawn("feed", [self.feed_executable, "--domain-id", str(DOMAIN),
                         "--monitor-id", "64010", "--interval-ms", "100", "--stale-after-ms", "300",
@@ -279,7 +302,7 @@ class AlgorithmSimulationSource(threading.Thread):
                     if self._epoch != run_id:
                         return
                     if stream == "controller":
-                        validate_metadata(value, self._scenario, self._planner)
+                        validate_metadata(value, self._scenario, self._planner, self._fault)
                         self._metadata_at = time.monotonic()
                         value.update(run_id=run_id, transport="ZRDDS", domain_id=DOMAIN)
                         self._current = value
