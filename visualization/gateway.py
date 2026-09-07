@@ -25,6 +25,7 @@ import threading
 import tempfile
 import time
 import uuid
+import warnings
 from urllib.parse import urlsplit
 
 try:
@@ -338,25 +339,80 @@ class DemoSource(SourceThread):
             self.hub.stop()
 
 
+def _csv_integer(row, field, lower, upper):
+    value = _integer(row[field], field)
+    if value < lower or value > upper:
+        raise ValueError("{} must be in [{}, {}]".format(field, lower, upper))
+    return value
+
+
+def validate_csv_row(row):
+    """Validate every field before playback can publish any row."""
+    # JavaScript must be able to represent every millisecond exactly.
+    _csv_integer(row, "timestamp_ms", 0, 2 ** 53 - 1)
+    _csv_integer(row, "uav_id", 1, 2 ** 32 - 1)
+    _csv_integer(row, "state_age_ms", 0, 2 ** 53 - 1)
+    _csv_integer(row, "mode", 0, 255)
+    conflict = _csv_integer(row, "conflict", 0, 255)
+    if conflict not in (0, 1, 2, 255):
+        raise ValueError("conflict must be 0, 1, 2 or 255 (UNKNOWN)")
+    _csv_integer(row, "drop", -1, 2 ** 53 - 1)
+    if not row["planner"].strip():
+        raise ValueError("planner must not be empty; use UNKNOWN when unavailable")
+    for field in ("pos_east_m", "pos_north_m", "pos_up_m",
+                  "vel_east_mps", "vel_north_mps", "vel_up_mps",
+                  "target_east_m", "target_north_m", "target_up_m"):
+        _finite_float(row[field], field)
+    for field in ("tcpa_s", "dcpa_m", "min_separation_m", "compute_time_ms"):
+        value = _finite_float(row[field], field)
+        if value < 0.0 and value != -1.0:
+            raise ValueError("{} must be non-negative or -1 (UNKNOWN)".format(field))
+
+
 def load_csv_groups(csv_path):
     with open(csv_path, "r", newline="", encoding="utf-8-sig") as csv_file:
-        reader = csv.DictReader(csv_file)
-        columns = set(reader.fieldnames or ())
-        missing = sorted(CSV_REQUIRED_COLUMNS - columns)
-        if missing:
-            raise ValueError("CSV missing required columns: {}".format(", ".join(missing)))
-        groups = {}
-        for row_number, row in enumerate(reader, start=2):
-            try:
+        reader = csv.DictReader(csv_file, strict=True)
+        try:
+            fields = reader.fieldnames or []
+            columns = set(fields)
+            if len(columns) != len(fields):
+                raise ValueError("CSV row 1: duplicate column name")
+            missing = sorted(CSV_REQUIRED_COLUMNS - columns)
+            if missing:
+                raise ValueError("CSV row 1: missing required columns: {}".format(", ".join(missing)))
+            groups = {}
+            seen = {}
+            previous_timestamp = None
+            reorder_count = 0
+            for row in reader:
+                row_number = reader.line_num
+                if None in row:
+                    raise ValueError("CSV row {}: extra values without a column name".format(row_number))
+                absent = [key for key, value in row.items() if value is None]
+                if absent:
+                    raise ValueError("CSV row {}: missing value for {}".format(row_number, absent[0]))
+                try:
+                    validate_csv_row(row)
+                except ValueError as error:
+                    raise ValueError("CSV row {}: {}".format(row_number, error))
                 timestamp = _integer(row["timestamp_ms"], "timestamp_ms")
                 uav_id = _integer(row["uav_id"], "uav_id")
-            except ValueError as error:
-                raise ValueError("CSV row {}: {}".format(row_number, error))
-            if timestamp < 0 or uav_id <= 0:
-                raise ValueError("CSV row {} has invalid identity or timestamp".format(row_number))
-            groups.setdefault(timestamp, []).append(row)
+                identity = (timestamp, uav_id)
+                if identity in seen:
+                    raise ValueError("CSV row {}: duplicate timestamp_ms/uav_id ({}, {}); first at row {}".format(
+                        row_number, timestamp, uav_id, seen[identity]))
+                seen[identity] = row_number
+                if previous_timestamp is not None and timestamp < previous_timestamp:
+                    reorder_count += 1
+                previous_timestamp = timestamp
+                groups.setdefault(timestamp, []).append(row)
+        except csv.Error as error:
+            raise ValueError("CSV row {}: malformed CSV: {}".format(reader.line_num, error))
     if not groups:
         raise ValueError("CSV contains no data rows")
+    if reorder_count:
+        warnings.warn("CSV timestamp_ms moved backwards {} time(s); rows reordered by timestamp_ms for replay".format(
+            reorder_count), RuntimeWarning, stacklevel=2)
     return [(timestamp, groups[timestamp]) for timestamp in sorted(groups)]
 
 

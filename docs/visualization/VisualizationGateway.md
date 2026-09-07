@@ -161,3 +161,5 @@ source is an explicit terminal operation.
 PR3 新增显式 `algorithm` 模式管理本机软件仿真进程；仅该模式提供 `/api/v1/simulation`，现有 `live/csv/demo` 保持只读。运行与证据边界见 [DdsAlgorithmSimulation.md](DdsAlgorithmSimulation.md)。
 
 PR6：[DDS 故障对照与离线记录](DefenseExperiments.md) · [答辩流程与实机待验收汇总](DefenseRunbook.md)。
+
+成员成果吸收：[场景图层、参考平面投影与 CSV 校验](MemberFrontendAdoption.md)。
