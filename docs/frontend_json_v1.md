@@ -70,6 +70,17 @@ v
 |system_status|object|系统健康状态|待补充|
 |safety_envelope|object|安全距离信息|UNKNOWN|
 
+Replay 说明：
+
+现有 20 列监控 CSV 不包含完整 `CollisionAlert` 所需的
+`peer_id`、`sequence_number` 和 `alert_timestamp_ms`，
+因此 Replay 模式输出 `alerts: []`，不得根据
+`conflict` / `tcpa` / `dcpa` 反向构造告警。
+
+CSV Replay 使用现有 20 列监控 CSV 时，没有可靠的
+system-level `communication_health`、`dropped_state_count`
+和 `compute_time_ms` 来源，对应 JSON 字段输出 `null`。
+
 ## System Status 对象
 
 最小字段：
@@ -138,7 +149,7 @@ ENU 三维速度。
 |target_enu_m|monitoring::UAVStatus::target_position|m|仅在有效 AvoidanceCommand 存在时可用；当前语义为基于 desired_velocity 的 1 s 预测点；不可用时输出 null|
 |mission_mode|当前无真实生产数据来源|无|REALTIME 当前固定输出 "UNKNOWN"；不得从 UAVStatus::mode 猜测任务状态|
 |planner|monitoring::UAVStatus::planner|无|已确认；未知时输出 "UNKNOWN"|
-|avoidance_active|monitoring::UAVStatus::avoidance_active|bool|已确认|
+|avoidance_active|monitoring::UAVStatus::avoidance_active|bool / null|REALTIME/DEMO 有真实来源时输出 bool；旧 20 列 CSV Replay 无该字段时输出 null，不得推断|
 |risk_level|monitoring::UAVStatus::risk_level|enum|已确认；输出 "NONE" / "WARNING" / "CRITICAL"|
 |tcpa_s|monitoring::UAVStatus::tcpa_s|s|活动告警存在时可用；无有效值时输出 null|
 |dcpa_m|monitoring::UAVStatus::dcpa_m|m|来源为 CollisionAlert::dcpa_3d_m；无有效值时输出 null|

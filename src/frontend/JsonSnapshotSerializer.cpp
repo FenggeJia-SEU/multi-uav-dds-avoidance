@@ -281,8 +281,12 @@ namespace multi_uav
 
 				ss << "\"target_enu_m\":";
 
-				if (uav.avoidance_active &&
-					validTargetPosition(uav.target_position))
+				const bool target_available =
+					validTargetPosition(uav.target_position) &&
+					(snapshot.data_mode == FrontendDataMode::REPLAY ||
+						uav.avoidance_active);
+
+				if (target_available)
 				{
 					ss << "{";
 
@@ -317,10 +321,19 @@ namespace multi_uav
 				ss << ",";
 
 
-				ss << "\"avoidance_active\":"
-					<< (uav.avoidance_active ?
-						"true" : "false")
-					<< ",";
+				ss << "\"avoidance_active\":";
+
+				if (snapshot.field_availability.avoidance_active)
+				{
+					ss << (uav.avoidance_active ?
+						"true" : "false");
+				}
+				else
+				{
+					ss << "null";
+				}
+
+				ss << ",";
 
 
 				ss << "\"risk_level\":\""
@@ -469,22 +482,47 @@ namespace multi_uav
 			ss << "\"system_status\":{";
 
 
-			ss << "\"communication_health\":"
-				<< (snapshot.system_status.communication_health ?
-					"true" : "false")
-				<< ",";
+			ss << "\"communication_health\":";
+
+			if (snapshot.field_availability.system_communication_health)
+			{
+				ss << (snapshot.system_status.communication_health ?
+					"true" : "false");
+			}
+			else
+			{
+				ss << "null";
+			}
+
+			ss << ",";
 
 
-			ss << "\"dropped_state_count\":"
-				<< snapshot.system_status.dropped_state_count
-				<< ",";
+			ss << "\"dropped_state_count\":";
+
+			if (snapshot.field_availability.system_dropped_state_count)
+			{
+				ss << snapshot.system_status.dropped_state_count;
+			}
+			else
+			{
+				ss << "null";
+			}
+
+			ss << ",";
 
 
 			ss << "\"compute_time_ms\":";
 
-			appendNullableNumber(
-				ss,
-				snapshot.system_status.compute_time_ms);
+			if (snapshot.field_availability.system_compute_time_ms)
+			{
+				appendNullableNumber(
+					ss,
+					snapshot.system_status.compute_time_ms);
+			}
+			else
+			{
+				ss << "null";
+			}
 
 
 			ss << "},";

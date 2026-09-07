@@ -184,6 +184,7 @@ add_library(
     STATIC
     src/frontend/ReadonlyFrontendGateway.cpp
     src/frontend/JsonSnapshotSerializer.cpp
+    src/frontend/CsvReplay.cpp
 )
 
 target_include_directories(
@@ -838,6 +839,27 @@ if(BUILD_TESTING)
     add_test(
         NAME test_json_snapshot_serializer
         COMMAND test_json_snapshot_serializer
+    )
+    add_executable(
+        test_csv_replay
+        tests/test_csv_replay.cpp
+    )
+
+    target_include_directories(
+        test_csv_replay
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(
+        test_csv_replay
+        PRIVATE
+        multi_uav_frontend
+    )
+
+    add_test(
+        NAME test_csv_replay
+        COMMAND test_csv_replay
     )
 
     target_include_directories(

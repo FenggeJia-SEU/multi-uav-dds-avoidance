@@ -29,6 +29,17 @@ namespace multi_uav
 			double compute_time_ms = 0.0;
 		};
 
+		struct FrontendFieldAvailability
+		{
+			bool avoidance_active = true;
+
+			bool system_communication_health = true;
+
+			bool system_dropped_state_count = true;
+
+			bool system_compute_time_ms = true;
+		};
+
 		struct SafetyEnvelope
 		{
 			bool available = false;
@@ -51,6 +62,9 @@ namespace multi_uav
 
 
 			FrontendSystemStatus system_status;
+
+
+			FrontendFieldAvailability field_availability;
 
 
 			SafetyEnvelope safety_envelope;
