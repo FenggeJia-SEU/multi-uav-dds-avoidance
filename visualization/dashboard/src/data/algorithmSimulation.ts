@@ -1,12 +1,14 @@
 import type { EnuVector } from "../types";
+import { isFormationMetadata, isFormationScenario, type FormationMetadata } from "./formation";
 
-export const SIM_SCENARIOS = { "head-on": "迎面对遇", crossing: "交叉冲突", overtaking: "同向追赶", convergence: "三机汇聚", recovery: "避障后恢复航线" };
+export const SIM_SCENARIOS = { "head-on": "迎面对遇", crossing: "交叉冲突", overtaking: "同向追赶", convergence: "三机汇聚", recovery: "避障后恢复航线", "formation-switch": "编队 · 三角 / 横队 / 纵队", "formation-recovery": "编队 · 穿越避障与恢复" };
 export const SIM_PLANNERS = { none: "无避障", apf: "APF", vo: "VO", rvo: "RVO", orca: "ORCA", "delay-aware-orca": "Delay-aware ORCA" };
 export const SIM_PHASES = { IDLE: "等待开始", WAITING: "等待 DDS 节点发现", RUNNING: "运行中", COMPLETED: "全部到达", TIMED_OUT: "达到时限 · 未全部到达", STOPPED: "手动停止", FAILED: "运行失败" };
 export type SimScenario = keyof typeof SIM_SCENARIOS;
 export type SimPlanner = keyof typeof SIM_PLANNERS;
 export type SimPhase = keyof typeof SIM_PHASES;
 export interface SimulationMetadata {
+  formation?: FormationMetadata;
   protocol: "algorithm-simulation/1"; transport: "ZRDDS"; domain_id: 84;
   run_id: string; config_id: string; scenario: SimScenario; planner: SimPlanner;
   phase: Exclude<SimPhase, "IDLE">; timestamp_ms: number; duration_ms: 60000; step_ms: 100;
@@ -17,6 +19,7 @@ export interface SimulationMetadata {
     safety_violation_pairs: number; minimum_separation_m: number | null; path_length_m: number; max_compute_time_ms: number };
 }
 export interface SimulationStatus {
+  formation_version?: number;
   protocol: "algorithm-simulation/1"; transport: "ZRDDS"; domain_id: 84; phase: SimPhase;
   current: SimulationMetadata | null; results: SimulationMetadata[]; error: string | null;
 }
@@ -28,7 +31,7 @@ export function isSimulationMetadata(v: unknown): v is SimulationMetadata {
   if (!record(v) || v.protocol !== "algorithm-simulation/1" || v.transport !== "ZRDDS" || v.domain_id !== 84
     || typeof v.run_id !== "string" || !v.run_id || !member(v.scenario, SIM_SCENARIOS) || !member(v.planner, SIM_PLANNERS)
     || !member(v.phase, SIM_PHASES) || v.phase === "IDLE" || !nonnegative(v.timestamp_ms) || v.timestamp_ms === 0
-    || v.config_id !== `pr3-v1:${v.scenario}:60000` || v.duration_ms !== 60000 || v.step_ms !== 100
+    || v.config_id !== simulationConfigId(v.scenario as SimScenario) || v.duration_ms !== 60000 || v.step_ms !== 100
     || v.safety_distance_m !== 3 || v.collision_distance_m !== 1 || v.goal_tolerance_m !== 0.25 || !record(v.metrics)) return false;
   const m = v.metrics;
   for (const key of ["elapsed_ms", "state_samples", "complete_state_ticks", "incomplete_state_ticks", "commands_published", "alerts_observed", "reached_uavs", "collision_pairs", "safety_violation_pairs"]) {
@@ -36,7 +39,8 @@ export function isSimulationMetadata(v: unknown): v is SimulationMetadata {
   }
   if (!nonnegative(m.path_length_m) || !nonnegative(m.max_compute_time_ms)
     || !(m.minimum_separation_m === null || nonnegative(m.minimum_separation_m))) return false;
-  const count = v.scenario === "convergence" ? 3 : 2;
+  if (isFormationScenario(v.scenario as string) ? !isFormationMetadata(v.formation) : v.formation !== undefined) return false;
+  const count = v.scenario === "formation-recovery" ? 4 : v.scenario === "convergence" || v.scenario === "formation-switch" ? 3 : 2;
   return Number(m.reached_uavs) <= count && Number(m.collision_pairs) <= count*(count-1)/2
     && Number(m.safety_violation_pairs) <= count*(count-1)/2 && Array.isArray(v.vehicles) && v.vehicles.length === count
     && v.vehicles.every((vehicle, i) => record(vehicle) && vehicle.uav_id === 64001+i && vector(vehicle.start_enu_m)
@@ -57,8 +61,9 @@ export function simulationApiUrl(gatewayUrl: string): string {
   return url.toString();
 }
 export function comparableResults(results: SimulationMetadata[], scenario: SimScenario): SimulationMetadata[] {
-  return results.filter(r => r.config_id === `pr3-v1:${scenario}:60000`).slice().reverse();
+  return results.filter(r => r.config_id === simulationConfigId(scenario)).slice().reverse();
 }
+export function simulationConfigId(scenario: SimScenario): string { return `${isFormationScenario(scenario) ? "pr5-v1" : "pr3-v1"}:${scenario}:60000`; }
 export async function requestSimulation(url: string, signal: AbortSignal, command?: { action: "start"; scenario: SimScenario; planner: SimPlanner } | { action: "stop" }): Promise<SimulationStatus> {
   const response = await fetch(url, { signal, cache: "no-store", ...(command ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command) } : {}) });
   if (response.status === 404 || response.status === 405) throw new Error("当前网关是只读模式。请按 PR3 文档启动 gateway.py algorithm，再连接此网关。");

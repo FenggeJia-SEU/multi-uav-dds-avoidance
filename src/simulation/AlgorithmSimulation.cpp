@@ -1,4 +1,5 @@
 #include "multi_uav/simulation/AlgorithmSimulation.hpp"
+#include "multi_uav/simulation/FormationGuidance.hpp"
 #include "multi_uav/simulation/ScenarioFactory.hpp"
 #include "multi_uav/simulation/SimulationUavNode.hpp"
 #include "multi_uav/communication/IMonitoringEventSource.hpp"
@@ -101,6 +102,31 @@ std::vector<AlgorithmVehicle> makeAlgorithmScenario(
     std::vector<core::UavId> ids = {64001, 64002};
     if (config.scenario == "convergence") ids.push_back(64003);
     std::vector<AlgorithmVehicle> result;
+    if (isFormationScenario(config.scenario)) {
+        const auto start = formationReference(config.scenario, 0);
+        const auto finish = formationReference(config.scenario, 35000);
+        for (std::size_t i=0; i<3; ++i) {
+            AlgorithmVehicle v;
+            v.initial_state.uav_id = static_cast<core::UavId>(64001+i);
+            v.initial_state.timestamp_ms = initial_time;
+            v.initial_state.position = start.slots[i];
+            v.goal = finish.slots[i]; v.cruise_speed_mps = 3.0;
+            result.push_back(v);
+        }
+        if (config.scenario == "formation-recovery") {
+            AlgorithmVehicle intruder;
+            intruder.initial_state.uav_id = 64004;
+            intruder.initial_state.timestamp_ms = initial_time;
+            intruder.initial_state.position.east_m = -2.0;
+            intruder.initial_state.position.north_m = -20.0;
+            intruder.initial_state.position.up_m = 5.0;
+            intruder.goal = intruder.initial_state.position;
+            intruder.goal.north_m = 20.0;
+            intruder.cruise_speed_mps = 1.25;
+            result.push_back(intruder);
+        }
+        return result;
+    }
     if (config.scenario == "recovery") {
         RecoveryScenarioConfig c;
         c.initial_timestamp_ms = initial_time;
@@ -160,10 +186,16 @@ struct AlgorithmSimulationController::Impl {
     std::uint64_t mission_sequence = 0, status_sequence = 0, rejected_states = 0;
     std::map<core::UavId, core::UavState> previous;
     std::set<std::pair<core::UavId, core::UavId>> collisions, violations;
+    bool formation_enabled = false;
+    core::TimestampMs formation_time = 0;
+    FormationReference formation;
+    FormationObserver formation_observer;
 
     Impl(communication::ICommunication& comm, const AlgorithmSimulationConfig& cfg)
         : communication(comm), config(cfg), vehicles(makeAlgorithmScenario(cfg, 0)),
           cache(stateCacheConfig()), detector(detectionConfig()) {
+        formation_enabled = isFormationScenario(config.scenario);
+        if (formation_enabled) formation = formationReference(config.scenario, 0);
         for (std::size_t i=0; i<vehicles.size(); ++i) {
             planners.push_back(makePlanner(config.planner));
         }
@@ -235,6 +267,11 @@ struct AlgorithmSimulationController::Impl {
             metrics.elapsed_ms = now-started;
             if (!ready) ++metrics.incomplete_state_ticks;
             else {
+                if (formation_enabled) {
+                    if (metrics.complete_state_ticks > 0) formation_time = std::min<core::TimestampMs>(35000, formation_time+100);
+                    formation = formationReference(config.scenario, formation_time);
+                    for (std::size_t i=0; i<3; ++i) vehicles[i].goal = formation.slots[i];
+                }
                 ++metrics.complete_state_ticks;
                 metrics.reached_uavs = 0;
                 for (std::size_t i=0; i<states.size(); ++i) {
@@ -251,10 +288,11 @@ struct AlgorithmSimulationController::Impl {
                 }
                 metrics.collision_pairs = static_cast<unsigned>(collisions.size());
                 metrics.safety_violation_pairs = static_cast<unsigned>(violations.size());
-                if (metrics.reached_uavs == vehicles.size()) phase = "COMPLETED";
+                if (metrics.reached_uavs == vehicles.size() && (!formation_enabled || formation_time >= 35000)) phase = "COMPLETED";
             }
             if (phase == "RUNNING" && metrics.elapsed_ms >= config.duration_ms) phase = "TIMED_OUT";
         }
+        bool intervention = false;
         if (phase == "RUNNING") {
             if (last_mission == 0 || now-last_mission >= (metrics.elapsed_ms < 2000 ? 100 : 1000))
                 ok = mission(now, core::MissionCommandType::START) && ok;
@@ -263,7 +301,17 @@ struct AlgorithmSimulationController::Impl {
                     const auto report = detector.detectAll(cache, states[i].uav_id, now);
                     avoidance::AvoidanceService service(*planners[i]);
                     core::AvoidanceCommand command;
-                    if (service.tryPlan(report, guidance(states[i], vehicles[i]), command) == avoidance::AvoidanceServicePlanStatus::Success) {
+                    const auto preferred = formation_enabled && i < 3
+                        ? formationPreferredVelocity(states[i], formation.slots[i], formation.velocities[i])
+                        : guidance(states[i], vehicles[i]);
+                    if (service.tryPlan(report, preferred, command) == avoidance::AvoidanceServicePlanStatus::Success) {
+                        if (formation_enabled && i < 3) {
+                            core::Velocity3D delta;
+                            delta.east_mps = command.desired_velocity.east_mps-preferred.east_mps;
+                            delta.north_mps = command.desired_velocity.north_mps-preferred.north_mps;
+                            delta.up_mps = command.desired_velocity.up_mps-preferred.up_mps;
+                            intervention = intervention || speed(delta) > 0.2;
+                        }
                         const bool published = communication.publishAvoidanceCommand(command);
                         if (published) ++metrics.commands_published;
                         ok = published && ok;
@@ -272,6 +320,9 @@ struct AlgorithmSimulationController::Impl {
             }
         } else if (terminal() && (last_mission == 0 || now-last_mission >= 100)) {
             ok = mission(now, core::MissionCommandType::PAUSE) && ok;
+        }
+        if (formation_enabled && (phase == "RUNNING" || (terminal() && metrics.elapsed_ms == now-started))) {
+            formation_observer.observe(formation, states, ready, intervention, now);
         }
         if (phase == "RUNNING") {
             metrics.max_compute_time_ms = std::max(metrics.max_compute_time_ms,
@@ -312,7 +363,7 @@ std::string AlgorithmSimulationController::metadataJson(core::TimestampMs now) c
     out << std::setprecision(12)
         << "{\"protocol\":\"algorithm-simulation/1\",\"timestamp_ms\":" << now
         << ",\"scenario\":\"" << p.config.scenario << "\",\"planner\":\"" << p.config.planner
-        << "\",\"config_id\":\"pr3-v1:" << p.config.scenario << ':' << p.config.duration_ms
+        << "\",\"config_id\":\"" << (p.formation_enabled ? "pr5-v1:" : "pr3-v1:") << p.config.scenario << ':' << p.config.duration_ms
         << "\",\"phase\":\"" << p.phase << "\",\"duration_ms\":" << p.config.duration_ms
         << ",\"step_ms\":100,\"safety_distance_m\":3,\"collision_distance_m\":1,\"goal_tolerance_m\":0.25"
         << ",\"metrics\":{\"elapsed_ms\":" << m.elapsed_ms
@@ -332,7 +383,9 @@ std::string AlgorithmSimulationController::metadataJson(core::TimestampMs now) c
         vectorJson(out, v.goal);
         out << ",\"cruise_speed_mps\":" << v.cruise_speed_mps << '}';
     }
-    out << "]}";
+    out << ']';
+    if (p.formation_enabled) out << ",\"formation\":" << p.formation_observer.json(p.formation, p.formation_time);
+    out << '}';
     return out.str();
 }
 struct AlgorithmSimulationVehicle::Impl {

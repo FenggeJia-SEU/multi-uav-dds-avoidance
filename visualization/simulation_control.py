@@ -15,7 +15,8 @@ import time
 import uuid
 
 PROTOCOL = "algorithm-simulation/1"
-SCENARIOS = ("head-on", "crossing", "overtaking", "convergence", "recovery")
+FORMATION_SCENARIOS = ("formation-switch", "formation-recovery")
+SCENARIOS = ("head-on", "crossing", "overtaking", "convergence", "recovery") + FORMATION_SCENARIOS
 PLANNERS = ("none", "apf", "vo", "rvo", "orca", "delay-aware-orca")
 TERMINAL = ("COMPLETED", "TIMED_OUT", "STOPPED", "FAILED")
 DOMAIN = 84
@@ -25,12 +26,53 @@ def finite_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def scenario_ids(scenario):
+    count = 4 if scenario == "formation-recovery" else 3 if scenario in ("convergence", "formation-switch") else 2
+    return list(range(64001, 64001+count))
+
+
+def config_id(scenario):
+    return ("pr5-v1:" if scenario in FORMATION_SCENARIOS else "pr3-v1:") + scenario + ":60000"
+
+
+def validate_formation(f):
+    if not isinstance(f, dict) or f.get("version") != 1:
+        raise ValueError("formation metadata missing or unsupported")
+    if (f.get("shape") not in ("TRIANGLE", "LINE", "COLUMN") or
+            f.get("tracking_state") not in ("WAITING", "HOLDING", "TRACKING", "STABLE", "SWITCHING", "AVOIDING", "RECOVERING")):
+        raise ValueError("invalid formation state")
+    for key in ("available", "transitioning", "avoidance_intervention", "recovery_pending"):
+        if not isinstance(f.get(key), bool): raise ValueError("invalid formation flag: " + key)
+    for key in ("script_time_ms", "sample_count", "recovery_count"):
+        if not isinstance(f.get(key), int) or isinstance(f[key], bool) or f[key] < 0:
+            raise ValueError("invalid formation count: " + key)
+    if f["script_time_ms"] > 35000 or f["sample_count"] % 3:
+        raise ValueError("invalid formation script/sample count")
+    def metric(key, present):
+        if key not in f or (present and (not finite_number(f[key]) or f[key] < 0)) or (not present and f[key] is not None):
+            raise ValueError("invalid formation metric: " + key)
+    for key in ("rms_error_m", "max_error_m"): metric(key, f["available"])
+    for key in ("overall_rms_m", "peak_error_m"): metric(key, f["sample_count"] > 0)
+    metric("last_recovery_ms", f["recovery_count"] > 0)
+    def vector(value):
+        return isinstance(value, dict) and all(finite_number(value.get(axis)) for axis in ("east", "north", "up"))
+    if not vector(f.get("reference_enu_m")): raise ValueError("invalid formation reference")
+    slots = f.get("slots")
+    if not isinstance(slots, list) or len(slots) != 3: raise ValueError("invalid formation slots")
+    for i, slot in enumerate(slots):
+        if not isinstance(slot, dict) or slot.get("uav_id") != 64001+i or not vector(slot.get("target_enu_m")):
+            raise ValueError("invalid formation member/target")
+        error = slot.get("error_m")
+        if "error_m" not in slot or (f["available"] and (not finite_number(error) or error < 0)) or (not f["available"] and error is not None):
+            raise ValueError("invalid formation member error")
+
+
 def validate_metadata(value, scenario, planner):
     if not isinstance(value, dict) or value.get("protocol") != PROTOCOL:
         raise ValueError("invalid controller protocol")
     if value.get("scenario") != scenario or value.get("planner") != planner:
         raise ValueError("controller scenario/planner mismatch")
-    if (value.get("config_id") != "pr3-v1:{}:60000".format(scenario) or
+    if (value.get("config_id") != config_id(scenario) or
             value.get("duration_ms") != 60000 or value.get("step_ms") != 100 or
             value.get("safety_distance_m") != 3 or value.get("collision_distance_m") != 1 or
             value.get("goal_tolerance_m") != 0.25):
@@ -56,7 +98,7 @@ def validate_metadata(value, scenario, planner):
             (not finite_number(minimum) or minimum < 0)):
         raise ValueError("invalid minimum separation")
     vehicles = value.get("vehicles")
-    ids = [64001, 64002, 64003] if scenario == "convergence" else [64001, 64002]
+    ids = scenario_ids(scenario)
     if not isinstance(vehicles, list) or len(vehicles) != len(ids):
         raise ValueError("invalid controller vehicle count")
     for vehicle, expected_id in zip(vehicles, ids):
@@ -71,6 +113,10 @@ def validate_metadata(value, scenario, planner):
     if (metrics["reached_uavs"] > len(ids) or metrics["collision_pairs"] > len(ids)*(len(ids)-1)//2
             or metrics["safety_violation_pairs"] > len(ids)*(len(ids)-1)//2):
         raise ValueError("invalid controller counts")
+    if scenario in FORMATION_SCENARIOS:
+        validate_formation(value.get("formation"))
+    elif "formation" in value:
+        raise ValueError("formation metadata on non-formation scenario")
 
 
 class SimulationBusyError(RuntimeError):
@@ -96,6 +142,7 @@ class AlgorithmSimulationSource(threading.Thread):
                 raise ValueError("algorithm_simulation_node with native ZRDDS is required")
         except (subprocess.SubprocessError, ValueError) as error:
             raise ValueError("native simulation capability check failed: {}".format(error))
+        self.formation_supported = capability.get("formation_version") == 1
         self.simulation_control = self
         self.stop_event = threading.Event()
         self._operation = threading.Lock()
@@ -127,7 +174,8 @@ class AlgorithmSimulationSource(threading.Thread):
             return {"protocol": PROTOCOL, "transport": "ZRDDS", "domain_id": DOMAIN,
                     "phase": self._phase, "current": copy.deepcopy(self._current),
                     "results": copy.deepcopy(self._results), "error": self._error,
-                    "scenarios": list(SCENARIOS), "planners": list(PLANNERS)}
+                    "formation_version": 1 if self.formation_supported else 0,
+                    "scenarios": list(SCENARIOS if self.formation_supported else SCENARIOS[:-2]), "planners": list(PLANNERS)}
 
     def command(self, request):
         if not isinstance(request, dict):
@@ -138,6 +186,8 @@ class AlgorithmSimulationSource(threading.Thread):
                 raise ValueError("start accepts only action, scenario, planner")
             if request["scenario"] not in SCENARIOS or request["planner"] not in PLANNERS:
                 raise ValueError("unsupported scenario or planner")
+            if request["scenario"] in FORMATION_SCENARIOS and not self.formation_supported:
+                raise ValueError("rebuild algorithm_simulation_node with PR5 formation support")
         elif action != "stop" or set(request) != {"action"}:
             raise ValueError("unsupported simulation action")
         if not self._operation.acquire(False):
@@ -182,7 +232,7 @@ class AlgorithmSimulationSource(threading.Thread):
             self._spawn("feed", [self.feed_executable, "--domain-id", str(DOMAIN),
                         "--monitor-id", "64010", "--interval-ms", "100", "--stale-after-ms", "300",
                         "--horizontal-safety-m", "3", "--vertical-safety-m", "1"], run_dir, run_id, "feed")
-            for uav_id in ([64001, 64002, 64003] if scenario == "convergence" else [64001, 64002]):
+            for uav_id in scenario_ids(scenario):
                 self._spawn("uav-{}".format(uav_id), [self.node_executable, "--role", "uav",
                             "--uav-id", str(uav_id)] + common, run_dir, run_id, None)
             self._spawn("controller", [self.node_executable, "--role", "controller"] + common,
@@ -256,7 +306,7 @@ class AlgorithmSimulationSource(threading.Thread):
     def _publish_feed(self, snapshot):
         # Metrics/configuration come from the C++ controller. Displayed position,
         # velocity, commands, alerts and DDS diagnostics come only from the feed.
-        ids = [64001, 64002, 64003] if self._scenario == "convergence" else [64001, 64002]
+        ids = scenario_ids(self._scenario)
         snapshot["uavs"] = [u for u in snapshot["uavs"] if u["uav_id"] in ids]
         snapshot["alerts"] = [a for a in snapshot["alerts"] if a["self_id"] in ids and a["peer_id"] in ids]
         snapshot["system_status"] = [s for s in snapshot["system_status"] if s["reporter_id"] == 64000]

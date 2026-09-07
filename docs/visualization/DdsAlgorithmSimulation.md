@@ -1,5 +1,7 @@
 # PR3：C++ 算法经 DDS 接入前端
 
+PR5 新增的两种编队场景、自动队形切换及归队指标见 [DDS 编队仿真](DdsFormationSimulation.md)，沿用本文的原生进程与 Topic 链路。
+
 本轮把已有 C++ 规划器和运动学节点组成可交互实验。浏览器选择场景和算法，网关启动原生 ZRDDS 进程；轨迹、速度、指令、告警和 Topic/QoS 观测均来自 `visualization_dds_feed` 的 DDS Reader。原先本地 DEMO 仍是合成演示；`algorithm_simulation_benchmark` 使用 Mock，只用于可移植算法回归，不能作为真实 DDS 证据。
 
 ## 运行链路与课程亮点

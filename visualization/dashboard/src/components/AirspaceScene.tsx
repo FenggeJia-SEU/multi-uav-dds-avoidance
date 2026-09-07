@@ -4,6 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { EnuVector, RiskLevel, VisualizationSnapshot } from "../types";
 import { trajectorySegments } from "../data/sourceSession";
 import type { PairPrediction, PredictionResult, VehiclePrediction } from "../data/trajectoryPrediction";
+import type { FormationMetadata } from "../data/formation";
 
 const UAV_COLORS = [0x47ddff, 0xf3b85c, 0xa889ff, 0x58e7a0, 0xff7897];
 
@@ -16,7 +17,7 @@ function uncertaintyPoints(vehicle: VehiclePrediction) {
   return [...indices].map(index => vehicle.points[index]);
 }
 
-type LegendSymbol = "uav" | "trail" | "velocity" | "target" | "cylinder" | "forecast" | "sphere" | "cpa" | "alert";
+type LegendSymbol = "uav" | "trail" | "velocity" | "target" | "cylinder" | "forecast" | "sphere" | "cpa" | "alert" | "reference" | "slot" | "offset";
 
 function LegendItem({ symbol, color, children }: { symbol: LegendSymbol; color: string; children: ReactNode }) {
   return <span className="legend-item"><svg data-symbol={symbol} width="30" height="22" viewBox="0 0 30 22"
@@ -28,12 +29,15 @@ function LegendItem({ symbol, color, children }: { symbol: LegendSymbol; color: 
     {symbol === "cylinder" && <><ellipse cx="15" cy="5" rx="9" ry="3" /><path d="M6 5 V17 M24 5 V17 M11 8 V20 M19 8 V20" /><ellipse cx="15" cy="17" rx="9" ry="3" /></>}
     {symbol === "sphere" && <><circle cx="15" cy="11" r="9" /><ellipse cx="15" cy="11" rx="4" ry="9" /><ellipse cx="15" cy="11" rx="9" ry="4" /></>}
     {symbol === "cpa" && <><path d="M6 11 H24" /><circle cx="6" cy="11" r="3" fill={color} /><circle cx="24" cy="11" r="3" fill={color} /></>}
+    {symbol === "reference" && <path d="M15 2 V20 M5 11 H25" />}
+    {symbol === "slot" && <path d="M6 5 H24 V17 H6 Z" />}
+    {symbol === "offset" && <path d="M2 11 H28" strokeDasharray="1 3" />}
     {(symbol === "forecast" || symbol === "alert") && <path d="M2 11 H28" strokeDasharray={symbol === "forecast" ? "5 3" : "3 2"} />}
   </svg>{children}</span>;
 }
 
-export function AirspaceLegend({ snapshot, prediction, selectedUavId, selectedPair, showUncertainty }:
-  Pick<AirspaceSceneProps, "snapshot" | "prediction" | "selectedUavId" | "selectedPair" | "showUncertainty">) {
+export function AirspaceLegend({ snapshot, prediction, selectedUavId, selectedPair, showUncertainty, formation }:
+  Pick<AirspaceSceneProps, "snapshot" | "prediction" | "selectedUavId" | "selectedPair" | "showUncertainty" | "formation">) {
   const selected = snapshot.uavs.find(u => u.uav_id === selectedUavId);
   const example = selected ?? snapshot.uavs[0];
   const color = example ? uavColor(snapshot.uavs.indexOf(example)) : "#aac7d8";
@@ -41,6 +45,8 @@ export function AirspaceLegend({ snapshot, prediction, selectedUavId, selectedPa
   const forecastExample = vehicle ?? prediction?.vehicles[0];
   const forecastColor = forecastExample ? uavColor(snapshot.uavs.findIndex(u => u.uav_id === forecastExample.uavId)) : color;
   const spheres = showUncertainty && vehicle ? uncertaintyPoints(vehicle) : [];
+  const formationExample = formation?.slots.find(s => s.uav_id === selectedUavId) ?? formation?.slots[0];
+  const formationColor = formationExample ? uavColor(snapshot.uavs.findIndex(u => u.uav_id === formationExample.uav_id)) : color;
   const cpa = selectedPair && prediction?.pairs.some(p => p.key === selectedPair.key) ? selectedPair : null;
   const source = snapshot.data_mode === "LIVE" ? "DDS" : snapshot.data_mode === "DEMO" ? "合成" : "记录";
   const drawableAlerts = snapshot.alerts.filter(a => snapshot.uavs.some(u => u.uav_id === a.self_id)
@@ -51,13 +57,14 @@ export function AirspaceLegend({ snapshot, prediction, selectedUavId, selectedPa
       <LegendItem symbol="uav" color={color}>机体</LegendItem>
       <LegendItem symbol="trail" color={color}>历史轨迹</LegendItem>
       <LegendItem symbol="velocity" color={color}>速度箭头</LegendItem>
-      {snapshot.uavs.some(u => u.target_position_enu_m) && <LegendItem symbol="target" color={color}>目标圆环</LegendItem>}
+      {snapshot.uavs.some(u => u.target_position_enu_m && !snapshot.simulation?.formation?.slots.some(s => s.uav_id === u.uav_id)) && <LegendItem symbol="target" color={color}>目标圆环</LegendItem>}
       {snapshot.uavs.length > 0 && snapshot.safety_envelope.configured && <LegendItem symbol="cylinder" color={color}>当前安全圆柱</LegendItem>}
       {drawableAlerts.some(a => a.risk_level === "CRITICAL") && <LegendItem symbol="alert" color={alertColor("CRITICAL")}>{source} 严重冲突</LegendItem>}
       {drawableAlerts.some(a => a.risk_level !== "CRITICAL") && <LegendItem symbol="alert" color={alertColor("WARNING")}>{source} 冲突预警</LegendItem>}
       {forecastExample && <LegendItem symbol="forecast" color={forecastColor}>预测虚线{forecastExample.uavId !== example?.uav_id && `（UAV-${forecastExample.uavId}）`}</LegendItem>}
       {cpa && <LegendItem symbol="cpa" color={cpaColor(cpa.risk)}>CPA 点与连线</LegendItem>}
       {spheres.length > 0 && <LegendItem symbol="sphere" color={color}>预测误差球</LegendItem>}
+      {formation && <><LegendItem symbol="reference" color="#f0f6ff">虚拟参考点</LegendItem><LegendItem symbol="slot" color="#f0f6ff">期望队位方框</LegendItem><LegendItem symbol="trail" color="#f0f6ff">期望队形</LegendItem><LegendItem symbol="offset" color={formationColor}>队位误差连线{formationExample?.uav_id !== example?.uav_id && `（UAV-${formationExample?.uav_id}）`}</LegendItem></>}
     </div>
     {spheres.length > 0 && <p className="legend-explanation">UAV-{vehicle!.uavId} 的线框球对应 {spheres.map(p => `+${p.seconds} s`).join(" / ")}；球心为预测位置，半径为该时刻的误差假设。</p>}
   </div>;
@@ -70,6 +77,7 @@ interface AirspaceSceneProps {
   resetToken: number;
   viewKey: string;
   prediction?: PredictionResult;
+  formation?: FormationMetadata;
   selectedPair: PairPrediction | null;
   showUncertainty: boolean;
 }
@@ -207,7 +215,7 @@ function addUavMarker(
     markerGroup.add(envelope);
   }
 
-  if (uav.target_position_enu_m) {
+  if (uav.target_position_enu_m && !snapshot.simulation?.formation?.slots.some(s => s.uav_id === uav.uav_id)) {
     const target = toThree(uav.target_position_enu_m);
     const targetMarker = new THREE.Mesh(
       new THREE.TorusGeometry(0.22, 0.035, 8, 24),
@@ -267,6 +275,28 @@ function addPredictions(group: THREE.Group, prediction: PredictionResult, select
   }
 }
 
+function addFormation(group: THREE.Group, formation: FormationMetadata, snapshot: VisualizationSnapshot) {
+  const anchor = toThree(formation.reference_enu_m);
+  const cross: THREE.Vector3[] = [];
+  for (const direction of [new THREE.Vector3(0.6,0,0), new THREE.Vector3(0,0.6,0), new THREE.Vector3(0,0,0.6)]) {
+    cross.push(anchor.clone().sub(direction), anchor.clone().add(direction));
+  }
+  group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(cross), new THREE.LineBasicMaterial({ color: 0xf0f6ff })));
+  const shape = formation.slots.map(s => toThree(s.target_enu_m));
+  if (formation.shape === "TRIANGLE") shape.push(shape[0]);
+  group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(shape), new THREE.LineBasicMaterial({ color: 0xf0f6ff, transparent: true, opacity: 0.3 })));
+  for (const slot of formation.slots) {
+    const point = toThree(slot.target_enu_m);
+    const square = [new THREE.Vector3(-0.4,0,-0.4),new THREE.Vector3(0.4,0,-0.4),new THREE.Vector3(0.4,0,0.4),new THREE.Vector3(-0.4,0,0.4),new THREE.Vector3(-0.4,0,-0.4)].map(v => v.add(point));
+    group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(square), new THREE.LineBasicMaterial({ color: 0xf0f6ff })));
+    const index = snapshot.uavs.findIndex(u => u.uav_id === slot.uav_id);
+    if (index < 0) continue;
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([toThree(snapshot.uavs[index].position_enu_m),point]),
+      new THREE.LineDashedMaterial({ color: UAV_COLORS[index % UAV_COLORS.length], dashSize: 0.08, gapSize: 0.12 }));
+    line.computeLineDistances(); group.add(line);
+  }
+}
+
 function fitSnapshot(
   state: SceneState,
   snapshot: VisualizationSnapshot,
@@ -280,6 +310,9 @@ function fitSnapshot(
     return result;
   });
   prediction?.vehicles.forEach(v => v.points.forEach(point => points.push(toThree(point.position))));
+  if (snapshot.simulation?.formation) {
+    points.push(new THREE.Vector3(-27,5,-21),new THREE.Vector3(16,5,21));
+  }
   if (points.length === 0) points.push(new THREE.Vector3(0, 4, 0));
 
   const bounds = new THREE.Box3().setFromPoints(points);
@@ -306,6 +339,7 @@ export function AirspaceScene({
   prediction,
   selectedPair,
   showUncertainty,
+  formation,
 }: AirspaceSceneProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const stateRef = useRef<SceneState | null>(null);
@@ -410,6 +444,7 @@ export function AirspaceScene({
       addUavMarker(dataGroup, snapshot, index, selectedUavId, state.pulseMaterials);
     });
     if (prediction) addPredictions(dataGroup, prediction, selectedUavId, selectedPair, showUncertainty, snapshot);
+    if (formation) addFormation(dataGroup, formation, snapshot);
 
     snapshot.alerts.forEach((alert) => {
       const self = snapshot.uavs.find((uav) => uav.uav_id === alert.self_id);
@@ -435,7 +470,7 @@ export function AirspaceScene({
       fitSnapshot(state, snapshot, prediction);
       fittedViewRef.current = viewKey;
     }
-  }, [snapshot, frames, selectedUavId, viewKey, prediction, selectedPair, showUncertainty]);
+  }, [snapshot, frames, selectedUavId, viewKey, prediction, selectedPair, showUncertainty, formation]);
 
   useEffect(() => {
     const state = stateRef.current;

@@ -1,4 +1,6 @@
 import { PredictionPanel } from "./components/PredictionPanel";
+import { FormationPanel } from "./components/FormationPanel";
+import { formationView, isFormationScenario } from "./data/formation";
 import { DEFAULT_PREDICTION, predictTrajectory } from "./data/trajectoryPrediction";
 import { validatePredictionHistory } from "./data/predictionValidation";
 import { AlgorithmSimulationPanel } from "./components/AlgorithmSimulationPanel";
@@ -55,7 +57,8 @@ export default function App() {
   const stream = useVisualizationStream();
   const { snapshot } = stream;
   const [selectedUavId, setSelectedUavId] = useState<number | null>(null);
-  const [view, setView] = useState<"AIRSPACE" | "DDS" | "PREDICTION">("PREDICTION");
+  const [view, setView] = useState<"AIRSPACE" | "DDS" | "PREDICTION" | "FORMATION">("PREDICTION");
+  const [showSlots, setShowSlots] = useState(true);
   const [predictionSettings, setPredictionSettings] = useState(DEFAULT_PREDICTION);
   const [showForecast, setShowForecast] = useState(true);
   const [showUncertainty, setShowUncertainty] = useState(true);
@@ -78,6 +81,8 @@ export default function App() {
   );
   const analysisFrames = useMemo(() => stream.frames.slice(0, stream.cursor + 1), [stream.frames, stream.cursor]);
   const rawSnapshot = analysisFrames[analysisFrames.length - 1] ?? snapshot;
+  const formation = formationView(rawSnapshot, stream.streamState, stream.paused, stream.receivedAgeMs);
+  const sceneFormation = view === "FORMATION" && showSlots && formation?.usable ? formation.metadata : undefined;
   const predictionElapsed = stream.paused || rawSnapshot.data_mode !== "LIVE" ? 0 : stream.receivedAgeMs;
   const prediction = useMemo(() => predictTrajectory(rawSnapshot, predictionSettings, {
     elapsedMs: predictionElapsed, historical: stream.paused, streamState: stream.streamState,
@@ -181,6 +186,7 @@ export default function App() {
         <div className="view-switch" role="group" aria-label="观测视图">
           <button type="button" aria-pressed={view === "AIRSPACE"} onClick={() => setView("AIRSPACE")}>空域与轨迹</button>
           <button type="button" aria-pressed={view === "PREDICTION"} onClick={() => setView("PREDICTION")}><Crosshair size={15} /> 预测与预警</button>
+          <button type="button" aria-pressed={view === "FORMATION"} onClick={() => setView("FORMATION")}><Waypoints size={15} /> DDS 编队</button>
           <button type="button" aria-pressed={view === "DDS"} onClick={() => setView("DDS")}><Radio size={15} /> DDS 通信观测</button>
         </div>
         <p className="source-detail" role="status">{stream.connectionDetail}</p>
@@ -193,11 +199,13 @@ export default function App() {
       </section>
 
       {stream.sourceSelection === "SIMULATION" && <AlgorithmSimulationPanel key={stream.gatewayUrl}
-        gatewayUrl={stream.gatewayUrl} displayed={snapshot.simulation} paused={stream.paused} onRun={stream.jumpToLatest} />}
+        gatewayUrl={stream.gatewayUrl} displayed={snapshot.simulation} paused={stream.paused} onRun={scenario => {
+          stream.jumpToLatest(); if (isFormationScenario(scenario)) setView("FORMATION");
+        }} />}
 
       {view === "DDS" ? <DdsPanel snapshot={snapshot} frames={displayedFrames}
         streamState={stream.streamState} paused={stream.paused} receivedAgeMs={stream.receivedAgeMs} /> :
-      <section className={`workspace${view === "PREDICTION" ? " prediction-workspace" : ""}`}>
+      <section className={`workspace${view === "PREDICTION" || view === "FORMATION" ? " prediction-workspace" : ""}`}>
         <aside className="panel fleet-panel">
           <div className="panel-heading">
             <div>
@@ -326,6 +334,7 @@ export default function App() {
             prediction={view === "PREDICTION" && showForecast ? prediction : undefined}
             selectedPair={selectedPair}
             showUncertainty={showUncertainty}
+            formation={sceneFormation}
             resetToken={resetToken}
             viewKey={`${stream.sourceSelection}:${isDemo ? stream.demoScenario : snapshot.source?.session_id ?? "waiting"}:${snapshot.simulation?.run_id ?? ""}`}
           />
@@ -356,11 +365,13 @@ export default function App() {
           <div className="scene-corners" aria-hidden="true"><i /><i /><i /><i /></div>
           </div>
           <AirspaceLegend snapshot={snapshot} selectedUavId={selectedUavId} selectedPair={selectedPair}
+            formation={sceneFormation}
             prediction={view === "PREDICTION" && showForecast ? prediction : undefined} showUncertainty={showUncertainty} />
         </section>
 
-        <aside className={`right-rail${view === "PREDICTION" ? " prediction-rail" : ""}`}>
-          {view === "PREDICTION" ? <PredictionPanel prediction={prediction} evidence={evidence}
+        <aside className={`right-rail${view === "PREDICTION" || view === "FORMATION" ? " prediction-rail" : ""}`}>
+          {view === "FORMATION" ? <FormationPanel view={formation} snapshot={snapshot} frames={analysisFrames}
+            showSlots={showSlots} onShowSlots={setShowSlots} /> : view === "PREDICTION" ? <PredictionPanel prediction={prediction} evidence={evidence}
             settings={predictionSettings} snapshot={rawSnapshot} historical={stream.paused || rawSnapshot.data_mode === "REPLAY"}
             selectedPair={selectedPair?.key ?? null} selectedUavId={selectedUavId}
             showForecast={showForecast} showUncertainty={showUncertainty}
