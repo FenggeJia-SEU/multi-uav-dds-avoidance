@@ -46,6 +46,10 @@ namespace multi_uav
 				monitor_.latestStatuses();
 
 
+			result.alerts =
+				monitor_.activeAlerts();
+
+
 			return result;
 		}
 

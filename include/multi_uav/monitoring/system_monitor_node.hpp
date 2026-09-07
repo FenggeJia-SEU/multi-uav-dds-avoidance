@@ -38,6 +38,7 @@ namespace multi_uav {
  * frontend 或其他展示层可使用该接口获取当前监控视图。
  */
 			const std::vector<UAVStatus>& latestStatuses() const;
+			std::vector<core::CollisionAlert> activeAlerts() const;
 
 		private:
 			CsvLogger* logger_ptr_;

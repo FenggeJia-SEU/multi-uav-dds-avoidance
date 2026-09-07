@@ -167,6 +167,7 @@ void testUnknownToWarningToClearToNone() {
 	auto res1 = monitor.processStates({ state1 }, 1000);
 	ENSURE(res1.size() == 1);
 	ENSURE(res1[0].conflict == 255);
+	ENSURE(monitor.activeAlerts().empty());
 
 	// 2. 收到 active WARNING 告警 -> 1 (WARNING)
 	core::CollisionAlert alert;
@@ -179,6 +180,11 @@ void testUnknownToWarningToClearToNone() {
 	alert.dcpa_3d_m = 10.0;
 	monitor.processAlert(alert);
 
+	const auto active_alerts = monitor.activeAlerts();
+	ENSURE(active_alerts.size() == 1);
+	ENSURE(active_alerts[0].self_id == 1);
+	ENSURE(active_alerts[0].peer_id == 2);
+
 	auto res2 = monitor.processStates({ state1 }, 1050);
 	ENSURE(res2.size() == 1);
 	ENSURE(res2[0].conflict == static_cast<uint8_t>(core::CollisionRiskLevel::WARNING));
@@ -188,6 +194,8 @@ void testUnknownToWarningToClearToNone() {
 	alert.risk_level = core::CollisionRiskLevel::NONE;
 	alert.sequence_number = 2;
 	monitor.processAlert(alert);
+
+	ENSURE(monitor.activeAlerts().empty());
 
 	auto res3 = monitor.processStates({ state1 }, 1100);
 	ENSURE(res3.size() == 1);
@@ -291,6 +299,7 @@ void testReporterCompositionLoop() {
 	ENSURE(results[1].state.uav_id == 2);
 	ENSURE(results[1].target_position.east_m == 11.0);
 	ENSURE(results[1].target_position.north_m == 12.0);
+	ENSURE(results[1].avoidance_active);
 
 	// UAV 3 未收到过任何告警，保持 UNKNOWN
 	ENSURE(results[2].state.uav_id == 3);
@@ -299,9 +308,11 @@ void testReporterCompositionLoop() {
 	// 与执行链一致：300 ms 仍有效，301 ms 起恢复 UNKNOWN。
 	auto at_boundary = monitor.processStates({ state2 }, 2300);
 	ENSURE(at_boundary[0].target_position.east_m == 11.0);
+	ENSURE(at_boundary[0].avoidance_active);
+
 	auto after_boundary = monitor.processStates({ state2 }, 2301);
 	ENSURE(after_boundary[0].target_position.east_m == -999.0);
-
+	ENSURE(!after_boundary[0].avoidance_active);
 	reporter.stop();
 	uav3.stop();
 	uav2.stop();

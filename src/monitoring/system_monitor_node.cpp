@@ -129,6 +129,7 @@ namespace multi_uav {
 
 						status.planner = cmd_cache.planner;
 						status.mode = cmd_cache.mode;
+						status.avoidance_active = cmd_cache.command.active;
 						status.compute_time_ms = cmd_cache.compute_time_ms;
 						status.command_timestamp_ms = cmd_cache.command.timestamp_ms;
 
@@ -156,6 +157,19 @@ namespace multi_uav {
 			SystemMonitorNode::latestStatuses() const
 		{
 			return latest_statuses_;
+		}
+
+		std::vector<core::CollisionAlert>
+			SystemMonitorNode::activeAlerts() const
+		{
+			std::vector<core::CollisionAlert> alerts;
+			alerts.reserve(active_alerts_.size());
+
+			for (const auto& entry : active_alerts_) {
+				alerts.push_back(entry.second);
+			}
+
+			return alerts;
 		}
 
 	} // namespace monitoring

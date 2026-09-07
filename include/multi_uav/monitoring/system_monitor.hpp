@@ -27,6 +27,7 @@ namespace multi_uav {
 			// 算法与运行状态字段（未获得真实元信息时保持明确的 UNKNOWN/255 语义，严禁硬编码伪造）
 			std::string planner = "UNKNOWN"; // 规划器名称 (未知/未匹配时)
 			uint8_t mode = 255;              // 模式 (255: UNKNOWN, 0: AUTO, 1: MANUAL, 2: RTL)
+			bool avoidance_active = false;
 			uint8_t conflict = 255;          // 冲突状态 (255: UNKNOWN 未收到过检测, 0: NONE 无冲突, 1: WARNING, 2: CRITICAL)
 			uint8_t risk_level = 0;          // 风险等级 (0: NONE, 1: WARNING, 2: CRITICAL)
 
