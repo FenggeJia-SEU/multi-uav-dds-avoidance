@@ -167,3 +167,5 @@ execution and DDS observability are subsequent optimization PRs.
 PR3 的 C++ 原生 DDS 算法实验、无避障对照与完整轨迹回看见 [DdsAlgorithmSimulation.md](DdsAlgorithmSimulation.md)。
 
 PR6：[DDS 故障对照与离线记录](DefenseExperiments.md) · [答辩流程与实机待验收汇总](DefenseRunbook.md)。
+
+成员成果吸收：[场景图层、参考平面投影与 CSV 校验](MemberFrontendAdoption.md)。

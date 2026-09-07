@@ -1,3 +1,5 @@
+import { SceneLayerControls } from "./components/SceneLayerControls";
+import { DEFAULT_SCENE_LAYERS } from "./data/sceneDisplay";
 import { RecordingPanel } from "./components/RecordingPanel";
 import { DefenseGuide } from "./components/DefenseGuide";
 import { PredictionPanel } from "./components/PredictionPanel";
@@ -62,6 +64,7 @@ export default function App() {
   const [presentation, setPresentation] = useState(false);
   const [selectedUavId, setSelectedUavId] = useState<number | null>(null);
   const [view, setView] = useState<"AIRSPACE" | "DDS" | "PREDICTION" | "FORMATION">("PREDICTION");
+  const [sceneLayers, setSceneLayers] = useState(DEFAULT_SCENE_LAYERS);
   const [showSlots, setShowSlots] = useState(true);
   const [predictionSettings, setPredictionSettings] = useState(DEFAULT_PREDICTION);
   const [showForecast, setShowForecast] = useState(true);
@@ -338,6 +341,7 @@ export default function App() {
           )}
 
           <AirspaceScene
+            layers={sceneLayers}
             snapshot={snapshot}
             frames={displayedFrames}
             selectedUavId={selectedUavId}
@@ -374,7 +378,9 @@ export default function App() {
           </div>
           <div className="scene-corners" aria-hidden="true"><i /><i /><i /><i /></div>
           </div>
-          <AirspaceLegend snapshot={snapshot} selectedUavId={selectedUavId} selectedPair={selectedPair}
+          <SceneLayerControls layers={sceneLayers} onChange={setSceneLayers}
+            selected={snapshot.uavs.find(u => u.uav_id === selectedUavId)} />
+          <AirspaceLegend layers={sceneLayers} snapshot={snapshot} selectedUavId={selectedUavId} selectedPair={selectedPair}
             formation={sceneFormation}
             prediction={view === "PREDICTION" && showForecast ? prediction : undefined} showUncertainty={showUncertainty} />
         </section>
