@@ -190,6 +190,7 @@ add_library(
     src/simulation/SimulationUavAdapter.cpp
     src/simulation/SimulationUavNode.cpp
     src/simulation/ScenarioFactory.cpp
+    src/simulation/AlgorithmSimulation.cpp
 )
 
 target_include_directories(
@@ -203,6 +204,11 @@ target_link_libraries(
     PUBLIC
     multi_uav_application
 )
+
+# Portable, deterministic check of the same controller used by the DDS demo.
+add_executable(algorithm_simulation_benchmark
+    examples/algorithm_simulation_benchmark.cpp src/communication/MockCommunication.cpp)
+target_link_libraries(algorithm_simulation_benchmark PRIVATE multi_uav_simulation)
 
 # Transport-neutral validation and safety policy for real-UAV UDP protocols.
 # Platform-specific socket and ROS 2 I/O remain outside this library.
@@ -593,6 +599,8 @@ if(ENABLE_ZRDDS)
         configure_zrdds_license(${TARGET_NAME})
     endfunction()
     add_visualization_dds_tool(visualization_dds_demo apps/visualization_dds_demo.cpp)
+    add_visualization_dds_tool(algorithm_simulation_node apps/algorithm_simulation_node.cpp)
+    target_link_libraries(algorithm_simulation_node PRIVATE multi_uav_simulation)
 
     # Read-only real UAV UDP state ingress. One process represents one UAV and
     # republishes only validated state through the existing ZRDDS adapter.
@@ -873,6 +881,11 @@ include(CTest)
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
 
+    add_executable(algorithm_simulation_tests tests/AlgorithmSimulationTests.cpp
+        src/communication/MockCommunication.cpp)
+    target_link_libraries(algorithm_simulation_tests PRIVATE multi_uav_simulation Threads::Threads)
+    add_test(NAME algorithm_simulation_tests COMMAND algorithm_simulation_tests)
+
     add_executable(
         visualization_snapshot_tests
         tests/VisualizationSnapshotTests.cpp
@@ -900,7 +913,7 @@ if(BUILD_TESTING)
             COMMAND
                 "${PYTHON_EXECUTABLE}" -m unittest discover
                 -s "${CMAKE_CURRENT_SOURCE_DIR}/visualization/tests"
-                -p "test_gateway.py"
+                -p "test_*.py"
         )
 
         add_test(
@@ -932,6 +945,19 @@ if(BUILD_TESTING)
     endif()
 
     if(ENABLE_ZRDDS)
+        add_test(NAME algorithm_simulation_node_help COMMAND algorithm_simulation_node --help)
+        add_test(NAME algorithm_simulation_node_rejects_domain_80
+            COMMAND algorithm_simulation_node --domain-id 80)
+        set_tests_properties(algorithm_simulation_node_rejects_domain_80 PROPERTIES WILL_FAIL TRUE TIMEOUT 10)
+        if(PYTHONINTERP_FOUND)
+            add_test(NAME algorithm_simulation_native_dds
+                COMMAND "${PYTHON_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/visualization/tests/native_algorithm_smoke.py"
+                    --node "$<TARGET_FILE:algorithm_simulation_node>"
+                    --feed "$<TARGET_FILE:visualization_dds_feed>"
+                    --log-dir "${CMAKE_CURRENT_BINARY_DIR}/algorithm-native-evidence")
+            set_tests_properties(algorithm_simulation_native_dds PROPERTIES TIMEOUT 200 RUN_SERIAL TRUE)
+        endif()
         add_test(
             NAME real_uav_avoidance_node_help
             COMMAND real_uav_avoidance_node --help

@@ -1,3 +1,5 @@
+import { AlgorithmSimulationPanel } from "./components/AlgorithmSimulationPanel";
+import { SIM_PLANNERS, SIM_SCENARIOS } from "./data/algorithmSimulation";
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
@@ -64,8 +66,8 @@ export default function App() {
   }, [selectedUavId, snapshot.uavs]);
 
   const displayedFrames = useMemo(
-    () => stream.frames.slice(0, stream.cursor + 1).slice(-120),
-    [stream.cursor, stream.frames],
+    () => stream.frames.slice(0, stream.cursor + 1).slice(snapshot.simulation ? -900 : -120),
+    [stream.cursor, stream.frames, snapshot.simulation],
   );
   const communicationHealth = observedHealth(snapshot, stream.streamState, stream.paused ? 0 : stream.receivedAgeMs);
   const hasData = stream.frames.length > 0;
@@ -96,13 +98,13 @@ export default function App() {
   ) ?? DEMO_PLANNERS[0];
   const rawPlanner = snapshot.uavs.find((uav) => uav.monitoring)?.monitoring
     ?.planner ?? "--";
-  const planner = isDemo ? demoPlanner.label : rawPlanner;
+  const planner = isDemo ? demoPlanner.label : snapshot.simulation ? SIM_PLANNERS[snapshot.simulation.planner] : rawPlanner;
   const minimumSeparation = snapshot.uavs.find(
     (uav) => uav.monitoring?.min_separation_m != null,
   )?.monitoring?.min_separation_m;
 
   return (
-    <main className="dashboard-shell">
+    <main className={`dashboard-shell${stream.sourceSelection === "SIMULATION" ? " has-algorithm-lab" : ""}`}>
       <div className="ambient-grid" aria-hidden="true" />
 
       <header className="topbar">
@@ -168,11 +170,14 @@ export default function App() {
         <p className="source-detail" role="status">{stream.connectionDetail}</p>
         <div className="source-provenance">
           {stream.sourceSelection === "REAL" ? "实机 ROS2 位姿 → UDP 状态桥 → ZRDDS → 网关 → 实测轨迹"
-            : stream.sourceSelection === "SIMULATION" ? "仿真 / 通信样例发布器 → ZRDDS → 网关 → 接收轨迹"
+            : stream.sourceSelection === "SIMULATION" ? "C++ 仿真节点 / 通信样例 → ZRDDS Reader → 网关 → 接收轨迹"
               : stream.sourceSelection === "REPLAY" ? "监控 CSV → 网关 → 历史轨迹" : "本地场景演示 · 无需网关"}
-          {!isDemo && <span>来源由网关启动参数声明 · 只读观测</span>}
+          {!isDemo && <span>来源由网关启动参数声明 · 遥测只读</span>}
         </div>
       </section>
+
+      {stream.sourceSelection === "SIMULATION" && <AlgorithmSimulationPanel key={stream.gatewayUrl}
+        gatewayUrl={stream.gatewayUrl} displayed={snapshot.simulation} paused={stream.paused} onRun={stream.jumpToLatest} />}
 
       {view === "DDS" ? <DdsPanel snapshot={snapshot} frames={displayedFrames}
         streamState={stream.streamState} paused={stream.paused} receivedAgeMs={stream.receivedAgeMs} /> :
@@ -237,7 +242,7 @@ export default function App() {
           <div className="scene-heading">
             <div>
               <p className="eyebrow">3D AIRSPACE SITUATION</p>
-              <h2>{isDemo ? `${scenario.label} · ${planner}` : stream.sourceSelection === "REAL" ? "实机轨迹 · ENU" : "局部空域态势"}</h2>
+              <h2>{isDemo ? `${scenario.label} · ${planner}` : stream.sourceSelection === "REAL" ? "实机轨迹 · ENU" : snapshot.simulation ? `${SIM_SCENARIOS[snapshot.simulation.scenario]} · ${planner}` : "局部空域态势"}</h2>
             </div>
             <div className="scene-tools">
               <span><LocateFixed size={14} /> E 东 / N 北 / U 上</span>
@@ -302,7 +307,7 @@ export default function App() {
             frames={displayedFrames}
             selectedUavId={selectedUavId}
             resetToken={resetToken}
-            viewKey={`${stream.sourceSelection}:${isDemo ? stream.demoScenario : snapshot.source?.session_id ?? "waiting"}`}
+            viewKey={`${stream.sourceSelection}:${isDemo ? stream.demoScenario : snapshot.source?.session_id ?? "waiting"}:${snapshot.simulation?.run_id ?? ""}`}
           />
 
           {!snapshot.uavs.length && <div className="scene-empty">

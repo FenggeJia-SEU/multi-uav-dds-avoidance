@@ -153,3 +153,5 @@ execution and DDS observability are subsequent optimization PRs.
    return to latest to resume. Stop the gateway: preserve the last record.
 6. Native ZRDDS and actual ROS 2 telemetry acceptance must be completed on Windows
    and the aircraft respectively. This PR's Linux tests do not substitute for them.
+
+PR3 的 C++ 原生 DDS 算法实验、无避障对照与完整轨迹回看见 [DdsAlgorithmSimulation.md](DdsAlgorithmSimulation.md)。

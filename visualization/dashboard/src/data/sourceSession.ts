@@ -9,7 +9,7 @@ export const STREAM_LABELS: Record<StreamState, string> = {
   WAITING: "网关已连接 · 等待数据", CONNECTED: "正在接收数据",
   DISCONNECTED: "网关断开 · 自动重连", STALLED: "数据更新超时",
   SOURCE_MISMATCH: "数据源不匹配", SOURCE_FAILED: "上游数据源已停止",
-  REPLAY_ENDED: "CSV 回放已结束",
+  REPLAY_ENDED: "CSV 回放已结束", SIMULATION_ENDED: "仿真已结束 · 保留本轮轨迹",
 };
 
 export function emptySnapshot(selection: SourceSelection): VisualizationSnapshot {
@@ -31,7 +31,9 @@ export function matchesSource(snapshot: VisualizationSnapshot, selection: Source
 export function sourceStreamState(snapshot: VisualizationSnapshot): StreamState {
   switch (snapshot.source?.state) {
     case "FAILED": return "SOURCE_FAILED";
-    case "STOPPED": return snapshot.data_mode === "REPLAY" ? "REPLAY_ENDED" : "SOURCE_FAILED";
+    case "STOPPED": if (snapshot.source.kind === "SIMULATION" && snapshot.simulation
+      && ["COMPLETED", "TIMED_OUT", "STOPPED"].includes(snapshot.simulation.phase)) return "SIMULATION_ENDED";
+      return snapshot.data_mode === "REPLAY" ? "REPLAY_ENDED" : "SOURCE_FAILED";
     case "STALE": return "STALLED";
     case "STARTING": return "WAITING";
     default: return "CONNECTED";
@@ -69,7 +71,7 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
     ? snapshot.source.generation === previous.source?.generation
     : snapshot.timestamp_ms === previous.timestamp_ms);
   const live = reset ? [snapshot] : repeated ? [...state.live.slice(0, -1), snapshot]
-    : appendSnapshot(state.live, snapshot);
+    : appendSnapshot(state.live, snapshot, snapshot.simulation ? 900 : undefined);
   // A paused view owns an immutable bounded copy; eviction cannot advance it.
   return { live, frozen: state.frozen, cursor: state.frozen ? state.cursor : live.length - 1 };
 }
