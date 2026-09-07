@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "multi_uav/core/Types.hpp"
+#include "multi_uav/communication/CommunicationDiagnostics.hpp"
 
 namespace multi_uav
 {
@@ -43,6 +44,8 @@ public:
     void updateCommands(const std::vector<core::AvoidanceCommand>& commands);
     void updateSystemStatuses(const std::vector<core::SystemStatus>& statuses);
 
+    void setCommunicationDiagnostics(const communication::CommunicationDiagnosticsSnapshot& diagnostics);
+
     void setSafetyEnvelope(const SafetyEnvelope& envelope);
 
     std::string toJson(
@@ -60,6 +63,8 @@ private:
     std::map<core::UavId, core::AvoidanceCommand> commands_;
     std::map<std::uint32_t, core::SystemStatus> system_statuses_;
     SafetyEnvelope safety_envelope_;
+    bool has_diagnostics_ = false;
+    communication::CommunicationDiagnosticsSnapshot diagnostics_;
 };
 
 const char* visualizationDataModeName(VisualizationDataMode mode);

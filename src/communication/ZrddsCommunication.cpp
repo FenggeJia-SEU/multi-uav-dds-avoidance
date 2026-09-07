@@ -134,6 +134,38 @@ namespace
 	/**
 	 * @brief Convert milliseconds to DDS Duration_t.
 	 */
+
+    std::int64_t diagnosticDurationMs(const DDS::Duration_t& duration)
+    {
+        if (duration.sec < 0 || duration.sec >= 0x7fffffff || duration.nanosec >= 1000000000)
+            return -1;
+        return static_cast<std::int64_t>(duration.sec) * 1000 + duration.nanosec / 1000000;
+    }
+
+    template<class Qos>
+    multi_uav::communication::EndpointQosProfile diagnosticProfile(const Qos& qos)
+    {
+        multi_uav::communication::EndpointQosProfile profile;
+        profile.reliability = qos.reliability.kind == DDS::RELIABLE_RELIABILITY_QOS
+            ? "RELIABLE" : "BEST_EFFORT";
+        profile.durability = qos.durability.kind == DDS::VOLATILE_DURABILITY_QOS
+            ? "VOLATILE" : "NON_VOLATILE";
+        profile.history = qos.history.kind == DDS::KEEP_LAST_HISTORY_QOS ? "KEEP_LAST" : "KEEP_ALL";
+        profile.history_depth = qos.history.depth;
+        profile.deadline_ms = diagnosticDurationMs(qos.deadline.period);
+        profile.liveliness = qos.liveliness.kind == DDS::AUTOMATIC_LIVELINESS_QOS
+            ? "AUTOMATIC" : "MANUAL";
+        profile.lease_ms = diagnosticDurationMs(qos.liveliness.lease_duration);
+        return profile;
+    }
+
+    multi_uav::communication::EndpointQosProfile diagnosticWriterProfile(const DDS::DataWriterQos& qos)
+    {
+        auto profile = diagnosticProfile(qos);
+        profile.lifespan_ms = diagnosticDurationMs(qos.lifespan.duration);
+        return profile;
+    }
+
 	DDS::Duration_t durationFromMs(int milliseconds)
 	{
 		DDS::Duration_t duration;
@@ -327,6 +359,8 @@ namespace multi_uav
 
 							const ::UavState& dds_state =
 								data_values[i];
+							owner->diagnostics.sample(CommunicationTopic::UAV_STATE,
+								dds_state.timestamp_ms, diagnosticsWallClockMs());
 
 							// 当前节点只接收其他无人机的状态，
                             // 避免 DDS 将本机 Writer 发布的数据回送给本机 Reader。
@@ -475,6 +509,8 @@ namespace multi_uav
 
 							const ::CollisionAlert& dds_alert =
 								data_values[i];
+							owner->diagnostics.sample(CommunicationTopic::COLLISION_ALERT,
+								dds_alert.alert_timestamp_ms, diagnosticsWallClockMs());
 
 							if (dds_alert.self_id == 0 ||
 								dds_alert.peer_id == 0 ||
@@ -665,6 +701,8 @@ namespace multi_uav
 
 							const ::MissionCommand& dds_command =
 								data_values[i];
+							owner->diagnostics.sample(CommunicationTopic::MISSION_COMMAND,
+								dds_command.timestamp_ms, diagnosticsWallClockMs());
 
 							// target_uav_id 为 0 表示广播，
 							// 否则必须明确发送给本机。
@@ -870,6 +908,8 @@ namespace multi_uav
 
 							const ::SystemStatus& dds_status =
 								data_values[i];
+							owner->diagnostics.sample(CommunicationTopic::SYSTEM_STATUS,
+								dds_status.timestamp_ms, diagnosticsWallClockMs());
 
 							if (dds_status.reporter_id == 0)
 							{
@@ -1022,6 +1062,8 @@ namespace multi_uav
 
 							const ::AvoidanceCommand& dds_command =
 								data_values[i];
+							owner->diagnostics.sample(CommunicationTopic::AVOIDANCE_COMMAND,
+								dds_command.timestamp_ms, diagnosticsWallClockMs());
 
 							if (dds_command.uav_id == 0)
 							{
@@ -1099,6 +1141,9 @@ namespace multi_uav
 						sample_infos);
 				}
 			};
+
+			std::uint32_t domain_id = 80;
+			CommunicationDiagnosticsStore diagnostics;
 
 			// Protects DDS entity lifecycle and Writer access.
 			std::mutex lifecycle_mutex;
@@ -1325,6 +1370,9 @@ namespace multi_uav
 					return;
 				}
 
+				diagnostics.deadline(topic_kind, static_cast<std::uint64_t>(total_count_change),
+					diagnosticsWallClockMs());
+
 				std::lock_guard<std::mutex> lock(health_mutex);
 
 				for (auto& status : pending_health_snapshot.deadline_status)
@@ -1406,6 +1454,8 @@ namespace multi_uav
 						addSaturated(status.change_count, transition_count);
 						// The application stamps the observation with its own now_ms.
 						status.last_change_timestamp = 0;
+						diagnostics.liveliness(topic_kind, status.alive, alive_count, not_alive_count,
+							transition_count, diagnosticsWallClockMs());
 						return;
 					}
 				}
@@ -1420,6 +1470,8 @@ namespace multi_uav
 				status.change_count = transition_count;
 				status.last_change_timestamp = 0;
 				pending_health_snapshot.liveliness_status.push_back(status);
+				diagnostics.liveliness(topic_kind, status.alive, alive_count, not_alive_count,
+					transition_count, diagnosticsWallClockMs());
 			}
 
 			/**
@@ -1613,6 +1665,7 @@ namespace multi_uav
 				system_status_reader = nullptr;
 
 				running = false;
+				diagnostics.stop();
 				local_uav_id = 0;
 
 				// 清空 UAV_STATE 接收缓存。
@@ -1680,9 +1733,20 @@ namespace multi_uav
 		};
 
 		ZrddsCommunication::ZrddsCommunication()
-			: impl_(new Impl())
-		{
-		}
+            : ZrddsCommunication(static_cast<std::uint32_t>(kDomainId))
+        {
+        }
+
+        ZrddsCommunication::ZrddsCommunication(std::uint32_t domain_id)
+            : impl_(new Impl())
+        {
+            impl_->domain_id = domain_id;
+        }
+
+        CommunicationDiagnosticsSnapshot ZrddsCommunication::getCommunicationDiagnostics() const
+        {
+            return impl_->diagnostics.snapshot(diagnosticsWallClockMs(), diagnosticsSteadyMs());
+        }
 
 		ZrddsCommunication::~ZrddsCommunication()
 		{
@@ -1708,7 +1772,7 @@ namespace multi_uav
 			core::UavId local_uav_id)
 		{
 			// 0 为无效无人机编号。
-			if (local_uav_id == 0)
+			if (local_uav_id == 0 || impl_->domain_id > 230)
 			{
 				return false;
 			}
@@ -1758,6 +1822,7 @@ namespace multi_uav
 			}
 
 			impl_->local_uav_id = local_uav_id;
+			impl_->diagnostics.reset(impl_->domain_id, local_uav_id, diagnosticsSteadyMs());
 
 			impl_->factory =
 				DDS::DomainParticipantFactory::get_instance();
@@ -1772,7 +1837,7 @@ namespace multi_uav
 			// 1. 创建 DomainParticipant。
 			impl_->participant =
 				impl_->factory->create_participant(
-					kDomainId,
+					static_cast<DDS::DomainId_t>(impl_->domain_id),
 					DDS::DOMAINPARTICIPANT_QOS_DEFAULT,
 					nullptr,
 					DDS::STATUS_MASK_NONE);
@@ -2579,6 +2644,18 @@ namespace multi_uav
 			}
 
 			// 所有通信实体都创建成功。
+			impl_->diagnostics.configure(CommunicationTopic::UAV_STATE,
+				diagnosticProfile(reader_qos), diagnosticWriterProfile(writer_qos));
+			impl_->diagnostics.configure(CommunicationTopic::COLLISION_ALERT,
+				diagnosticProfile(collision_alert_reader_qos), diagnosticWriterProfile(collision_alert_writer_qos));
+			impl_->diagnostics.configure(CommunicationTopic::AVOIDANCE_COMMAND,
+				diagnosticProfile(avoidance_reader_qos), diagnosticWriterProfile(avoidance_writer_qos));
+			impl_->diagnostics.configure(CommunicationTopic::MISSION_COMMAND,
+				diagnosticProfile(mission_command_reader_qos), diagnosticWriterProfile(mission_command_writer_qos));
+			impl_->diagnostics.configure(CommunicationTopic::SYSTEM_STATUS,
+				diagnosticProfile(system_status_reader_qos), diagnosticWriterProfile(system_status_writer_qos));
+			impl_->diagnostics.setReady();
+
 			impl_->running = true;
 
 			// 所有通信实体都创建成功。

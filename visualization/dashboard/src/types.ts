@@ -1,3 +1,5 @@
+import type { DdsDiagnostics } from "./data/ddsDiagnostics";
+
 export type DataMode = "LIVE" | "REPLAY" | "DEMO";
 export type SourceSelection = "DEMO" | "SIMULATION" | "REAL" | "REPLAY";
 export interface SourceMetadata {
@@ -89,6 +91,7 @@ export interface VisualizationSnapshot {
   system_status: SystemStatusSnapshot[];
   safety_envelope: SafetyEnvelopeSnapshot;
   source?: SourceMetadata;
+  dds?: DdsDiagnostics;
 }
 
 export type StreamState = "LOCAL_DEMO" | "CONNECTING" | "WAITING" | "CONNECTED"

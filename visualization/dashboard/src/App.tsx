@@ -17,6 +17,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { AirspaceScene } from "./components/AirspaceScene";
+import { DdsPanel } from "./components/DdsPanel";
 import { MetricChart } from "./components/MetricChart";
 import { useVisualizationStream } from "./data/useVisualizationStream";
 import {
@@ -49,6 +50,7 @@ export default function App() {
   const stream = useVisualizationStream();
   const { snapshot } = stream;
   const [selectedUavId, setSelectedUavId] = useState<number | null>(null);
+  const [view, setView] = useState<"AIRSPACE" | "DDS">("AIRSPACE");
   const [resetToken, setResetToken] = useState(0);
   const [gatewayDraft, setGatewayDraft] = useState(stream.gatewayUrl);
 
@@ -159,15 +161,21 @@ export default function App() {
             onChange={(event) => setGatewayDraft(event.target.value)} />
           <button type="submit">连接 / 重连</button>
         </form>}
+        <div className="view-switch" role="group" aria-label="观测视图">
+          <button type="button" aria-pressed={view === "AIRSPACE"} onClick={() => setView("AIRSPACE")}>空域与轨迹</button>
+          <button type="button" aria-pressed={view === "DDS"} onClick={() => setView("DDS")}><Radio size={15} /> DDS 通信观测</button>
+        </div>
         <p className="source-detail" role="status">{stream.connectionDetail}</p>
         <div className="source-provenance">
           {stream.sourceSelection === "REAL" ? "实机 ROS2 位姿 → UDP 状态桥 → ZRDDS → 网关 → 实测轨迹"
-            : stream.sourceSelection === "SIMULATION" ? "C++ 仿真节点 → ZRDDS → 网关 → 仿真轨迹"
+            : stream.sourceSelection === "SIMULATION" ? "仿真 / 通信样例发布器 → ZRDDS → 网关 → 接收轨迹"
               : stream.sourceSelection === "REPLAY" ? "监控 CSV → 网关 → 历史轨迹" : "本地场景演示 · 无需网关"}
           {!isDemo && <span>来源由网关启动参数声明 · 只读观测</span>}
         </div>
       </section>
 
+      {view === "DDS" ? <DdsPanel snapshot={snapshot} frames={displayedFrames}
+        streamState={stream.streamState} paused={stream.paused} receivedAgeMs={stream.receivedAgeMs} /> :
       <section className="workspace">
         <aside className="panel fleet-panel">
           <div className="panel-heading">
@@ -367,6 +375,7 @@ export default function App() {
               </div>
               {communicationHealthy ? <Radio className="healthy-icon" size={19} /> : <WifiOff className="critical-icon" size={19} />}
             </div>
+            <button type="button" className="dds-open" onClick={() => setView("DDS")}>查看五类 Topic 与 QoS →</button>
             <p className="dds-health-note">监控汇总：{communicationHealth}{stream.paused ? " · 历史帧" : ""}</p>
             <div className="health-grid">
               <div><span>当前算法</span><strong>{planner}</strong></div>
@@ -393,7 +402,7 @@ export default function App() {
             </div>
           </section>
         </aside>
-      </section>
+      </section>}
 
       <footer className="timeline-panel">
         <div className="timeline-state">

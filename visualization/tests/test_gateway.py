@@ -86,6 +86,35 @@ class VisualizationGatewayTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=2.0)
 
+    def test_dds_domain_is_validated_and_forwarded_without_changing_default(self):
+        default = gateway.parse_args(["live", "--feed-executable", "feed"])
+        self.assertEqual(80, default.domain_id)
+        args = gateway.parse_args(["live", "--feed-executable", "feed", "--domain-id", "81"])
+        source = gateway.make_source(args, gateway.SnapshotHub())
+        index = source.command.index("--domain-id")
+        self.assertEqual("81", source.command[index + 1])
+        for domain in ("-1", "231", "1.5"):
+            with self.assertRaises(SystemExit):
+                gateway.parse_args(["live", "--feed-executable", "feed", "--domain-id", domain])
+
+    def test_cached_gateway_frames_preserve_dds_observation_clock_and_counters(self):
+        snapshot = self.make_demo()
+        snapshot["data_mode"] = "LIVE"
+        snapshot["dds"] = {"available": True, "domain_id": 81, "observer_id": 9001,
+                           "observed_at_ms": 1000, "observer_uptime_ms": 100,
+                           "topics": [{"name": "UAV_STATE", "samples_total": 7}],
+                           "events": [{"id": 1, "kind": "DEADLINE_MISSED"}]}
+        hub = gateway.SnapshotHub(source_kind="SIMULATION")
+        with mock.patch.object(gateway.time, "monotonic", return_value=10.0):
+            hub.publish(snapshot)
+        with mock.patch.object(gateway.time, "monotonic", return_value=15.0):
+            result, _ = hub.snapshot()
+        self.assertEqual(snapshot["dds"], result["dds"])
+        self.assertEqual("STALE", result["source"]["state"])
+        self.assertEqual(5000, result["source"]["last_update_age_ms"])
+        result["dds"]["topics"][0]["samples_total"] = 100
+        self.assertEqual(7, hub.snapshot()[0]["dds"]["topics"][0]["samples_total"])
+
     def make_demo(self):
         hub = gateway.SnapshotHub(stale_after_ms=300)
         source = gateway.DemoSource(
