@@ -1,11 +1,12 @@
-// 16:9 响应式大屏主布局与 2D 卡片/指标/告警面板
-import React from 'react';
+// 16:9 响应式大屏主布局与 2D 卡片/指标/告警面板（含 3D 图层强同步控制）
+import React, { useState } from 'react';
 import { DashboardViewModel } from '../models/DashboardVM';
 import { ReplayControls } from './ReplayControls';
 
 interface LayoutProps {
   vm: DashboardViewModel;
-  sceneContainerRef: React.RefObject<HTMLDivElement | null>;
+  sceneContainerRef: (node: HTMLDivElement | null) => void;
+  sceneManagerRef: React.RefObject<any>;
   replayState?: {
     isPlaying: boolean;
     currentIndex: number;
@@ -17,9 +18,55 @@ interface LayoutProps {
   };
 }
 
-export const DashboardLayout: React.FC<LayoutProps> = ({ vm, sceneContainerRef, replayState }) => {
+export const DashboardLayout: React.FC<LayoutProps> = ({
+  vm,
+  sceneContainerRef,
+  sceneManagerRef,
+  replayState,
+}) => {
   const isDemo = vm.dataMode === 'DEMO';
   const isOffline = !vm.isGatewayOnline;
+
+  // 内部维护图层显隐状态
+  const [showTrails, setShowTrails] = useState(true);
+  const [showEnvelopes, setShowEnvelopes] = useState(true);
+  const [showGroundShadows, setShowGroundShadows] = useState(true);
+
+  // 图层显隐触发函数
+  const handleToggleTrails = (checked: boolean) => {
+    setShowTrails(checked);
+    const sm = sceneManagerRef?.current;
+    if (sm && typeof sm.toggleTrails === 'function') {
+      sm.toggleTrails(checked);
+    }
+  };
+
+  const handleToggleEnvelopes = (checked: boolean) => {
+    setShowEnvelopes(checked);
+    const sm = sceneManagerRef?.current;
+    if (sm && typeof sm.toggleEnvelopes === 'function') {
+      sm.toggleEnvelopes(checked);
+    }
+  };
+
+  const handleToggleGroundShadows = (checked: boolean) => {
+    setShowGroundShadows(checked);
+    const sm = sceneManagerRef?.current;
+    if (sm && typeof sm.toggleGroundShadows === 'function') {
+      sm.toggleGroundShadows(checked);
+    }
+  };
+
+  // 默认回放状态支持
+  const activeReplayState = replayState || {
+    isPlaying: true,
+    currentIndex: 0,
+    totalFrames: 100,
+    playbackSpeed: 1.0,
+    onTogglePlay: () => {},
+    onSeek: () => {},
+    onChangeSpeed: () => {},
+  };
 
   return (
     <div style={styles.dashboardContainer}>
@@ -47,8 +94,8 @@ export const DashboardLayout: React.FC<LayoutProps> = ({ vm, sceneContainerRef, 
       <div style={styles.mainContent}>
         {/* 左侧：UAV 实时状态卡片列 */}
         <aside style={styles.leftPanel}>
-          <div style={styles.panelTitle}>无人机实时状态 ({vm.uavs.size})</div>
-          {Array.from(vm.uavs.values()).map((uav) => {
+          <div style={styles.panelTitle}>无人机实时状态 ({vm.uavs?.size || 0})</div>
+          {vm.uavs && Array.from(vm.uavs.values()).map((uav) => {
             const cardBg = uav.isStale ? '#334155' : '#1e293b';
             return (
               <div key={uav.id} style={{ ...styles.uavCard, backgroundColor: cardBg }}>
@@ -65,7 +112,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({ vm, sceneContainerRef, 
                   </span>
                 </div>
                 <div style={styles.cardRow}>
-                  位置: [{uav.position.x.toFixed(1)}, {uav.position.z.toFixed(1)}, {uav.position.y.toFixed(1)}] m
+                  位置: [{uav.position?.x?.toFixed(1) || 0}, {uav.position?.z?.toFixed(1) || 0}, {uav.position?.y?.toFixed(1) || 0}] m
                 </div>
                 <div style={styles.cardRow}>
                   规划器: {uav.planner} | 模式: {uav.missionMode}
@@ -79,8 +126,36 @@ export const DashboardLayout: React.FC<LayoutProps> = ({ vm, sceneContainerRef, 
           })}
         </aside>
 
-        {/* 中央：Three.js 3D 沙盘 + 离线降级遮罩 */}
+        {/* 中央：Three.js 3D 沙盘 + 图层控制 + 离线降级遮罩 */}
         <main style={styles.centerScene} ref={sceneContainerRef}>
+          {/* 3D 图层显隐悬浮控制框 */}
+          <div style={styles.layerControlBox}>
+            <label style={styles.controlLabel}>
+              <input
+                type="checkbox"
+                checked={showTrails}
+                onChange={(e) => handleToggleTrails(e.target.checked)}
+              />
+              历史轨迹
+            </label>
+            <label style={styles.controlLabel}>
+              <input
+                type="checkbox"
+                checked={showEnvelopes}
+                onChange={(e) => handleToggleEnvelopes(e.target.checked)}
+              />
+              安全包络罩
+            </label>
+            <label style={styles.controlLabel}>
+              <input
+                type="checkbox"
+                checked={showGroundShadows}
+                onChange={(e) => handleToggleGroundShadows(e.target.checked)}
+              />
+              地面高程投影
+            </label>
+          </div>
+
           {isOffline && (
             <div style={styles.offlineMask}>
               <div style={styles.offlineBanner}>⚠️ 网关连接断开，三维数据已冻结</div>
@@ -101,15 +176,15 @@ export const DashboardLayout: React.FC<LayoutProps> = ({ vm, sceneContainerRef, 
           </div>
           <div style={styles.metricItem}>
             <div>当前活跃告警数</div>
-            <div style={{ ...styles.metricVal, color: vm.alerts.length > 0 ? '#ef4444' : '#22c55e' }}>
-              {vm.alerts.length}
+            <div style={{ ...styles.metricVal, color: (vm.alerts?.length || 0) > 0 ? '#ef4444' : '#22c55e' }}>
+              {vm.alerts?.length || 0}
             </div>
           </div>
 
           {/* 告警事件日志列表 */}
           <div style={{ ...styles.panelTitle, marginTop: '20px' }}>实时告警事件日志</div>
           <div style={styles.alertList}>
-            {vm.alerts.length === 0 ? (
+            {(!vm.alerts || vm.alerts.length === 0) ? (
               <div style={styles.emptyAlert}>系统运行正常，无活跃告警</div>
             ) : (
               vm.alerts.map((alert, idx) => (
@@ -130,8 +205,8 @@ export const DashboardLayout: React.FC<LayoutProps> = ({ vm, sceneContainerRef, 
 
       {/* 底部：控制与脚部信息 */}
       <footer style={styles.footer}>
-        {vm.dataMode === 'REPLAY' && replayState ? (
-          <ReplayControls {...replayState} />
+        {vm.dataMode === 'REPLAY' ? (
+          <ReplayControls {...activeReplayState} />
         ) : (
           <div style={styles.footerInfo}>
             SCHEMA: {vm.schemaVersion} | TIMESTAMP: {new Date(vm.timestampMs).toLocaleTimeString()}
@@ -174,6 +249,28 @@ const styles: Record<string, React.CSSProperties> = {
     height: '100%',
     position: 'relative',
     overflow: 'hidden',
+    backgroundColor: '#0d1117',
+  },
+  layerControlBox: {
+    position: 'absolute',
+    top: '15px',
+    right: '15px',
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    backdropFilter: 'blur(4px)',
+    border: '1px solid #334155',
+    borderRadius: '6px',
+    padding: '8px 12px',
+    display: 'flex',
+    gap: '15px',
+    zIndex: 5,
+    fontSize: '12px',
+    color: '#f8fafc',
+  },
+  controlLabel: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    cursor: 'pointer',
   },
   offlineMask: {
     position: 'absolute',

@@ -8,6 +8,8 @@ interface UAVObject {
   envelopeMesh: THREE.Mesh;
   trailLine: THREE.Line;
   trailGeometry: THREE.BufferGeometry;
+  groundShadowLine: THREE.Line;
+  groundShadowGeometry: THREE.BufferGeometry;
   historyPositions: THREE.Vector3[];
 }
 
@@ -20,12 +22,22 @@ export class SceneManager {
   private uavObjects: Map<string, UAVObject> = new Map();
   private resizeObserver: ResizeObserver;
 
+  // 🎯 图层分组管理引用
+  private trailsGroup: THREE.Group = new THREE.Group();
+  private envelopesGroup: THREE.Group = new THREE.Group();
+  private groundShadowsGroup: THREE.Group = new THREE.Group();
+
   constructor(container: HTMLDivElement) {
     this.container = container;
 
     // 1. 初始化场景
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0d1117);
+
+    // 将控制图层组统一加进 Scene
+    this.scene.add(this.trailsGroup);
+    this.scene.add(this.envelopesGroup);
+    this.scene.add(this.groundShadowsGroup);
 
     // 2. 获取容器尺寸
     const width = this.container.clientWidth || window.innerWidth;
@@ -92,6 +104,19 @@ export class SceneManager {
     this.renderer.render(this.scene, this.camera);
   };
 
+  // 🎯 供外部 Layout.tsx 调用的图层显隐控制接口
+  public toggleTrails(visible: boolean): void {
+    this.trailsGroup.visible = visible;
+  }
+
+  public toggleEnvelopes(visible: boolean): void {
+    this.envelopesGroup.visible = visible;
+  }
+
+  public toggleGroundShadows(visible: boolean): void {
+    this.groundShadowsGroup.visible = visible;
+  }
+
   // 创建无人机机体模型
   private createUAVModel(colorHex: number): THREE.Group {
     const group = new THREE.Group();
@@ -138,6 +163,18 @@ export class SceneManager {
     return { line, geometry };
   }
 
+  // 创建垂直地面投影高程虚线/垂线
+  private createGroundShadowLine(): { line: THREE.Line; geometry: THREE.BufferGeometry } {
+    const geometry = new THREE.BufferGeometry();
+    const material = new THREE.LineDashedMaterial({
+      color: 0x64748b,
+      dashSize: 0.5,
+      gapSize: 0.3,
+    });
+    const line = new THREE.Line(geometry, material);
+    return { line, geometry };
+  }
+
   public updateScene(vm: DashboardViewModel) {
     const minRadius = vm.safetyEnvelope?.minHorizontalRadius || 1.5;
 
@@ -147,23 +184,29 @@ export class SceneManager {
       const currentPos = new THREE.Vector3(uav.position.x, uav.position.z, uav.position.y);
 
       if (!uavObj) {
-        // 1. 初始化 UAV 实体 Group
+        // 1. 初始化 UAV 实体 Group 并加入 Scene
         const group = this.createUAVModel(statusColor);
         this.scene.add(group);
 
-        // 2. 初始化安全包络罩
+        // 2. 初始化安全包络罩，加到 envelopesGroup 控制组
         const envelopeMesh = this.createEnvelopeMesh(minRadius, statusColor);
-        group.add(envelopeMesh);
+        this.envelopesGroup.add(envelopeMesh);
 
-        // 3. 初始化历史轨迹线
+        // 3. 初始化历史轨迹线，加到 trailsGroup 控制组
         const { line: trailLine, geometry: trailGeometry } = this.createTrailLine(statusColor);
-        this.scene.add(trailLine);
+        this.trailsGroup.add(trailLine);
+
+        // 4. 初始化地面高程投影线，加到 groundShadowsGroup 控制组
+        const { line: groundShadowLine, geometry: groundShadowGeometry } = this.createGroundShadowLine();
+        this.groundShadowsGroup.add(groundShadowLine);
 
         uavObj = {
           group,
           envelopeMesh,
           trailLine,
           trailGeometry,
+          groundShadowLine,
+          groundShadowGeometry,
           historyPositions: [],
         };
 
@@ -180,14 +223,23 @@ export class SceneManager {
         }
       }
 
-      // 更新无人机当前位置
+      // 更新无人机与包络罩位置
       uavObj.group.position.copy(currentPos);
+      uavObj.envelopeMesh.position.copy(currentPos);
+
+      // 更新地面投影线顶点（当前位置到地面 (x, 0, z) 的连线）
+      uavObj.groundShadowGeometry.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute([currentPos.x, currentPos.y, currentPos.z, currentPos.x, 0, currentPos.z], 3)
+      );
+      uavObj.groundShadowGeometry.attributes.position.needsUpdate = true;
+      uavObj.groundShadowLine.computeLineDistances();
 
       // 实时更新包络罩材质颜色
       const envMat = uavObj.envelopeMesh.material as THREE.MeshBasicMaterial;
       envMat.color.setHex(statusColor);
 
-      // --- 关键修正：实时同步更新轨迹线材质颜色 ---
+      // 实时同步更新轨迹线材质颜色
       const trailMat = uavObj.trailLine.material as THREE.LineBasicMaterial;
       trailMat.color.setHex(statusColor);
 
