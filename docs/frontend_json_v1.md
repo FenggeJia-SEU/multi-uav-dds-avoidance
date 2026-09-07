@@ -1,5 +1,14 @@
 # 前端只读可视化数据契约 v1（Frontend JSON Schema v1）
 
+## 文档状态
+
+版本：v1
+
+当前版本描述的是 JsonSnapshotSerializer 当前实际输出。
+
+FrontendSnapshot 内部存在但未序列化字段，
+标记为 "available but not exposed"。
+
 ## 1. 文档目的
 
 本文档定义 Multi-UAV DDS Collision Avoidance System 前端 PR1 的只读可视化数据契约。
@@ -142,36 +151,27 @@ multi_uav::core::AvoidanceCommand
 |avoidance_active|AvoidanceCommand::active|已确认|
 |desired_velocity_enu_mps|AvoidanceCommand::desired_velocity|已确认|
 
-## 7. 未确认字段
+## 7. 字段状态说明
 
-以下字段当前没有确认的数据来源：
+### 7.1 当前已输出字段
 
-|字段|状态|
-|---|---|
-|target_enu_m|UNKNOWN|
-|mission_mode|UNKNOWN|
-|planner|UNKNOWN|
-|minimum_separation_m|UNKNOWN|
-|safety_envelope|待确认|
+由 JsonSnapshotSerializer 输出。
 
-禁止根据算法名称、注释或经验推断字段值。
+### 7.2 后端已有但未输出字段
 
-例如：
-错误：
+|字段|来源|状态|
+|---|---|---|
+|position_enu_m|UAVStatus::state.position|available but not exposed|
+|velocity_enu_mps|UAVStatus::state.velocity|available but not exposed|
+|target_enu_m|UAVStatus::target_position|available but not exposed|
+|planner|UAVStatus::planner|available but not exposed|
+|mode|UAVStatus::mode|available but not exposed|
+|risk_level|UAVStatus::risk_level|available but not exposed|
+|min_separation_m|UAVStatus::min_separation_m|available but not exposed|
 
-```json
-{
-  "planner": "ORCA"
-}
-```
+### 7.3 UNKNOWN 字段
 
-正确：
-
-```json
-{
-  "planner": "UNKNOWN"
-}
-```
+只有没有任何代码来源的字段才标记 UNKNOWN。
 
 ## 8. 数据模式
 
@@ -193,7 +193,6 @@ JSON 必须包含：
 三种模式必须明确区分；
 不允许混合真实数据和演示数据；
 DEMO 数据必须显式标记。
-
 ## 9. 数据过期规则
 
 实时数据必须支持状态年龄判断。
