@@ -1,3 +1,6 @@
+import { PredictionPanel } from "./components/PredictionPanel";
+import { DEFAULT_PREDICTION, predictTrajectory } from "./data/trajectoryPrediction";
+import { validatePredictionHistory } from "./data/predictionValidation";
 import { AlgorithmSimulationPanel } from "./components/AlgorithmSimulationPanel";
 import { SIM_PLANNERS, SIM_SCENARIOS } from "./data/algorithmSimulation";
 import { useEffect, useMemo, useState } from "react";
@@ -18,7 +21,7 @@ import {
   Wifi,
   WifiOff,
 } from "lucide-react";
-import { AirspaceScene } from "./components/AirspaceScene";
+import { AirspaceLegend, AirspaceScene, cpaColor, uavColor } from "./components/AirspaceScene";
 import { DdsPanel } from "./components/DdsPanel";
 import { MetricChart } from "./components/MetricChart";
 import { useVisualizationStream } from "./data/useVisualizationStream";
@@ -52,7 +55,11 @@ export default function App() {
   const stream = useVisualizationStream();
   const { snapshot } = stream;
   const [selectedUavId, setSelectedUavId] = useState<number | null>(null);
-  const [view, setView] = useState<"AIRSPACE" | "DDS">("AIRSPACE");
+  const [view, setView] = useState<"AIRSPACE" | "DDS" | "PREDICTION">("PREDICTION");
+  const [predictionSettings, setPredictionSettings] = useState(DEFAULT_PREDICTION);
+  const [showForecast, setShowForecast] = useState(true);
+  const [showUncertainty, setShowUncertainty] = useState(true);
+  const [selectedPairKey, setSelectedPairKey] = useState<string | null>(null);
   const [resetToken, setResetToken] = useState(0);
   const [gatewayDraft, setGatewayDraft] = useState(stream.gatewayUrl);
 
@@ -69,6 +76,14 @@ export default function App() {
     () => stream.frames.slice(0, stream.cursor + 1).slice(snapshot.simulation ? -900 : -120),
     [stream.cursor, stream.frames, snapshot.simulation],
   );
+  const analysisFrames = useMemo(() => stream.frames.slice(0, stream.cursor + 1), [stream.frames, stream.cursor]);
+  const rawSnapshot = analysisFrames[analysisFrames.length - 1] ?? snapshot;
+  const predictionElapsed = stream.paused || rawSnapshot.data_mode !== "LIVE" ? 0 : stream.receivedAgeMs;
+  const prediction = useMemo(() => predictTrajectory(rawSnapshot, predictionSettings, {
+    elapsedMs: predictionElapsed, historical: stream.paused, streamState: stream.streamState,
+  }), [rawSnapshot, predictionSettings, predictionElapsed, stream.paused, stream.streamState]);
+  const evidence = useMemo(() => validatePredictionHistory(analysisFrames, predictionSettings), [analysisFrames, predictionSettings]);
+  const selectedPair = prediction.pairs.find(pair => pair.key === selectedPairKey) ?? prediction.pairs[0] ?? null;
   const communicationHealth = observedHealth(snapshot, stream.streamState, stream.paused ? 0 : stream.receivedAgeMs);
   const hasData = stream.frames.length > 0;
   const staleCount = snapshot.uavs.filter((uav) => uav.status === "STALE").length;
@@ -165,6 +180,7 @@ export default function App() {
         </form>}
         <div className="view-switch" role="group" aria-label="观测视图">
           <button type="button" aria-pressed={view === "AIRSPACE"} onClick={() => setView("AIRSPACE")}>空域与轨迹</button>
+          <button type="button" aria-pressed={view === "PREDICTION"} onClick={() => setView("PREDICTION")}><Crosshair size={15} /> 预测与预警</button>
           <button type="button" aria-pressed={view === "DDS"} onClick={() => setView("DDS")}><Radio size={15} /> DDS 通信观测</button>
         </div>
         <p className="source-detail" role="status">{stream.connectionDetail}</p>
@@ -181,7 +197,7 @@ export default function App() {
 
       {view === "DDS" ? <DdsPanel snapshot={snapshot} frames={displayedFrames}
         streamState={stream.streamState} paused={stream.paused} receivedAgeMs={stream.receivedAgeMs} /> :
-      <section className="workspace">
+      <section className={`workspace${view === "PREDICTION" ? " prediction-workspace" : ""}`}>
         <aside className="panel fleet-panel">
           <div className="panel-heading">
             <div>
@@ -206,7 +222,7 @@ export default function App() {
                 >
                   <div className="uav-card-top">
                     <div className="uav-identity">
-                      <span className={`uav-color color-${index % 5}`} />
+                      <span className="uav-color" style={{ color: uavColor(index), backgroundColor: uavColor(index) }} />
                       <strong>UAV-{uav.uav_id.toString().padStart(2, "0")}</strong>
                     </div>
                     <span className={`status-pill ${uav.status.toLowerCase()}`}>
@@ -239,6 +255,7 @@ export default function App() {
         </aside>
 
         <section className="scene-panel" aria-label="空域三维态势">
+          <div className="scene-viewport">
           <div className="scene-heading">
             <div>
               <p className="eyebrow">3D AIRSPACE SITUATION</p>
@@ -306,6 +323,9 @@ export default function App() {
             snapshot={snapshot}
             frames={displayedFrames}
             selectedUavId={selectedUavId}
+            prediction={view === "PREDICTION" && showForecast ? prediction : undefined}
+            selectedPair={selectedPair}
+            showUncertainty={showUncertainty}
             resetToken={resetToken}
             viewKey={`${stream.sourceSelection}:${isDemo ? stream.demoScenario : snapshot.source?.session_id ?? "waiting"}:${snapshot.simulation?.run_id ?? ""}`}
           />
@@ -318,6 +338,7 @@ export default function App() {
           {!isDemo && stream.streamState !== "CONNECTED" && snapshot.uavs.length > 0 &&
             <div className="scene-status" role="status">{STREAM_LABELS[stream.streamState]} · {stream.paused ? "正在回看历史帧" : "最后记录"}</div>}
 
+          <div className="scene-annotations">
           <div className="axis-key" aria-label="ENU 坐标轴映射">
             <span className="axis-east">E 东</span>
             <span className="axis-north">N 北</span>
@@ -325,15 +346,27 @@ export default function App() {
             <small>场景映射：X=E · −Z=N · Y=U</small>
           </div>
 
-          <div className="scene-legend">
-            <span><i className="legend-line trajectory" />历史轨迹</span>
-            <span><i className="legend-line velocity" />速度方向</span>
-            <span><i className="legend-line conflict" />冲突关系</span>
+          {view === "PREDICTION" && showForecast && selectedPair && <div className="prediction-overlay"
+            style={{ color: cpaColor(selectedPair.risk), borderColor: cpaColor(selectedPair.risk) }}>
+            <Crosshair size={15} /> CPA · {selectedPair.selfId} ↔ {selectedPair.peerId}
+            <strong>{formatMetric(selectedPair.tcpaS, 2)} s / {formatMetric(selectedPair.dcpaM, 2)} m</strong>
+          </div>}
+
           </div>
           <div className="scene-corners" aria-hidden="true"><i /><i /><i /><i /></div>
+          </div>
+          <AirspaceLegend snapshot={snapshot} selectedUavId={selectedUavId} selectedPair={selectedPair}
+            prediction={view === "PREDICTION" && showForecast ? prediction : undefined} showUncertainty={showUncertainty} />
         </section>
 
-        <aside className="right-rail">
+        <aside className={`right-rail${view === "PREDICTION" ? " prediction-rail" : ""}`}>
+          {view === "PREDICTION" ? <PredictionPanel prediction={prediction} evidence={evidence}
+            settings={predictionSettings} snapshot={rawSnapshot} historical={stream.paused || rawSnapshot.data_mode === "REPLAY"}
+            selectedPair={selectedPair?.key ?? null} selectedUavId={selectedUavId}
+            showForecast={showForecast} showUncertainty={showUncertainty}
+            onSettings={setPredictionSettings} onSelectPair={setSelectedPairKey}
+            onShowForecast={setShowForecast} onShowUncertainty={setShowUncertainty} /> : <>
+
           <section className="panel alerts-panel">
             <div className="panel-heading compact">
               <div>
@@ -406,6 +439,7 @@ export default function App() {
               </strong>
             </div>
           </section>
+          </>}
         </aside>
       </section>}
 
