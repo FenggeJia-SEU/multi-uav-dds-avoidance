@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vector>
+#include "multi_uav/core/FormationCommand.hpp"
 
 #include "multi_uav/core/Types.hpp"
 
@@ -23,6 +24,11 @@ namespace multi_uav
 		class ICommunication
 		{
 		public:
+            // Optional formation lease channel; unsupported implementations return false.
+            // The receiver binds expected_leader_id until stop/start. No broadcast target.
+            virtual bool publishFormationCommand(const core::FormationCommand&) { return false; }
+            virtual bool takeLatestFormationCommand(core::UavId, core::TimestampMs,
+                                                     core::FormationCommand&) { return false; }
 			/**
 			 * @brief ÐéÎö¹¹º¯Êý¡£
 			 *

@@ -1,12 +1,13 @@
 import type { StreamState, VisualizationSnapshot } from "../types";
 
-export const DDS_TOPICS = ["UAV_STATE", "COLLISION_ALERT", "AVOIDANCE_COMMAND", "MISSION_COMMAND", "SYSTEM_STATUS"] as const;
+export const DDS_TOPICS = ["UAV_STATE", "COLLISION_ALERT", "AVOIDANCE_COMMAND", "MISSION_COMMAND", "SYSTEM_STATUS", "FORMATION_COMMAND"] as const;
 export type DdsTopicName = typeof DDS_TOPICS[number];
 export const TOPIC_GUIDE: Record<DdsTopicName, { label: string; purpose: string; key: string }> = {
   UAV_STATE: { label: "飞行状态", purpose: "位置与速度，供邻机感知和冲突预测使用。", key: "uav_id" },
   COLLISION_ALERT: { label: "碰撞告警", purpose: "发布冲突对象、风险和最近接近信息。", key: "self_id + peer_id" },
   AVOIDANCE_COMMAND: { label: "避障指令", purpose: "面向指定无人机的期望速度与避障状态。", key: "uav_id" },
   MISSION_COMMAND: { label: "任务指令", purpose: "任务启动、暂停、恢复等生命周期控制。", key: "target_uav_id" },
+  FORMATION_COMMAND: { label: "编队指令", purpose: "领机向指定跟随机发布队形偏移与有效期。", key: "target_uav_id" },
   SYSTEM_STATUS: { label: "系统状态", purpose: "监控节点发布的健康与运行状态汇总。", key: "reporter_id" },
 };
 export interface EndpointQos {
@@ -92,7 +93,11 @@ export function isDdsDiagnostics(value: unknown): value is DdsDiagnostics {
     || !count(value.observer_id) || (value.available && value.observer_id === 0)
     || !count(value.observed_at_ms) || !count(value.observer_uptime_ms)
     || !Array.isArray(value.topics) || !Array.isArray(value.events)) return false;
-  if (value.topics.length !== (value.available ? 5 : 0) || value.events.length > 64) return false;
+  const topics = value.topics;
+  // Accept previous five-topic recordings and the new six-topic live feed.
+  if ((value.available ? ![5, 6].includes(value.topics.length) : value.topics.length !== 0)
+    || value.events.length > 64) return false;
+  if (value.available && !DDS_TOPICS.slice(0, 5).every(name => topics.some(t => record(t) && t.name === name))) return false;
   if (!value.topics.every(topic) || new Set(value.topics.map(t => t.name)).size !== value.topics.length
     || !value.events.every(event)) return false;
   return value.events.every((e, i, events) => i === 0 || e.id > events[i - 1].id);

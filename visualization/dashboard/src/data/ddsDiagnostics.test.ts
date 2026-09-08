@@ -31,13 +31,16 @@ function render(snapshot: VisualizationSnapshot, streamState: "CONNECTED" | "DIS
 }
 
 describe("DDS diagnostics contract", () => {
-  it("accepts all five real topic projections and legacy frames without DDS", () => {
+  it("accepts all six real topic projections and legacy frames without DDS", () => {
     expect(isDdsDiagnostics(frame().dds)).toBe(true);
+    const legacy = frame(); legacy.dds!.topics.pop();
+    expect(parseSnapshot(JSON.stringify(legacy))).not.toBeNull();
+    expect(render(frame())).toContain("编队指令");
     expect(parseSnapshot(JSON.stringify(frame()))).not.toBeNull();
     expect(parseSnapshot(JSON.stringify(emptySnapshot("REAL")))).not.toBeNull();
   });
   it("rejects missing/duplicate topics and unsupported fabricated QoS event counters", () => {
-    const missing = frame(); missing.dds!.topics.pop();
+    const missing = frame(); missing.dds!.topics.splice(0, 1);
     expect(parseSnapshot(JSON.stringify(missing))).toBeNull();
     const duplicate = frame(); duplicate.dds!.topics[1] = duplicate.dds!.topics[0];
     expect(isDdsDiagnostics(duplicate.dds)).toBe(false);

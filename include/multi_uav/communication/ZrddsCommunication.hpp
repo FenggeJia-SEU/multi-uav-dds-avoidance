@@ -31,6 +31,9 @@ namespace multi_uav
 			public ICommunicationDiagnosticsSource
 		{
 		public:
+            bool publishFormationCommand(const core::FormationCommand& command) override;
+            bool takeLatestFormationCommand(core::UavId expected_leader_id, core::TimestampMs now_ms,
+                                            core::FormationCommand& output) override;
 			ZrddsCommunication();
 
 			explicit ZrddsCommunication(std::uint32_t domain_id);

@@ -1,0 +1,216 @@
+#pragma once
+#include "FormationProcessTransport.hpp"
+#include "multi_uav/communication/ICommunication.hpp"
+#include "multi_uav/communication/CommunicationDiagnostics.hpp"
+#include <memory>
+
+namespace formation_test {
+namespace core = multi_uav::core;
+namespace comm = multi_uav::communication;
+
+enum Operation : std::uint32_t { Start = 1, Stop, PublishFormation, TakeFormation,
+    PublishState, TakeStates, Diagnostics, Exit, ProcessBoundaryExit };
+
+inline void putFormation(Bytes& b, const core::FormationCommand& c) {
+    b.put(c.target_uav_id); b.put(c.leader_uav_id); b.put(c.sequence_number);
+    b.put(c.timestamp_ms); b.put(c.valid_until_ms); b.put(c.active);
+    b.put(c.offset.east_m); b.put(c.offset.north_m); b.put(c.offset.up_m); b.put(c.max_speed_mps);
+}
+inline core::FormationCommand getFormation(Bytes& b) {
+    core::FormationCommand c;
+    c.target_uav_id = b.get<core::UavId>(); c.leader_uav_id = b.get<core::UavId>();
+    c.sequence_number = b.get<std::uint64_t>(); c.timestamp_ms = b.get<core::TimestampMs>();
+    c.valid_until_ms = b.get<core::TimestampMs>(); c.active = b.get<bool>();
+    c.offset.east_m = b.get<double>(); c.offset.north_m = b.get<double>();
+    c.offset.up_m = b.get<double>(); c.max_speed_mps = b.get<double>();
+    return c;
+}
+inline void putState(Bytes& b, const core::UavState& s) {
+    b.put(s.uav_id); b.put(s.timestamp_ms);
+    b.put(s.position.east_m); b.put(s.position.north_m); b.put(s.position.up_m);
+    b.put(s.velocity.east_mps); b.put(s.velocity.north_mps); b.put(s.velocity.up_mps);
+}
+inline core::UavState getState(Bytes& b) {
+    core::UavState s;
+    s.uav_id = b.get<core::UavId>(); s.timestamp_ms = b.get<core::TimestampMs>();
+    s.position.east_m = b.get<double>(); s.position.north_m = b.get<double>();
+    s.position.up_m = b.get<double>(); s.velocity.east_mps = b.get<double>();
+    s.velocity.north_mps = b.get<double>(); s.velocity.up_mps = b.get<double>();
+    return s;
+}
+
+// Only the actual diagnostic fields asserted by this integration test are projected.
+struct FormationDiagnostic {
+    bool found = false;
+    std::uint64_t samples_total = 0;
+    bool qos_configured = false;
+    bool reliable = false;
+    bool volatile_durability = false;
+    int history_depth = 0;
+    std::int64_t lifespan_ms = -1;
+    bool qos_events_supported = false;
+};
+
+inline bool workerMode(int argc, char** argv) {
+    return argc == 5 && std::string(argv[1]) == "--formation-worker";
+}
+inline std::uint32_t workerDomain(char** argv) {
+    const auto domain = std::stoul(argv[2]);
+    require(domain <= 230, "invalid formation worker domain");
+    return static_cast<std::uint32_t>(domain);
+}
+
+// The caller owns one persistent communication object. Stop/start in this loop
+// recreates its DDS entities in the SAME worker process, not a replacement child.
+inline int serveWorker(comm::ICommunication& endpoint, char** argv) {
+    Handle input, output;
+    input.value = parseHandle(argv[3]); output.value = parseHandle(argv[4]);
+    std::cerr << "[FORMATION-WORKER] pid=" << processId()
+              << " domain=" << workerDomain(argv) << " ready" << std::endl;
+    while (true) {
+        std::uint32_t operation = 0;
+        Bytes request = receiveMessage(input.value, operation, 0), reply;
+        switch (operation) {
+        case Start: {
+            const auto id = request.get<core::UavId>(); request.end();
+            reply.put(endpoint.start(id)); break;
+        }
+        case Stop:
+            request.end(); endpoint.stop(); break;
+        case PublishFormation: {
+            const auto c = getFormation(request); request.end();
+            reply.put(endpoint.publishFormationCommand(c)); break;
+        }
+        case TakeFormation: {
+            const auto leader = request.get<core::UavId>();
+            const auto now = request.get<core::TimestampMs>();
+            auto command = getFormation(request); request.end();
+            const bool accepted = endpoint.takeLatestFormationCommand(leader, now, command);
+            reply.put(accepted);
+            // Return output even on failure, so unchanged-output assertions remain real.
+            putFormation(reply, command); break;
+        }
+        case PublishState: {
+            const auto s = getState(request); request.end();
+            reply.put(endpoint.publishState(s)); break;
+        }
+        case TakeStates: {
+            request.end(); const auto states = endpoint.takeReceivedStates();
+            require(states.size() <= 1024, "unexpected formation test state count");
+            reply.put(static_cast<std::uint32_t>(states.size()));
+            for (const auto& state : states) putState(reply, state);
+            break;
+        }
+        case Diagnostics: {
+            request.end();
+            const auto* source = dynamic_cast<const comm::ICommunicationDiagnosticsSource*>(&endpoint);
+            require(source != nullptr, "worker has no native diagnostics source");
+            FormationDiagnostic d;
+            for (const auto& topic : source->getCommunicationDiagnostics().topics) {
+                if (topic.topic != comm::CommunicationTopic::FORMATION_COMMAND) continue;
+                d.found = true; d.samples_total = topic.samples_total;
+                d.qos_configured = topic.qos_configured;
+                d.reliable = topic.reader_qos.reliability == "RELIABLE";
+                d.volatile_durability = topic.reader_qos.durability == "VOLATILE";
+                d.history_depth = topic.reader_qos.history_depth;
+                d.lifespan_ms = topic.writer_qos.lifespan_ms;
+                d.qos_events_supported = topic.qos_events_supported;
+            }
+            reply.put(d.found); reply.put(d.samples_total); reply.put(d.qos_configured);
+            reply.put(d.reliable); reply.put(d.volatile_durability); reply.put(d.history_depth);
+            reply.put(d.lifespan_ms); reply.put(d.qos_events_supported); break;
+        }
+        case Exit:
+            request.end();
+            sendMessage(output.value, operation, reply);
+            // Normal return: the endpoint destructor and SDK shutdown must complete.
+            return 0;
+        case ProcessBoundaryExit:
+            request.end();
+            sendMessage(output.value, operation, reply);
+            // The native Formation integration test has already verified all DDS
+            // behavior at this point. ZRDDS 2.5.0 can race its receive thread with
+            // Participant teardown when several peer processes leave one domain.
+            // End this one-participant worker at the process boundary so the OS
+            // reclaims the vendor runtime without running its faulty teardown path.
+            std::_Exit(0);
+        default: throw std::runtime_error("unknown formation worker operation");
+        }
+        sendMessage(output.value, operation, reply);
+    }
+}
+
+class ProcessCommunication final : public comm::ICommunication {
+    std::string executable_;
+    std::uint32_t domain_;
+    std::unique_ptr<WorkerProcess> worker_;
+    Bytes call(Operation operation, const Bytes& request = Bytes()) const {
+        require(worker_ != nullptr, "formation worker not launched");
+        return worker_->call(operation, request);
+    }
+    bool booleanCall(Operation operation, const Bytes& request) const {
+        auto reply = call(operation, request);
+        const bool result = reply.get<bool>(); reply.end(); return result;
+    }
+public:
+    ProcessCommunication(const std::string& executable, std::uint32_t domain)
+        : executable_(executable), domain_(domain) {}
+    bool start(core::UavId id) override {
+        if (!worker_) {
+            worker_.reset(new WorkerProcess());
+            worker_->launch(executable_, domain_);
+        }
+        Bytes request; request.put(id); return booleanCall(Start, request);
+    }
+    void stop() override { auto reply = call(Stop); reply.end(); }
+    void finish() {
+        auto reply = call(Exit); reply.end();
+        worker_->finish(); worker_.reset();
+    }
+    void requestProcessBoundaryExit() {
+        auto reply = call(ProcessBoundaryExit); reply.end();
+    }
+    void finishProcessBoundaryExit() {
+        worker_->finish(); worker_.reset();
+    }
+    bool publishFormationCommand(const core::FormationCommand& c) override {
+        Bytes request; putFormation(request, c); return booleanCall(PublishFormation, request);
+    }
+    bool takeLatestFormationCommand(core::UavId leader, core::TimestampMs now,
+                                    core::FormationCommand& output) override {
+        Bytes request; request.put(leader); request.put(now); putFormation(request, output);
+        auto reply = call(TakeFormation, request);
+        const bool accepted = reply.get<bool>();
+        output = getFormation(reply); reply.end(); return accepted;
+    }
+    bool publishState(const core::UavState& state) override {
+        Bytes request; putState(request, state); return booleanCall(PublishState, request);
+    }
+    std::vector<core::UavState> takeReceivedStates() override {
+        auto reply = call(TakeStates);
+        const auto count = reply.get<std::uint32_t>();
+        require(count <= 1024, "invalid worker state count");
+        std::vector<core::UavState> result;
+        for (std::uint32_t i = 0; i < count; ++i) result.push_back(getState(reply));
+        reply.end(); return result;
+    }
+    FormationDiagnostic formationDiagnostics() const {
+        auto reply = call(Diagnostics);
+        FormationDiagnostic d;
+        d.found = reply.get<bool>(); d.samples_total = reply.get<std::uint64_t>();
+        d.qos_configured = reply.get<bool>(); d.reliable = reply.get<bool>();
+        d.volatile_durability = reply.get<bool>(); d.history_depth = reply.get<int>();
+        d.lifespan_ms = reply.get<std::int64_t>(); d.qos_events_supported = reply.get<bool>();
+        reply.end(); return d;
+    }
+    // Unsupported test-control operations must fail loudly if the test grows.
+    bool publishCollisionAlert(const core::CollisionAlert&) override { throw std::logic_error("unused collision RPC"); }
+    std::vector<core::CollisionAlert> takeReceivedCollisionAlerts() override { throw std::logic_error("unused collision RPC"); }
+    bool publishMissionCommand(const core::MissionCommand&) override { throw std::logic_error("unused mission RPC"); }
+    bool takeLatestMissionCommand(core::TimestampMs, core::MissionCommand&) override { throw std::logic_error("unused mission RPC"); }
+    bool publishSystemStatus(const core::SystemStatus&) override { throw std::logic_error("unused status RPC"); }
+    std::vector<core::SystemStatus> takeReceivedSystemStatuses() override { throw std::logic_error("unused status RPC"); }
+    bool publishAvoidanceCommand(const core::AvoidanceCommand&) override { throw std::logic_error("unused avoidance RPC"); }
+    bool takeLatestAvoidanceCommand(core::AvoidanceCommand&) override { throw std::logic_error("unused avoidance RPC"); }
+};
+} // namespace formation_test

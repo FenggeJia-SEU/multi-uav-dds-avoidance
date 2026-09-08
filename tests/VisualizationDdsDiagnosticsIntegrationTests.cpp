@@ -38,15 +38,20 @@ int main()
             mission.valid_until_ms = now + 1000; mission.command_type = core::MissionCommandType::PAUSE;
             core::SystemStatus status;
             status.reporter_id = 62001; status.sequence_number = sequence; status.timestamp_ms = now;
+            core::FormationCommand formation;
+            formation.target_uav_id = 62002; formation.leader_uav_id = 62001;
+            formation.sequence_number = sequence; formation.timestamp_ms = now;
+            formation.valid_until_ms = now+1000; formation.active = true;
+            require(publisher.publishFormationCommand(formation), "Formation publication failed");
             require(publisher.publishState(state) && publisher.publishCollisionAlert(alert)
                 && publisher.publishAvoidanceCommand(avoidance) && publisher.publishMissionCommand(mission)
                 && publisher.publishSystemStatus(status), "DDS publication failed");
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             const auto observed = observer.getCommunicationDiagnostics();
-            all_received = observed.available && observed.topics.size() == 5;
+            all_received = observed.available && observed.topics.size() == 6;
             for (const auto& topic : observed.topics) all_received = all_received && topic.samples_total > 0;
         }
-        require(all_received, "observer must receive valid_data for all five topics, including targeted Mission");
+        require(all_received, "observer must receive valid_data for all six topics, including targeted Mission");
         const auto first = observer.getCommunicationDiagnostics();
         const auto second = observer.getCommunicationDiagnostics();
         require(second.topics[3].samples_total >= first.topics[3].samples_total,
@@ -78,7 +83,7 @@ int main()
             "taking application health reset diagnostic history");
         observer.stop();
         require(!observer.getCommunicationDiagnostics().available, "stop must invalidate diagnostic session");
-        std::cout << "DDS diagnostics: five topics, local QoS, non-consuming reads, domain isolation, Deadline passed\n";
+        std::cout << "DDS diagnostics: six topics, local QoS, non-consuming reads, domain isolation, Deadline passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << std::endl;

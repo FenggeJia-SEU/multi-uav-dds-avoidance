@@ -1,0 +1,18 @@
+// One fixed-ENU formation lease per follower; target_uav_id is the DDS key.
+// Published by leader_uav_id. No target=0 broadcast. sequence_number increases
+// per target for the whole publisher session (including disabled commands).
+// Business validity: [timestamp_ms, valid_until_ms), at most 5000 ms.
+// active=false stops following; it does not arm/disarm or change mission state.
+struct FormationCommand
+{
+    unsigned long target_uav_id; //@key
+    unsigned long leader_uav_id;
+    unsigned long long sequence_number;
+    unsigned long long timestamp_ms;
+    unsigned long long valid_until_ms;
+    boolean active;
+    double offset_east_m;
+    double offset_north_m;
+    double offset_up_m;
+    double max_speed_mps;
+};

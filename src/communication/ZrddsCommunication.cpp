@@ -38,6 +38,12 @@
 #include "MissionCommandDataWriter.h"
 #include "MissionCommandDataReader.h"
 
+#include "FormationCommand.h"
+#include "FormationCommandTypeSupport.h"
+#include "FormationCommandDataWriter.h"
+#include "FormationCommandDataReader.h"
+#include "multi_uav/communication/FormationCommandInbox.hpp"
+
 #include "SystemStatus.h"
 #include "SystemStatusTypeSupport.h"
 #include "SystemStatusDataWriter.h"
@@ -1142,6 +1148,46 @@ namespace multi_uav
 				}
 			};
 
+            struct FormationCommandListener : public DDS::DataReaderListener {
+                Impl* owner;
+                explicit FormationCommandListener(Impl* p) : owner(p) {}
+                void on_data_available(DDS::DataReader* reader) override {
+                    std::lock_guard<std::mutex> callback_lock(owner->formation_callback_mutex);
+                    if (owner->formation_stopping) return;
+                    auto* typed = dynamic_cast<::FormationCommandDataReader*>(reader);
+                    if (!typed) return;
+                    ::FormationCommandSeq samples;
+                    DDS::SampleInfoSeq infos;
+                    if (typed->take(samples,infos,LENGTH_UNLIMITED,DDS::ANY_SAMPLE_STATE,
+                        DDS::ANY_VIEW_STATE,DDS::ANY_INSTANCE_STATE) != DDS::RETCODE_OK) return;
+                    {
+                        std::lock_guard<std::mutex> lock(owner->formation_mutex);
+                        for (unsigned int i=0; i<infos.length(); ++i) {
+                            if (!infos[i].valid_data) continue;
+                            const auto& d = samples[i];
+                            owner->diagnostics.sample(CommunicationTopic::FORMATION_COMMAND,
+                                d.timestamp_ms,diagnosticsWallClockMs());
+                            core::FormationCommand c;
+                            c.target_uav_id = d.target_uav_id; c.leader_uav_id = d.leader_uav_id;
+                            c.sequence_number = d.sequence_number; c.timestamp_ms = d.timestamp_ms;
+                            c.valid_until_ms = d.valid_until_ms; c.active = d.active != 0;
+                            c.offset.east_m = d.offset_east_m; c.offset.north_m = d.offset_north_m;
+                            c.offset.up_m = d.offset_up_m; c.max_speed_mps = d.max_speed_mps;
+                            owner->formation_inbox.enqueue(c,owner->local_uav_id);
+                        }
+                    }
+                    typed->return_loan(samples,infos);
+                }
+            };
+            DDS::Topic* formation_topic = nullptr;
+            DDS::DataReader* formation_reader = nullptr;
+            ::FormationCommandDataWriter* formation_writer = nullptr;
+            std::mutex formation_callback_mutex;
+            std::mutex formation_mutex;
+            bool formation_stopping = false;
+            FormationCommandInbox formation_inbox;
+            FormationCommandListener formation_listener;
+
 			std::uint32_t domain_id = 80;
 			CommunicationDiagnosticsStore diagnostics;
 
@@ -1353,7 +1399,8 @@ namespace multi_uav
 			AvoidanceCommandListener avoidance_command_listener;
 
 			Impl()
-				: listener(this),
+				: formation_listener(this),
+                listener(this),
 				collision_alert_listener(this),
 				mission_command_listener(this),
 				system_status_listener(this),
@@ -1485,6 +1532,14 @@ namespace multi_uav
 			 */
 			void cleanup()
 			{
+                {
+                    std::lock_guard<std::mutex> lock(formation_callback_mutex);
+                    formation_stopping = true;
+                }
+                if (formation_reader) {
+                    formation_reader->set_listener(nullptr,DDS::STATUS_MASK_NONE);
+                }
+
 				// 等待正在执行的 UAV_STATE 回调结束，并阻止新的回调读取 Reader。
 				{
 					std::lock_guard<std::mutex> callback_lock(
@@ -1556,6 +1611,17 @@ namespace multi_uav
 					}
 
 					DDS::ReturnCode_t delete_result;
+
+                    // Created last, deleted first: use the same explicit Reader teardown
+                    // as the five existing topics before participant-wide cleanup.
+                    if (subscriber != nullptr && formation_reader != nullptr)
+                    {
+                        delete_result = subscriber->delete_datareader(formation_reader);
+                        if (delete_result == DDS::RETCODE_OK)
+                        {
+                            formation_reader = nullptr;
+                        }
+                    }
 
 					// 按创建顺序的反方向优先删除系统状态 Reader。
 					if (subscriber != nullptr &&
@@ -1633,6 +1699,11 @@ namespace multi_uav
 							participant);
 					}
 				}
+
+                formation_topic = nullptr;
+                formation_reader = nullptr;
+                formation_writer = nullptr;
+                { std::lock_guard<std::mutex> lock(formation_mutex); formation_inbox.reset(); }
 
 				participant = nullptr;
 				topic = nullptr;
@@ -1918,6 +1989,11 @@ namespace multi_uav
 			}
 
 			// 注册 MissionCommand DDS 类型。
+            {
+                std::lock_guard<std::mutex> lock(impl_->formation_callback_mutex);
+                impl_->formation_stopping = false;
+            }
+
 			const DDS::Char* mission_command_type_name =
 				::MissionCommandTypeSupport::get_instance()
 				->get_type_name();
@@ -2654,6 +2730,45 @@ namespace multi_uav
 				diagnosticProfile(mission_command_reader_qos), diagnosticWriterProfile(mission_command_writer_qos));
 			impl_->diagnostics.configure(CommunicationTopic::SYSTEM_STATUS,
 				diagnosticProfile(system_status_reader_qos), diagnosticWriterProfile(system_status_writer_qos));
+            // FORMATION_COMMAND is a renewable lease, not a high-rate flight command.
+            // RELIABLE + VOLATILE avoids replay on late join; business time checks remain mandatory.
+            const DDS::Char* formation_type = ::FormationCommandTypeSupport::get_instance()->get_type_name();
+            if (!formation_type || ::FormationCommandTypeSupport::get_instance()->register_type(
+                impl_->participant,formation_type) != DDS::RETCODE_OK) { impl_->cleanup(); return false; }
+            impl_->formation_topic = impl_->participant->create_topic("FORMATION_COMMAND",formation_type,
+                DDS::TOPIC_QOS_DEFAULT,nullptr,DDS::STATUS_MASK_NONE);
+            if (!impl_->formation_topic) { impl_->cleanup(); return false; }
+            DDS::DataWriterQos formation_writer_qos;
+            DDS::DataReaderQos formation_reader_qos;
+            if (impl_->publisher->get_default_datawriter_qos(formation_writer_qos) != DDS::RETCODE_OK
+                || impl_->subscriber->get_default_datareader_qos(formation_reader_qos) != DDS::RETCODE_OK) {
+                impl_->cleanup(); return false;
+            }
+            formation_writer_qos.reliability.kind = DDS::RELIABLE_RELIABILITY_QOS;
+            formation_reader_qos.reliability.kind = DDS::RELIABLE_RELIABILITY_QOS;
+            formation_writer_qos.durability.kind = DDS::VOLATILE_DURABILITY_QOS;
+            formation_reader_qos.durability.kind = DDS::VOLATILE_DURABILITY_QOS;
+            formation_writer_qos.history.kind = DDS::KEEP_LAST_HISTORY_QOS;
+            formation_reader_qos.history.kind = DDS::KEEP_LAST_HISTORY_QOS;
+            formation_writer_qos.history.depth = 8;
+            formation_reader_qos.history.depth = 8;
+            formation_writer_qos.lifespan.duration = durationFromMs(5000);
+            formation_writer_qos.liveliness.kind = DDS::AUTOMATIC_LIVELINESS_QOS;
+            formation_reader_qos.liveliness.kind = DDS::AUTOMATIC_LIVELINESS_QOS;
+            formation_writer_qos.liveliness.lease_duration = durationFromMs(5000);
+            formation_reader_qos.liveliness.lease_duration = durationFromMs(5000);
+            auto* formation_writer = impl_->publisher->create_datawriter(impl_->formation_topic,
+                formation_writer_qos,nullptr,DDS::STATUS_MASK_NONE);
+            impl_->formation_writer = dynamic_cast<::FormationCommandDataWriter*>(formation_writer);
+            if (!impl_->formation_writer) { impl_->cleanup(); return false; }
+            impl_->formation_reader = impl_->subscriber->create_datareader(impl_->formation_topic,
+                formation_reader_qos,&impl_->formation_listener,DDS::DATA_AVAILABLE_STATUS);
+            if (!dynamic_cast<::FormationCommandDataReader*>(impl_->formation_reader)) {
+                impl_->cleanup(); return false;
+            }
+            impl_->diagnostics.configure(CommunicationTopic::FORMATION_COMMAND,
+                diagnosticProfile(formation_reader_qos),diagnosticWriterProfile(formation_writer_qos));
+
 			impl_->diagnostics.setReady();
 
 			impl_->running = true;
@@ -2952,6 +3067,26 @@ namespace multi_uav
 		/**
  * @brief 通过 ZRDDS 发布任务生命周期控制指令。
  */
+        bool ZrddsCommunication::publishFormationCommand(const core::FormationCommand& c) {
+            std::lock_guard<std::mutex> lock(impl_->lifecycle_mutex);
+            if (!impl_->running || !impl_->formation_writer || c.leader_uav_id != impl_->local_uav_id
+                || !core::validFormationCommand(c)) return false;
+            ::FormationCommand d;
+            d.target_uav_id = c.target_uav_id; d.leader_uav_id = c.leader_uav_id;
+            d.sequence_number = c.sequence_number; d.timestamp_ms = c.timestamp_ms;
+            d.valid_until_ms = c.valid_until_ms; d.active = c.active;
+            d.offset_east_m = c.offset.east_m; d.offset_north_m = c.offset.north_m;
+            d.offset_up_m = c.offset.up_m; d.max_speed_mps = c.max_speed_mps;
+            return impl_->formation_writer->write(d,DDS::HANDLE_NIL_NATIVE) == DDS::RETCODE_OK;
+        }
+        bool ZrddsCommunication::takeLatestFormationCommand(core::UavId leader, core::TimestampMs now,
+                                                           core::FormationCommand& output) {
+            std::lock_guard<std::mutex> lifecycle(impl_->lifecycle_mutex);
+            if (!impl_->running) return false;
+            std::lock_guard<std::mutex> lock(impl_->formation_mutex);
+            return impl_->formation_inbox.take(leader,now,output);
+        }
+
 		bool ZrddsCommunication::publishMissionCommand(
 			const core::MissionCommand& command)
 		{

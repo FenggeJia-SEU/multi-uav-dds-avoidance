@@ -2,6 +2,7 @@
 
 #include <mutex>
 #include <vector>
+#include "multi_uav/communication/FormationCommandInbox.hpp"
 #include <cstdint>
 #include <map>
 #include <utility>
@@ -32,6 +33,9 @@ namespace multi_uav
 			public IMonitoringEventSource
 		{
 		public:
+            bool publishFormationCommand(const core::FormationCommand& command) override;
+            bool takeLatestFormationCommand(core::UavId expected_leader_id, core::TimestampMs now_ms,
+                                            core::FormationCommand& output) override;
 			MockCommunication();
 
 			~MockCommunication() override;
@@ -106,6 +110,7 @@ namespace multi_uav
 				takeObservedAvoidanceCommands() override;
 
 		private:
+            FormationCommandInbox formation_inbox_; // Protected by bus_mutex_.
 			/**
 			 * @brief 将其他节点发布的状态放入本节点接收队列。
 			 */

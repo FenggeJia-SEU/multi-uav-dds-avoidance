@@ -41,6 +41,19 @@ namespace multi_uav
 			stop();
 		}
 
+        bool MockCommunication::publishFormationCommand(const core::FormationCommand& c) {
+            std::lock_guard<std::mutex> lock(bus_mutex_);
+            if (!running_ || c.leader_uav_id != local_uav_id_ || !core::validFormationCommand(c)) return false;
+            for (auto* node : nodes_) if (node && node->running_)
+                node->formation_inbox_.enqueue(c,node->local_uav_id_);
+            return true;
+        }
+        bool MockCommunication::takeLatestFormationCommand(core::UavId leader, core::TimestampMs now,
+                                                           core::FormationCommand& output) {
+            std::lock_guard<std::mutex> lock(bus_mutex_);
+            return running_ && formation_inbox_.take(leader,now,output);
+        }
+
 		bool MockCommunication::start(core::UavId local_uav_id)
 		{
 			// 0 作为无效编号，不允许用于正式无人机节点。
@@ -97,6 +110,7 @@ namespace multi_uav
 			);
 
 			running_ = false;
+            formation_inbox_.reset();
 			local_uav_id_ = 0;
 
 			// 停止后清空尚未处理的接收数据。

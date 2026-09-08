@@ -60,6 +60,14 @@ public:
     core::TimestampMs nowMs() const;
     bool start(core::UavId local_uav_id) override;
     void stop() override;
+    // Formation is passed through; the existing fault knobs cover their named channels only.
+    bool publishFormationCommand(const core::FormationCommand& c) override {
+        return running_ && wrapped_.publishFormationCommand(c);
+    }
+    bool takeLatestFormationCommand(core::UavId leader, core::TimestampMs now,
+                                    core::FormationCommand& out) override {
+        return running_ && wrapped_.takeLatestFormationCommand(leader,now,out);
+    }
     bool publishState(const core::UavState& state) override;
     std::vector<core::UavState> takeReceivedStates() override;
     bool publishCollisionAlert(const core::CollisionAlert& alert) override;
