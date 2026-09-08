@@ -233,6 +233,8 @@ int main(int argc, char** argv)
         store.updateCommands(event_source->takeObservedAvoidanceCommands());
         store.updateSystemStatuses(
             communication.takeReceivedSystemStatuses());
+        store.updateEnvironmentMapFeatures(
+            communication.takeEnvironmentMapFeatures());
 
         store.setCommunicationDiagnostics(communication.getCommunicationDiagnostics());
 

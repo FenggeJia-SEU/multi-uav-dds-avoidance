@@ -5,6 +5,7 @@ import type {
   UavSnapshot,
   VisualizationSnapshot,
 } from "../types";
+import { defaultEnvironmentMaps } from "./environmentMap";
 
 export type DemoScenarioId =
   | "HEAD_ON"
@@ -385,5 +386,6 @@ export function makeDemoSnapshot(
       vertical_m: null,
       source: "NOT_CONFIGURED",
     },
+    environment_maps: defaultEnvironmentMaps(timestampMs),
   };
 }

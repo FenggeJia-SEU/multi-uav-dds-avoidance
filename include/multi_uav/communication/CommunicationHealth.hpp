@@ -17,7 +17,8 @@ enum class CommunicationTopic
         AVOIDANCE_COMMAND,
         MISSION_COMMAND,
         SYSTEM_STATUS,
-        FORMATION_COMMAND
+        FORMATION_COMMAND,
+        ENVIRONMENT_MAP
 };
 
 

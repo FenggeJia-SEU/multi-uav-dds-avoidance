@@ -3,11 +3,13 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "multi_uav/core/Types.hpp"
+#include "multi_uav/core/EnvironmentMap.hpp"
 #include "multi_uav/communication/CommunicationDiagnostics.hpp"
 
 namespace multi_uav
@@ -43,6 +45,8 @@ public:
     void updateAlerts(const std::vector<core::CollisionAlert>& alerts);
     void updateCommands(const std::vector<core::AvoidanceCommand>& commands);
     void updateSystemStatuses(const std::vector<core::SystemStatus>& statuses);
+    void updateEnvironmentMapFeatures(
+        const std::vector<core::EnvironmentMapFeature>& features);
 
     void setCommunicationDiagnostics(const communication::CommunicationDiagnosticsSnapshot& diagnostics);
 
@@ -55,6 +59,16 @@ public:
 
 private:
     using AlertKey = std::pair<core::UavId, core::UavId>;
+    using EnvironmentMapKey = std::pair<core::UavId, std::uint32_t>;
+
+    struct EnvironmentMapState
+    {
+        std::uint32_t revision = 0;
+        std::uint32_t feature_count = 0;
+        core::TimestampMs timestamp_ms = 0;
+        std::set<std::uint32_t> received_feature_ids;
+        std::map<std::uint32_t, core::EnvironmentMapFeature> active_features;
+    };
 
     mutable std::mutex mutex_;
     std::map<core::UavId, core::UavState> states_;
@@ -62,6 +76,7 @@ private:
     std::map<AlertKey, std::uint64_t> alert_sequences_;
     std::map<core::UavId, core::AvoidanceCommand> commands_;
     std::map<std::uint32_t, core::SystemStatus> system_statuses_;
+    std::map<EnvironmentMapKey, EnvironmentMapState> environment_maps_;
     SafetyEnvelope safety_envelope_;
     bool has_diagnostics_ = false;
     communication::CommunicationDiagnosticsSnapshot diagnostics_;

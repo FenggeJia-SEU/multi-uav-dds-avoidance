@@ -68,6 +68,21 @@ int main()
     store.updateSystemStatuses(
         std::vector<core::SystemStatus>{system_status});
 
+    core::EnvironmentMapFeature map_feature;
+    map_feature.source_id = 7001;
+    map_feature.map_id = 1;
+    map_feature.feature_id = 1;
+    map_feature.revision = 2;
+    map_feature.feature_count = 1;
+    map_feature.type = core::EnvironmentFeatureType::ROAD_SEGMENT;
+    map_feature.timestamp_ms = 1100;
+    map_feature.center_east_m = 2.0;
+    map_feature.center_north_m = -1.0;
+    map_feature.length_m = 8.0;
+    map_feature.width_m = 2.0;
+    map_feature.height_m = 0.02;
+    store.updateEnvironmentMapFeatures({map_feature});
+
     const std::string fresh = store.toJson(
         1200,
         visualization::VisualizationDataMode::LIVE,
@@ -87,6 +102,10 @@ int main()
         "active alert is missing");
     require(contains(fresh, "\"health_level\":\"DEGRADED\""),
         "system status is missing");
+    require(contains(fresh, "\"environment_maps\":[{\"source_id\":7001") &&
+            contains(fresh, "\"complete\":true") &&
+            contains(fresh, "\"type\":\"ROAD_SEGMENT\""),
+        "complete environment map is missing");
     require(contains(fresh,
         "\"safety_envelope\":{\"configured\":false,\"horizontal_m\":null"),
         "unconfigured safety envelope must not invent a distance");

@@ -9,7 +9,9 @@ namespace core = multi_uav::core;
 namespace comm = multi_uav::communication;
 
 enum Operation : std::uint32_t { Start = 1, Stop, PublishFormation, TakeFormation,
-    PublishState, TakeStates, Diagnostics, Exit, ProcessBoundaryExit };
+    PublishState, TakeStates, Diagnostics, PublishEnvironmentMap,
+    TakeEnvironmentMap, EnvironmentMapDiagnostics, PublishAvoidance,
+    TakeAvoidance, Exit, ProcessBoundaryExit };
 
 inline void putFormation(Bytes& b, const core::FormationCommand& c) {
     b.put(c.target_uav_id); b.put(c.leader_uav_id); b.put(c.sequence_number);
@@ -39,6 +41,47 @@ inline core::UavState getState(Bytes& b) {
     return s;
 }
 
+inline void putAvoidance(Bytes& bytes, const core::AvoidanceCommand& command) {
+    bytes.put(command.uav_id); bytes.put(command.timestamp_ms); bytes.put(command.active);
+    bytes.put(command.desired_velocity.east_mps);
+    bytes.put(command.desired_velocity.north_mps);
+    bytes.put(command.desired_velocity.up_mps);
+}
+inline core::AvoidanceCommand getAvoidance(Bytes& bytes) {
+    core::AvoidanceCommand command;
+    command.uav_id = bytes.get<core::UavId>();
+    command.timestamp_ms = bytes.get<core::TimestampMs>();
+    command.active = bytes.get<bool>();
+    command.desired_velocity.east_mps = bytes.get<double>();
+    command.desired_velocity.north_mps = bytes.get<double>();
+    command.desired_velocity.up_mps = bytes.get<double>();
+    return command;
+}
+
+inline void putEnvironmentMap(Bytes& bytes, const core::EnvironmentMapFeature& feature) {
+    bytes.put(feature.source_id); bytes.put(feature.map_id); bytes.put(feature.feature_id);
+    bytes.put(feature.revision); bytes.put(feature.feature_count);
+    bytes.put(static_cast<std::uint32_t>(feature.type)); bytes.put(feature.timestamp_ms);
+    bytes.put(feature.active); bytes.put(feature.center_east_m); bytes.put(feature.center_north_m);
+    bytes.put(feature.base_up_m); bytes.put(feature.heading_rad); bytes.put(feature.length_m);
+    bytes.put(feature.width_m); bytes.put(feature.height_m);
+}
+inline core::EnvironmentMapFeature getEnvironmentMap(Bytes& bytes) {
+    core::EnvironmentMapFeature feature;
+    feature.source_id = bytes.get<core::UavId>();
+    feature.map_id = bytes.get<std::uint32_t>();
+    feature.feature_id = bytes.get<std::uint32_t>();
+    feature.revision = bytes.get<std::uint32_t>();
+    feature.feature_count = bytes.get<std::uint32_t>();
+    feature.type = static_cast<core::EnvironmentFeatureType>(bytes.get<std::uint32_t>());
+    feature.timestamp_ms = bytes.get<core::TimestampMs>(); feature.active = bytes.get<bool>();
+    feature.center_east_m = bytes.get<double>(); feature.center_north_m = bytes.get<double>();
+    feature.base_up_m = bytes.get<double>(); feature.heading_rad = bytes.get<double>();
+    feature.length_m = bytes.get<double>(); feature.width_m = bytes.get<double>();
+    feature.height_m = bytes.get<double>();
+    return feature;
+}
+
 // Only the actual diagnostic fields asserted by this integration test are projected.
 struct FormationDiagnostic {
     bool found = false;
@@ -50,6 +93,7 @@ struct FormationDiagnostic {
     std::int64_t lifespan_ms = -1;
     bool qos_events_supported = false;
 };
+using EnvironmentMapDiagnostic = FormationDiagnostic;
 
 inline bool workerMode(int argc, char** argv) {
     return argc == 5 && std::string(argv[1]) == "--formation-worker";
@@ -120,6 +164,48 @@ inline int serveWorker(comm::ICommunication& endpoint, char** argv) {
             reply.put(d.reliable); reply.put(d.volatile_durability); reply.put(d.history_depth);
             reply.put(d.lifespan_ms); reply.put(d.qos_events_supported); break;
         }
+        case PublishEnvironmentMap: {
+            const auto feature = getEnvironmentMap(request); request.end();
+            reply.put(endpoint.publishEnvironmentMapFeature(feature)); break;
+        }
+        case TakeEnvironmentMap: {
+            request.end();
+            const auto features = endpoint.takeEnvironmentMapFeatures();
+            require(features.size() <= core::kMaxEnvironmentMapFeatures,
+                "unexpected environment-map test feature count");
+            reply.put(static_cast<std::uint32_t>(features.size()));
+            for (const auto& feature : features) putEnvironmentMap(reply, feature);
+            break;
+        }
+        case EnvironmentMapDiagnostics: {
+            request.end();
+            const auto* source = dynamic_cast<const comm::ICommunicationDiagnosticsSource*>(&endpoint);
+            require(source != nullptr, "worker has no native diagnostics source");
+            EnvironmentMapDiagnostic d;
+            for (const auto& topic : source->getCommunicationDiagnostics().topics) {
+                if (topic.topic != comm::CommunicationTopic::ENVIRONMENT_MAP) continue;
+                d.found = true; d.samples_total = topic.samples_total;
+                d.qos_configured = topic.qos_configured;
+                d.reliable = topic.reader_qos.reliability == "RELIABLE";
+                d.volatile_durability = topic.reader_qos.durability == "VOLATILE";
+                d.history_depth = topic.reader_qos.history_depth;
+                d.lifespan_ms = topic.writer_qos.lifespan_ms;
+                d.qos_events_supported = topic.qos_events_supported;
+            }
+            reply.put(d.found); reply.put(d.samples_total); reply.put(d.qos_configured);
+            reply.put(d.reliable); reply.put(d.volatile_durability); reply.put(d.history_depth);
+            reply.put(d.lifespan_ms); reply.put(d.qos_events_supported); break;
+        }
+        case PublishAvoidance: {
+            const auto command = getAvoidance(request); request.end();
+            reply.put(endpoint.publishAvoidanceCommand(command)); break;
+        }
+        case TakeAvoidance: {
+            auto command = getAvoidance(request); request.end();
+            const bool accepted = endpoint.takeLatestAvoidanceCommand(command);
+            reply.put(accepted);
+            putAvoidance(reply, command); break;
+        }
         case Exit:
             request.end();
             sendMessage(output.value, operation, reply);
@@ -183,6 +269,22 @@ public:
         const bool accepted = reply.get<bool>();
         output = getFormation(reply); reply.end(); return accepted;
     }
+    bool publishEnvironmentMapFeature(const core::EnvironmentMapFeature& feature) override {
+        Bytes request; putEnvironmentMap(request, feature);
+        return booleanCall(PublishEnvironmentMap, request);
+    }
+    std::vector<core::EnvironmentMapFeature> takeEnvironmentMapFeatures() override {
+        auto reply = call(TakeEnvironmentMap);
+        const auto count = reply.get<std::uint32_t>();
+        require(count <= core::kMaxEnvironmentMapFeatures,
+            "invalid worker environment-map count");
+        std::vector<core::EnvironmentMapFeature> result;
+        result.reserve(count);
+        for (std::uint32_t index = 0; index < count; ++index) {
+            result.push_back(getEnvironmentMap(reply));
+        }
+        reply.end(); return result;
+    }
     bool publishState(const core::UavState& state) override {
         Bytes request; putState(request, state); return booleanCall(PublishState, request);
     }
@@ -203,6 +305,15 @@ public:
         d.lifespan_ms = reply.get<std::int64_t>(); d.qos_events_supported = reply.get<bool>();
         reply.end(); return d;
     }
+    EnvironmentMapDiagnostic environmentMapDiagnostics() const {
+        auto reply = call(EnvironmentMapDiagnostics);
+        EnvironmentMapDiagnostic d;
+        d.found = reply.get<bool>(); d.samples_total = reply.get<std::uint64_t>();
+        d.qos_configured = reply.get<bool>(); d.reliable = reply.get<bool>();
+        d.volatile_durability = reply.get<bool>(); d.history_depth = reply.get<int>();
+        d.lifespan_ms = reply.get<std::int64_t>(); d.qos_events_supported = reply.get<bool>();
+        reply.end(); return d;
+    }
     // Unsupported test-control operations must fail loudly if the test grows.
     bool publishCollisionAlert(const core::CollisionAlert&) override { throw std::logic_error("unused collision RPC"); }
     std::vector<core::CollisionAlert> takeReceivedCollisionAlerts() override { throw std::logic_error("unused collision RPC"); }
@@ -210,7 +321,15 @@ public:
     bool takeLatestMissionCommand(core::TimestampMs, core::MissionCommand&) override { throw std::logic_error("unused mission RPC"); }
     bool publishSystemStatus(const core::SystemStatus&) override { throw std::logic_error("unused status RPC"); }
     std::vector<core::SystemStatus> takeReceivedSystemStatuses() override { throw std::logic_error("unused status RPC"); }
-    bool publishAvoidanceCommand(const core::AvoidanceCommand&) override { throw std::logic_error("unused avoidance RPC"); }
-    bool takeLatestAvoidanceCommand(core::AvoidanceCommand&) override { throw std::logic_error("unused avoidance RPC"); }
+    bool publishAvoidanceCommand(const core::AvoidanceCommand& command) override {
+        Bytes request; putAvoidance(request, command);
+        return booleanCall(PublishAvoidance, request);
+    }
+    bool takeLatestAvoidanceCommand(core::AvoidanceCommand& command) override {
+        Bytes request; putAvoidance(request, command);
+        auto reply = call(TakeAvoidance, request);
+        const bool accepted = reply.get<bool>();
+        command = getAvoidance(reply); reply.end(); return accepted;
+    }
 };
 } // namespace formation_test

@@ -321,6 +321,40 @@ void VisualizationSnapshotStore::updateSystemStatuses(
     }
 }
 
+void VisualizationSnapshotStore::updateEnvironmentMapFeatures(
+    const std::vector<core::EnvironmentMapFeature>& features)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& feature : features)
+    {
+        if (!core::validEnvironmentMapFeature(feature)) continue;
+
+        const EnvironmentMapKey key(feature.source_id, feature.map_id);
+        EnvironmentMapState& state = environment_maps_[key];
+        if (feature.revision < state.revision) continue;
+        if (feature.revision > state.revision)
+        {
+            state = EnvironmentMapState();
+            state.revision = feature.revision;
+            state.feature_count = feature.feature_count;
+            state.timestamp_ms = feature.timestamp_ms;
+        }
+        if (feature.feature_count != state.feature_count ||
+            !state.received_feature_ids.insert(feature.feature_id).second)
+        {
+            continue;
+        }
+        if (feature.active)
+        {
+            state.active_features[feature.feature_id] = feature;
+        }
+        else
+        {
+            state.active_features.erase(feature.feature_id);
+        }
+    }
+}
+
 void VisualizationSnapshotStore::setSafetyEnvelope(
     const SafetyEnvelope& envelope)
 {
@@ -449,6 +483,49 @@ std::string VisualizationSnapshotStore::toJson(
                << ",\"max_compute_time_ms\":";
         writeNumber(output, status.max_compute_time_ms);
         output << '}';
+    }
+
+    output << "],\"environment_maps\":[";
+    first = true;
+    for (const auto& map_entry : environment_maps_)
+    {
+        if (!first) output << ',';
+        first = false;
+        const EnvironmentMapState& map = map_entry.second;
+        output << "{\"source_id\":" << map_entry.first.first
+               << ",\"map_id\":" << map_entry.first.second
+               << ",\"revision\":" << map.revision
+               << ",\"timestamp_ms\":" << map.timestamp_ms
+               << ",\"feature_count\":" << map.feature_count
+               << ",\"received_feature_count\":" << map.received_feature_ids.size()
+               << ",\"complete\":"
+               << (map.received_feature_ids.size() == map.feature_count ? "true" : "false")
+               << ",\"features\":[";
+        bool first_feature = true;
+        for (const auto& feature_entry : map.active_features)
+        {
+            if (!first_feature) output << ',';
+            first_feature = false;
+            const core::EnvironmentMapFeature& feature = feature_entry.second;
+            output << "{\"feature_id\":" << feature.feature_id
+                   << ",\"type\":\"" << core::environmentFeatureTypeName(feature.type) << "\""
+                   << ",\"center_enu_m\":{\"east\":";
+            writeNumber(output, feature.center_east_m);
+            output << ",\"north\":";
+            writeNumber(output, feature.center_north_m);
+            output << ",\"up\":";
+            writeNumber(output, feature.base_up_m);
+            output << "},\"heading_rad\":";
+            writeNumber(output, feature.heading_rad);
+            output << ",\"length_m\":";
+            writeNumber(output, feature.length_m);
+            output << ",\"width_m\":";
+            writeNumber(output, feature.width_m);
+            output << ",\"height_m\":";
+            writeNumber(output, feature.height_m);
+            output << '}';
+        }
+        output << "]}";
     }
 
     output << "],\"safety_envelope\":{\"configured\":"

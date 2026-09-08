@@ -44,6 +44,12 @@
 #include "FormationCommandDataReader.h"
 #include "multi_uav/communication/FormationCommandInbox.hpp"
 
+#include "EnvironmentMap.h"
+#include "EnvironmentMapTypeSupport.h"
+#include "EnvironmentMapDataWriter.h"
+#include "EnvironmentMapDataReader.h"
+#include "multi_uav/communication/EnvironmentMapInbox.hpp"
+
 #include "SystemStatus.h"
 #include "SystemStatusTypeSupport.h"
 #include "SystemStatusDataWriter.h"
@@ -1188,6 +1194,72 @@ namespace multi_uav
             FormationCommandInbox formation_inbox;
             FormationCommandListener formation_listener;
 
+            struct EnvironmentMapListener : public DDS::DataReaderListener
+            {
+                Impl* owner;
+                explicit EnvironmentMapListener(Impl* value) : owner(value) {}
+
+                void on_data_available(DDS::DataReader* reader) override
+                {
+                    std::lock_guard<std::mutex> callback_lock(
+                        owner->environment_map_callback_mutex);
+                    if (owner->environment_map_stopping) return;
+
+                    ::EnvironmentMapDataReader* typed =
+                        dynamic_cast<::EnvironmentMapDataReader*>(reader);
+                    if (typed == nullptr) return;
+
+                    ::EnvironmentMapSeq samples;
+                    DDS::SampleInfoSeq infos;
+                    if (typed->take(samples, infos, LENGTH_UNLIMITED,
+                        DDS::ANY_SAMPLE_STATE, DDS::ANY_VIEW_STATE,
+                        DDS::ANY_INSTANCE_STATE) != DDS::RETCODE_OK)
+                    {
+                        return;
+                    }
+
+                    {
+                        std::lock_guard<std::mutex> lock(owner->environment_map_mutex);
+                        for (unsigned int index = 0; index < infos.length(); ++index)
+                        {
+                            if (!infos[index].valid_data) continue;
+                            const ::EnvironmentMap& sample = samples[index];
+                            owner->diagnostics.sample(CommunicationTopic::ENVIRONMENT_MAP,
+                                sample.timestamp_ms, diagnosticsWallClockMs());
+
+                            core::EnvironmentMapFeature feature;
+                            feature.source_id = sample.source_id;
+                            feature.map_id = sample.map_id;
+                            feature.feature_id = sample.feature_id;
+                            feature.revision = sample.revision;
+                            feature.feature_count = sample.feature_count;
+                            feature.type = static_cast<core::EnvironmentFeatureType>(
+                                sample.feature_type);
+                            feature.timestamp_ms = sample.timestamp_ms;
+                            feature.active = sample.active != 0;
+                            feature.center_east_m = sample.center_east_m;
+                            feature.center_north_m = sample.center_north_m;
+                            feature.base_up_m = sample.base_up_m;
+                            feature.heading_rad = sample.heading_rad;
+                            feature.length_m = sample.length_m;
+                            feature.width_m = sample.width_m;
+                            feature.height_m = sample.height_m;
+                            owner->environment_map_inbox.enqueue(feature);
+                        }
+                    }
+                    typed->return_loan(samples, infos);
+                }
+            };
+
+            DDS::Topic* environment_map_topic = nullptr;
+            DDS::DataReader* environment_map_reader = nullptr;
+            ::EnvironmentMapDataWriter* environment_map_writer = nullptr;
+            std::mutex environment_map_callback_mutex;
+            std::mutex environment_map_mutex;
+            bool environment_map_stopping = false;
+            EnvironmentMapInbox environment_map_inbox;
+            EnvironmentMapListener environment_map_listener;
+
 			std::uint32_t domain_id = 80;
 			CommunicationDiagnosticsStore diagnostics;
 
@@ -1400,6 +1472,7 @@ namespace multi_uav
 
 			Impl()
 				: formation_listener(this),
+                environment_map_listener(this),
                 listener(this),
 				collision_alert_listener(this),
 				mission_command_listener(this),
@@ -1533,6 +1606,14 @@ namespace multi_uav
 			void cleanup()
 			{
                 {
+                        std::lock_guard<std::mutex> lock(environment_map_callback_mutex);
+                        environment_map_stopping = true;
+                    }
+                    if (environment_map_reader != nullptr)
+                    {
+                        environment_map_reader->set_listener(nullptr, DDS::STATUS_MASK_NONE);
+                    }
+                {
                     std::lock_guard<std::mutex> lock(formation_callback_mutex);
                     formation_stopping = true;
                 }
@@ -1611,6 +1692,16 @@ namespace multi_uav
 					}
 
 					DDS::ReturnCode_t delete_result;
+
+                    // ENVIRONMENT_MAP is created last and therefore released first.
+                    if (subscriber != nullptr && environment_map_reader != nullptr)
+                    {
+                        delete_result = subscriber->delete_datareader(environment_map_reader);
+                        if (delete_result == DDS::RETCODE_OK)
+                        {
+                            environment_map_reader = nullptr;
+                        }
+                    }
 
                     // Created last, deleted first: use the same explicit Reader teardown
                     // as the five existing topics before participant-wide cleanup.
@@ -1704,6 +1795,13 @@ namespace multi_uav
                 formation_reader = nullptr;
                 formation_writer = nullptr;
                 { std::lock_guard<std::mutex> lock(formation_mutex); formation_inbox.reset(); }
+                    environment_map_topic = nullptr;
+                    environment_map_reader = nullptr;
+                    environment_map_writer = nullptr;
+                    {
+                        std::lock_guard<std::mutex> lock(environment_map_mutex);
+                        environment_map_inbox.reset();
+                    }
 
 				participant = nullptr;
 				topic = nullptr;
@@ -1884,6 +1982,12 @@ namespace multi_uav
 
 				impl_->system_status_callbacks_stopping = false;
 			}
+
+                {
+                    std::lock_guard<std::mutex> callback_lock(
+                        impl_->environment_map_callback_mutex);
+                    impl_->environment_map_stopping = false;
+                }
 
 			{
 				std::lock_guard<std::mutex> health_lock(
@@ -2766,10 +2870,73 @@ namespace multi_uav
             if (!dynamic_cast<::FormationCommandDataReader*>(impl_->formation_reader)) {
                 impl_->cleanup(); return false;
             }
-            impl_->diagnostics.configure(CommunicationTopic::FORMATION_COMMAND,
-                diagnosticProfile(formation_reader_qos),diagnosticWriterProfile(formation_writer_qos));
+			impl_->diagnostics.configure(CommunicationTopic::FORMATION_COMMAND,
+				diagnosticProfile(formation_reader_qos),diagnosticWriterProfile(formation_writer_qos));
 
-			impl_->diagnostics.setReady();
+                // ENVIRONMENT_MAP carries immutable versioned map features. The
+                // publisher repeats a full revision, so VOLATILE avoids relying
+                // on vendor-specific transient-local lifecycle behavior.
+                const DDS::Char* environment_map_type =
+                    ::EnvironmentMapTypeSupport::get_instance()->get_type_name();
+                if (environment_map_type == nullptr ||
+                    ::EnvironmentMapTypeSupport::get_instance()->register_type(
+                        impl_->participant, environment_map_type) != DDS::RETCODE_OK)
+                {
+                    impl_->cleanup();
+                    return false;
+                }
+                impl_->environment_map_topic = impl_->participant->create_topic(
+                    "ENVIRONMENT_MAP", environment_map_type, DDS::TOPIC_QOS_DEFAULT,
+                    nullptr, DDS::STATUS_MASK_NONE);
+                if (impl_->environment_map_topic == nullptr)
+                {
+                    impl_->cleanup();
+                    return false;
+                }
+
+                DDS::DataWriterQos environment_map_writer_qos;
+                DDS::DataReaderQos environment_map_reader_qos;
+                if (impl_->publisher->get_default_datawriter_qos(
+                        environment_map_writer_qos) != DDS::RETCODE_OK ||
+                    impl_->subscriber->get_default_datareader_qos(
+                        environment_map_reader_qos) != DDS::RETCODE_OK)
+                {
+                    impl_->cleanup();
+                    return false;
+                }
+                environment_map_writer_qos.reliability.kind = DDS::RELIABLE_RELIABILITY_QOS;
+                environment_map_reader_qos.reliability.kind = DDS::RELIABLE_RELIABILITY_QOS;
+                environment_map_writer_qos.durability.kind = DDS::VOLATILE_DURABILITY_QOS;
+                environment_map_reader_qos.durability.kind = DDS::VOLATILE_DURABILITY_QOS;
+                environment_map_writer_qos.history.kind = DDS::KEEP_LAST_HISTORY_QOS;
+                environment_map_reader_qos.history.kind = DDS::KEEP_LAST_HISTORY_QOS;
+                environment_map_writer_qos.history.depth = 1;
+                environment_map_reader_qos.history.depth = 1;
+
+                DDS::DataWriter* environment_map_writer =
+                    impl_->publisher->create_datawriter(impl_->environment_map_topic,
+                        environment_map_writer_qos, nullptr, DDS::STATUS_MASK_NONE);
+                impl_->environment_map_writer =
+                    dynamic_cast<::EnvironmentMapDataWriter*>(environment_map_writer);
+                if (impl_->environment_map_writer == nullptr)
+                {
+                    impl_->cleanup();
+                    return false;
+                }
+                impl_->environment_map_reader = impl_->subscriber->create_datareader(
+                    impl_->environment_map_topic, environment_map_reader_qos,
+                    &impl_->environment_map_listener, DDS::DATA_AVAILABLE_STATUS);
+                if (dynamic_cast<::EnvironmentMapDataReader*>(
+                        impl_->environment_map_reader) == nullptr)
+                {
+                    impl_->cleanup();
+                    return false;
+                }
+                impl_->diagnostics.configure(CommunicationTopic::ENVIRONMENT_MAP,
+                    diagnosticProfile(environment_map_reader_qos),
+                    diagnosticWriterProfile(environment_map_writer_qos));
+
+				impl_->diagnostics.setReady();
 
 			impl_->running = true;
 
@@ -3065,9 +3232,52 @@ namespace multi_uav
 		}
 
 		/**
- * @brief 通过 ZRDDS 发布任务生命周期控制指令。
- */
-        bool ZrddsCommunication::publishFormationCommand(const core::FormationCommand& c) {
+		 * @brief 通过 ZRDDS 发布一个版本化环境地图要素。
+		 */
+		bool ZrddsCommunication::publishEnvironmentMapFeature(
+            const core::EnvironmentMapFeature& feature)
+        {
+            std::lock_guard<std::mutex> lock(impl_->lifecycle_mutex);
+            if (!impl_->running || impl_->environment_map_writer == nullptr ||
+                feature.source_id != impl_->local_uav_id ||
+                !core::validEnvironmentMapFeature(feature))
+            {
+                return false;
+            }
+
+            ::EnvironmentMap sample;
+            sample.source_id = feature.source_id;
+            sample.map_id = feature.map_id;
+            sample.feature_id = feature.feature_id;
+            sample.revision = feature.revision;
+            sample.feature_count = feature.feature_count;
+            sample.feature_type = static_cast<DDS_ULong>(feature.type);
+            sample.timestamp_ms = feature.timestamp_ms;
+            sample.active = feature.active;
+            sample.center_east_m = feature.center_east_m;
+            sample.center_north_m = feature.center_north_m;
+            sample.base_up_m = feature.base_up_m;
+            sample.heading_rad = feature.heading_rad;
+            sample.length_m = feature.length_m;
+            sample.width_m = feature.width_m;
+            sample.height_m = feature.height_m;
+            return impl_->environment_map_writer->write(
+                sample, DDS::HANDLE_NIL_NATIVE) == DDS::RETCODE_OK;
+        }
+
+        std::vector<core::EnvironmentMapFeature>
+            ZrddsCommunication::takeEnvironmentMapFeatures()
+        {
+            std::lock_guard<std::mutex> lifecycle(impl_->lifecycle_mutex);
+            if (!impl_->running)
+            {
+                return {};
+            }
+            std::lock_guard<std::mutex> lock(impl_->environment_map_mutex);
+            return impl_->environment_map_inbox.take();
+        }
+
+		bool ZrddsCommunication::publishFormationCommand(const core::FormationCommand& c) {
             std::lock_guard<std::mutex> lock(impl_->lifecycle_mutex);
             if (!impl_->running || !impl_->formation_writer || c.leader_uav_id != impl_->local_uav_id
                 || !core::validFormationCommand(c)) return false;

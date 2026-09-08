@@ -9,9 +9,9 @@ flight-control output.
 
 ## Components
 
-- `visualization_dds_feed` observes `UAV_STATE`, `COLLISION_ALERT`,
-  `AVOIDANCE_COMMAND`, and `SYSTEM_STATUS` through the existing communication
-  and global monitoring interfaces. It writes one NDJSON snapshot per interval.
+- `visualization_dds_feed` observes state, alert, command, status, formation and
+  `ENVIRONMENT_MAP` data through the existing communication and monitoring
+  interfaces. It writes one NDJSON snapshot per interval.
 - `visualization/gateway.py` uses only the Python standard library. It serves
   HTTP and WebSocket clients and provides `live`, `csv`, and `demo` sources.
 - `multi_uav_visualization` is a DDS-independent keyed snapshot store and JSON
@@ -38,6 +38,7 @@ All snapshots contain these top-level fields:
 | `alerts` | Current active pair alerts; never reconstructed without `peer_id` |
 | `system_status` | Latest status for each `reporter_id` |
 | `safety_envelope` | Runtime configuration or explicit unconfigured values |
+| `environment_maps` | Optional versioned roads, obstacles and inspection regions |
 | `source` | Additive gateway metadata: declared origin, session, source generation/health, age policy |
 
 ENU values are objects with `east`, `north`, and `up` fields. A live UAV is

@@ -28,12 +28,18 @@
   deterministic demo source.
 - A read-only React/TypeScript dashboard renders the gateway stream as a 3D ENU
   airspace view with fleet health, conflict alerts, metrics and local history.
+- A versioned `ENVIRONMENT_MAP` DDS contract publishes an artificial sand-table
+  model with roads, obstacles and inspection regions for the dashboard. Road
+  constrained patrol planning remains a separate follow-up.
 
 Visualization data gateway and browser-facing contract:
 [`docs/visualization/VisualizationGateway.md`](docs/visualization/VisualizationGateway.md).
 
 3D visualization dashboard setup and operator guide:
 [`docs/visualization/VisualizationDashboard.md`](docs/visualization/VisualizationDashboard.md).
+
+Artificial sand-table map contract and publisher:
+[`docs/environment/EnvironmentMap.md`](docs/environment/EnvironmentMap.md).
 
 Real-UAV state bridge protocol and bring-up notes:
 [`docs/real_uav/RealUavUdpStateBridge.md`](docs/real_uav/RealUavUdpStateBridge.md).

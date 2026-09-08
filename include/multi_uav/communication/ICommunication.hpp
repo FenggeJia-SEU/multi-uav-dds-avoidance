@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vector>
+#include "multi_uav/core/EnvironmentMap.hpp"
 #include "multi_uav/core/FormationCommand.hpp"
 
 #include "multi_uav/core/Types.hpp"
@@ -24,6 +25,12 @@ namespace multi_uav
 		class ICommunication
 		{
 		public:
+            // Optional versioned digital-map channel. Each sample is one
+            // feature in ENVIRONMENT_MAP; unsupported transports return false.
+            virtual bool publishEnvironmentMapFeature(
+                const core::EnvironmentMapFeature&) { return false; }
+            virtual std::vector<core::EnvironmentMapFeature>
+                takeEnvironmentMapFeatures() { return {}; }
             // Optional formation lease channel; unsupported implementations return false.
             // The receiver binds expected_leader_id until stop/start. No broadcast target.
             virtual bool publishFormationCommand(const core::FormationCommand&) { return false; }

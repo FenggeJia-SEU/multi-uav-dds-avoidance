@@ -1,6 +1,7 @@
 import type { UavSnapshot } from "../types";
 
 export interface SceneLayers {
+  environment: boolean;
   trails: boolean;
   safety: boolean;
   velocity: boolean;
@@ -8,10 +9,11 @@ export interface SceneLayers {
 }
 
 export const DEFAULT_SCENE_LAYERS: SceneLayers = {
-  trails: true, safety: true, velocity: true, projection: true,
+  environment: true, trails: true, safety: true, velocity: true, projection: true,
 };
 
 export const SCENE_LAYER_OPTIONS: { key: keyof SceneLayers; label: string }[] = [
+  { key: "environment", label: "沙盘数字地图" },
   { key: "trails", label: "历史轨迹" },
   { key: "safety", label: "安全圆柱" },
   { key: "velocity", label: "速度与运动方向" },

@@ -89,6 +89,70 @@ def safety_envelope(horizontal_m=None, vertical_m=None, source="NOT_CONFIGURED")
     }
 
 
+def default_environment_maps(timestamp_ms):
+    """Return the same deterministic artificial map as the C++ publisher."""
+    half_pi = math.pi / 2.0
+    specifications = (
+        (1, "ROAD_SEGMENT", 0.0, 0.0, 0.0, 24.0, 3.0, 0.02),
+        (2, "ROAD_SEGMENT", -7.0, 0.0, half_pi, 14.0, 2.6, 0.02),
+        (3, "ROAD_SEGMENT", 7.0, 0.0, half_pi, 14.0, 2.6, 0.02),
+        (4, "ROAD_SEGMENT", 0.0, 5.0, 0.0, 16.5, 2.4, 0.02),
+        (5, "ROAD_SEGMENT", 0.0, -5.0, 0.0, 16.5, 2.4, 0.02),
+        (6, "OBSTACLE", -3.6, 2.6, 0.18, 2.8, 2.0, 1.4),
+        (7, "OBSTACLE", 3.4, 2.7, -0.12, 2.4, 2.2, 1.8),
+        (8, "OBSTACLE", -3.2, -2.7, -0.22, 2.2, 1.7, 1.2),
+        (9, "OBSTACLE", 3.8, -2.6, 0.26, 2.8, 1.8, 1.6),
+        (10, "INSPECTION_REGION", -7.0, 5.0, 0.0, 4.4, 2.0, 0.03),
+        (11, "INSPECTION_REGION", 7.0, -5.0, 0.0, 4.4, 2.0, 0.03),
+        (12, "INSPECTION_REGION", 7.0, 5.0, 0.0, 3.8, 1.8, 0.03),
+    )
+    features = [{
+        "feature_id": feature_id,
+        "type": feature_type,
+        "center_enu_m": {"east": east, "north": north, "up": 0.0},
+        "heading_rad": heading,
+        "length_m": length,
+        "width_m": width,
+        "height_m": height,
+    } for feature_id, feature_type, east, north, heading, length, width, height
+        in specifications]
+    return [{
+        "source_id": 7001,
+        "map_id": 1,
+        "revision": 1,
+        "timestamp_ms": timestamp_ms,
+        "feature_count": len(features),
+        "received_feature_count": len(features),
+        "complete": True,
+        "features": features,
+    }]
+
+
+def _validate_environment_maps(maps):
+    if not isinstance(maps, list):
+        raise ValueError("environment_maps must be an array")
+    for map_item in maps:
+        if not isinstance(map_item, dict) or not isinstance(map_item.get("features"), list):
+            raise ValueError("invalid environment map")
+        expected = _integer(map_item.get("feature_count"), "map feature_count")
+        received = _integer(map_item.get("received_feature_count"), "map received_feature_count")
+        if expected <= 0 or expected > 256 or received < 0 or received > expected:
+            raise ValueError("invalid environment map feature counts")
+        if map_item.get("complete") is not (received == expected):
+            raise ValueError("environment map completeness mismatch")
+        if len(map_item["features"]) > received:
+            raise ValueError("environment map has excess features")
+        feature_ids = set()
+        for feature in map_item["features"]:
+            if not isinstance(feature, dict) or feature.get("type") not in (
+                    "ROAD_SEGMENT", "OBSTACLE", "INSPECTION_REGION"):
+                raise ValueError("invalid environment map feature")
+            feature_id = _integer(feature.get("feature_id"), "map feature_id")
+            if feature_id <= 0 or feature_id in feature_ids:
+                raise ValueError("invalid or duplicate environment map feature_id")
+            feature_ids.add(feature_id)
+
+
 def validate_snapshot(snapshot):
     if not isinstance(snapshot, dict):
         raise ValueError("snapshot must be a JSON object")
@@ -109,6 +173,8 @@ def validate_snapshot(snapshot):
     envelope = snapshot["safety_envelope"]
     if not isinstance(envelope, dict) or "configured" not in envelope:
         raise ValueError("invalid safety_envelope")
+    if "environment_maps" in snapshot:
+        _validate_environment_maps(snapshot["environment_maps"])
 
 
 def refresh_live_staleness(snapshot, current_ms, stale_after_ms):
@@ -325,6 +391,7 @@ class DemoSource(SourceThread):
                 "max_compute_time_ms": 0.0,
             }],
             "safety_envelope": copy.deepcopy(self.envelope),
+            "environment_maps": default_environment_maps(timestamp),
         }
 
     def run(self):

@@ -83,6 +83,29 @@ export interface SafetyEnvelopeSnapshot {
   source: string;
 }
 
+export type EnvironmentFeatureType = "ROAD_SEGMENT" | "OBSTACLE" | "INSPECTION_REGION";
+
+export interface EnvironmentMapFeatureSnapshot {
+  feature_id: number;
+  type: EnvironmentFeatureType;
+  center_enu_m: EnuVector;
+  heading_rad: number;
+  length_m: number;
+  width_m: number;
+  height_m: number;
+}
+
+export interface EnvironmentMapSnapshot {
+  source_id: number;
+  map_id: number;
+  revision: number;
+  timestamp_ms: number;
+  feature_count: number;
+  received_feature_count: number;
+  complete: boolean;
+  features: EnvironmentMapFeatureSnapshot[];
+}
+
 export interface VisualizationSnapshot {
   schema_version: "1.0";
   timestamp_ms: number;
@@ -91,6 +114,7 @@ export interface VisualizationSnapshot {
   alerts: AlertSnapshot[];
   system_status: SystemStatusSnapshot[];
   safety_envelope: SafetyEnvelopeSnapshot;
+  environment_maps?: EnvironmentMapSnapshot[];
   source?: SourceMetadata;
   dds?: DdsDiagnostics;
   simulation?: SimulationMetadata;
