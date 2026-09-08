@@ -20,7 +20,9 @@ def trial(node, feed, scenario, planner, logs, watchdog=False):
             if kind == "controller":
                 if value.get("phase") == "FAILED": raise AssertionError("formation controller FAILED")
                 f = value.get("formation")
-                assert f and f.get("version") == 1, "formation metadata missing"
+                assert f and f.get("version") == 2, "formation-fusion metadata missing"
+                assert f.get("control_source") == "MEASURED_LEADER" and f.get("leader_uav_id") == 64001
+                assert [s["role"] for s in f["slots"]] == ["LEADER","FOLLOWER","FOLLOWER"]
                 assert [s["uav_id"] for s in f["slots"]] == [64001,64002,64003]
                 shapes.add(f["shape"]); states.add(f["tracking_state"])
                 if not watchdog and value.get("phase") in ("COMPLETED", "TIMED_OUT"):
@@ -72,7 +74,7 @@ def main():
     node, feed = args.node.resolve(), args.feed.resolve()
     probe = subprocess.run([str(node),"--describe"], check=True, stdout=subprocess.PIPE, universal_newlines=True, timeout=10)
     capability = json.loads(probe.stdout)
-    assert capability.get("transport") == "ZRDDS" and capability.get("formation_version") == 1, "rebuild native PR5 node"
+    assert capability.get("transport") == "ZRDDS" and capability.get("formation_version") == 2, "rebuild native formation-fusion node"
     trials = [("orca",False)] if args.scenario == "formation-switch" else [("none",False),("orca",False),("none",True)]
     directory = args.log_dir / (time.strftime("%Y%m%d-%H%M%S")+"-"+args.scenario)
     results = []

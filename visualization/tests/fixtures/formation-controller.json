@@ -3,7 +3,7 @@
   "timestamp_ms": 137600,
   "scenario": "formation-recovery",
   "planner": "orca",
-  "config_id": "pr5-v1:formation-recovery:60000",
+  "config_id": "formation-fusion-v2:formation-recovery:60000",
   "phase": "COMPLETED",
   "duration_ms": 60000,
   "step_ms": 100,
@@ -83,7 +83,9 @@
     }
   ],
   "formation": {
-    "version": 1,
+    "version": 2,
+    "control_source": "MEASURED_LEADER",
+    "leader_uav_id": 64001,
     "script_time_ms": 35000,
     "shape": "TRIANGLE",
     "transitioning": false,
@@ -98,6 +100,10 @@
     "slots": [
       {
         "uav_id": 64001,
+        "role": "LEADER",
+        "fusion_state": "STABLE",
+        "command_available": true,
+        "avoidance_intervention": false,
         "target_enu_m": {
           "east": 14,
           "north": 0,
@@ -107,6 +113,10 @@
       },
       {
         "uav_id": 64002,
+        "role": "FOLLOWER",
+        "fusion_state": "STABLE",
+        "command_available": true,
+        "avoidance_intervention": false,
         "target_enu_m": {
           "east": 9,
           "north": 5,
@@ -116,6 +126,10 @@
       },
       {
         "uav_id": 64003,
+        "role": "FOLLOWER",
+        "fusion_state": "STABLE",
+        "command_available": true,
+        "avoidance_intervention": false,
         "target_enu_m": {
           "east": 9,
           "north": -5,

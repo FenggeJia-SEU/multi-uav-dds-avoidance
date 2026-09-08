@@ -56,6 +56,7 @@ int main() {
             }
             for (const std::string planner : {"none","orca"}) {
                 Run r(scenario,planner); bool line=false,column=false,avoiding=false,recovering=false;
+                bool fused_avoiding=false,fused_recovering=false,measured_leader=false;
                 core::TimestampMs now=100000;
                 for(;now<=162000;now+=100) {
                     r.tick(now);
@@ -64,15 +65,24 @@ int main() {
                     column=column || json.find("\"shape\":\"COLUMN\"")!=std::string::npos;
                     avoiding=avoiding || json.find("\"tracking_state\":\"AVOIDING\"")!=std::string::npos;
                     recovering=recovering || json.find("\"tracking_state\":\"RECOVERING\"")!=std::string::npos;
+                    fused_avoiding=fused_avoiding || json.find("\"fusion_state\":\"AVOIDING\"")!=std::string::npos;
+                    fused_recovering=fused_recovering || json.find("\"fusion_state\":\"RECOVERING\"")!=std::string::npos;
+                    measured_leader=measured_leader || (json.find("\"version\":2")!=std::string::npos
+                        && json.find("\"control_source\":\"MEASURED_LEADER\"")!=std::string::npos
+                        && json.find("\"role\":\"LEADER\"")!=std::string::npos
+                        && json.find("\"role\":\"FOLLOWER\"")!=std::string::npos);
                     if (r.controller->phase()=="COMPLETED" || r.controller->phase()=="TIMED_OUT") break;
                 }
                 const auto m=r.controller->metrics();
                 check(r.controller->phase()=="COMPLETED" && m.reached_uavs==av.size(),"formation did not finish");
                 check(m.commands_published>0 && m.incomplete_state_ticks==0,"formation command/data path");
+                check(measured_leader,"measured-leader fusion metadata missing");
                 if (scenario=="formation-switch") check(line && column && m.collision_pairs==0,"switch stages or spacing");
                 else if(planner=="none") check(m.collision_pairs>0 && m.minimum_separation_m<1,"no-avoidance contrast missing");
                 else {
-                    check(m.collision_pairs==0 && avoiding && recovering,"avoid/recover stages missing");
+                    check(m.collision_pairs==0 && avoiding && recovering
+                        && fused_avoiding && fused_recovering,
+                        "formation/avoidance fusion stages missing");
                     check(r.controller->metadataJson(now).find("\"recovery_count\":1")!=std::string::npos,"recovery not confirmed");
                 }
                 const auto final=sim::formationReference(scenario,35000);

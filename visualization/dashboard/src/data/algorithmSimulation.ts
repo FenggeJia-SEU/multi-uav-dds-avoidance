@@ -73,7 +73,7 @@ export function simulationApiUrl(gatewayUrl: string): string {
 export function comparableResults(results: SimulationMetadata[], scenario: SimScenario, fault: SimFault = "none"): SimulationMetadata[] {
   return results.filter(r => r.config_id === simulationConfigId(scenario, fault)).slice().reverse();
 }
-export function simulationConfigId(scenario: SimScenario, fault: SimFault = "none"): string { return `${isFormationScenario(scenario) ? "pr5-v1" : "pr3-v1"}:${scenario}:60000${fault === "none" ? "" : `:pr6-v1:${fault}`}`; }
+export function simulationConfigId(scenario: SimScenario, fault: SimFault = "none"): string { return `${isFormationScenario(scenario) ? "formation-fusion-v2" : "pr3-v1"}:${scenario}:60000${fault === "none" ? "" : `:pr6-v1:${fault}`}`; }
 export async function requestSimulation(url: string, signal: AbortSignal, command?: { action: "start"; scenario: SimScenario; planner: SimPlanner; fault?: SimFault } | { action: "stop" }): Promise<SimulationStatus> {
   const response = await fetch(url, { signal, cache: "no-store", ...(command ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command) } : {}) });
   if (response.status === 404 || response.status === 405) throw new Error("当前网关是只读模式。请按 PR3 文档启动 gateway.py algorithm，再连接此网关。");

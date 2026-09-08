@@ -64,6 +64,10 @@ class SimulationControlTests(unittest.TestCase):
                            ("slots", []), ("reference_enu_m", {"east": 0, "north": float("inf"), "up": 5})):
             corrupt = formation_metadata(); corrupt["formation"][key] = value
             with self.assertRaises(ValueError): sim.validate_metadata(corrupt, "formation-recovery", "orca")
+        for key, value in (("role", "LEADER"), ("fusion_state", "SWITCHING"),
+                           ("command_available", 1), ("avoidance_intervention", "false")):
+            corrupt = formation_metadata(); corrupt["formation"]["slots"][1][key] = value
+            with self.assertRaises(ValueError): sim.validate_metadata(corrupt, "formation-recovery", "orca")
         for patch in ({"formation": None}, {"config_id": "pr3-v1:formation-recovery:60000"}, {"vehicles": item["vehicles"][:3]}):
             with self.assertRaises(ValueError): sim.validate_metadata(dict(item, **patch), "formation-recovery", "orca")
         ordinary = metadata(); ordinary["formation"] = item["formation"]

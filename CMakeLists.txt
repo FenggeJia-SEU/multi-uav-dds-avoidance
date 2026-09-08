@@ -56,7 +56,8 @@ target_link_libraries(
 
 # Reusable, transport-neutral measured-leader formation guidance.
 add_library(multi_uav_formation STATIC
-    src/formation/FormationController.cpp src/formation/FormationFollower.cpp)
+    src/formation/FormationController.cpp
+    src/formation/FormationFollower.cpp)
 target_include_directories(multi_uav_formation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_executable(formation_controller_demo examples/formation_controller_demo.cpp
     src/communication/MockCommunication.cpp)
@@ -142,6 +143,15 @@ target_include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+# Formation/avoidance composition is isolated so the PR1 controller and native
+# FormationCommand transport targets retain their original link surface.
+add_library(multi_uav_formation_fusion STATIC
+    src/formation/FormationAvoidanceCoordinator.cpp)
+target_include_directories(multi_uav_formation_fusion PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(multi_uav_formation_fusion PUBLIC
+    multi_uav_formation multi_uav_avoidance multi_uav_detection)
+
 target_link_libraries(
     multi_uav_application
     PUBLIC
@@ -213,6 +223,7 @@ target_link_libraries(
     multi_uav_simulation
     PUBLIC
     multi_uav_application
+    multi_uav_formation_fusion
 )
 
 # Portable, deterministic check of the same controller used by the DDS demo.
@@ -905,6 +916,11 @@ if(BUILD_TESTING)
     add_executable(formation_controller_tests tests/FormationControllerTests.cpp)
     target_link_libraries(formation_controller_tests PRIVATE multi_uav_formation)
     add_test(NAME formation_controller_tests COMMAND formation_controller_tests)
+    add_executable(formation_avoidance_coordinator_tests
+        tests/FormationAvoidanceCoordinatorTests.cpp)
+    target_link_libraries(formation_avoidance_coordinator_tests PRIVATE multi_uav_formation_fusion)
+    add_test(NAME formation_avoidance_coordinator_tests
+        COMMAND formation_avoidance_coordinator_tests)
     add_test(NAME formation_controller_closed_loop_tests COMMAND formation_controller_demo)
     add_executable(formation_communication_mock_tests tests/FormationCommunicationTests.cpp
         src/communication/MockCommunication.cpp)

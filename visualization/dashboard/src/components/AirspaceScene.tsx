@@ -69,7 +69,7 @@ export function AirspaceLegend({ snapshot, prediction, selectedUavId, selectedPa
       {forecastExample && <LegendItem symbol="forecast" color={forecastColor}>预测虚线{forecastExample.uavId !== example?.uav_id && `（UAV-${forecastExample.uavId}）`}</LegendItem>}
       {cpa && <LegendItem symbol="cpa" color={cpaColor(cpa.risk)}>CPA 点与连线</LegendItem>}
       {spheres.length > 0 && <LegendItem symbol="sphere" color={color}>预测误差球</LegendItem>}
-      {formation && <><LegendItem symbol="reference" color="#f0f6ff">虚拟参考点</LegendItem><LegendItem symbol="slot" color="#f0f6ff">期望队位方框</LegendItem><LegendItem symbol="trail" color="#f0f6ff">期望队形</LegendItem><LegendItem symbol="offset" color={formationColor}>队位误差连线{formationExample?.uav_id !== example?.uav_id && `（UAV-${formationExample?.uav_id}）`}</LegendItem></>}
+      {formation && <><LegendItem symbol="reference" color="#f0f6ff">领机实测参考</LegendItem><LegendItem symbol="slot" color="#f0f6ff">期望队位方框</LegendItem><LegendItem symbol="trail" color="#f0f6ff">期望队形</LegendItem><LegendItem symbol="offset" color={formationColor}>队位误差连线{formationExample?.uav_id !== example?.uav_id && `（UAV-${formationExample?.uav_id}）`}</LegendItem></>}
     </div>
     {spheres.length > 0 && <p className="legend-explanation">UAV-{vehicle!.uavId} 的线框球对应 {spheres.map(p => `+${p.seconds} s`).join(" / ")}；球心为预测位置，半径为该时刻的误差假设。</p>}
   </div>;

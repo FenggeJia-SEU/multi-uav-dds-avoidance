@@ -33,7 +33,7 @@ def scenario_ids(scenario):
 
 
 def config_id(scenario, fault="none"):
-    base = ("pr5-v1:" if scenario in FORMATION_SCENARIOS else "pr3-v1:") + scenario + ":60000"
+    base = ("formation-fusion-v2:" if scenario in FORMATION_SCENARIOS else "pr3-v1:") + scenario + ":60000"
     return base if fault == "none" else base + ":pr6-v1:" + fault
 
 
@@ -43,8 +43,10 @@ def fault_metadata(profile):
 
 
 def validate_formation(f):
-    if not isinstance(f, dict) or f.get("version") != 1:
+    if not isinstance(f, dict) or f.get("version") != 2:
         raise ValueError("formation metadata missing or unsupported")
+    if f.get("control_source") != "MEASURED_LEADER" or f.get("leader_uav_id") != 64001:
+        raise ValueError("invalid formation control source")
     if (f.get("shape") not in ("TRIANGLE", "LINE", "COLUMN") or
             f.get("tracking_state") not in ("WAITING", "HOLDING", "TRACKING", "STABLE", "SWITCHING", "AVOIDING", "RECOVERING")):
         raise ValueError("invalid formation state")
@@ -69,6 +71,11 @@ def validate_formation(f):
     for i, slot in enumerate(slots):
         if not isinstance(slot, dict) or slot.get("uav_id") != 64001+i or not vector(slot.get("target_enu_m")):
             raise ValueError("invalid formation member/target")
+        if (slot.get("role") != ("LEADER" if i == 0 else "FOLLOWER") or
+                slot.get("fusion_state") not in ("HOLDING", "TRACKING", "AVOIDING", "RECOVERING", "STABLE") or
+                not isinstance(slot.get("command_available"), bool) or
+                not isinstance(slot.get("avoidance_intervention"), bool)):
+            raise ValueError("invalid formation fusion member")
         error = slot.get("error_m")
         if "error_m" not in slot or (f["available"] and (not finite_number(error) or error < 0)) or (not f["available"] and error is not None):
             raise ValueError("invalid formation member error")
@@ -158,7 +165,7 @@ class AlgorithmSimulationSource(threading.Thread):
                 raise ValueError("algorithm_simulation_node with native ZRDDS is required")
         except (subprocess.SubprocessError, ValueError) as error:
             raise ValueError("native simulation capability check failed: {}".format(error))
-        self.formation_supported = capability.get("formation_version") == 1
+        self.formation_supported = capability.get("formation_version") == 2
         self.fault_supported = capability.get("fault_version") == 1
         self._fault = "none"
         self.simulation_control = self
@@ -192,7 +199,7 @@ class AlgorithmSimulationSource(threading.Thread):
             return {"protocol": PROTOCOL, "transport": "ZRDDS", "domain_id": DOMAIN,
                     "phase": self._phase, "current": copy.deepcopy(self._current),
                     "results": copy.deepcopy(self._results), "error": self._error,
-                    "formation_version": 1 if self.formation_supported else 0,
+                    "formation_version": 2 if self.formation_supported else 0,
                     "fault_version": 1 if self.fault_supported else 0,
                     "scenarios": list(SCENARIOS if self.formation_supported else SCENARIOS[:-2]), "planners": list(PLANNERS)}
 
@@ -209,7 +216,7 @@ class AlgorithmSimulationSource(threading.Thread):
             if request["scenario"] not in SCENARIOS or request["planner"] not in PLANNERS:
                 raise ValueError("unsupported scenario or planner")
             if request["scenario"] in FORMATION_SCENARIOS and not self.formation_supported:
-                raise ValueError("rebuild algorithm_simulation_node with PR5 formation support")
+                raise ValueError("rebuild algorithm_simulation_node with formation-fusion v2 support")
         elif action != "stop" or set(request) != {"action"}:
             raise ValueError("unsupported simulation action")
         if not self._operation.acquire(False):
