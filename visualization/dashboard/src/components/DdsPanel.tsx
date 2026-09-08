@@ -46,27 +46,27 @@ export function DdsPanel({ snapshot, frames, streamState, paused, receivedAgeMs 
   const liveLabel = { LIVE: "正在观测", HISTORY: "历史帧", STALE: "观测已过期", UNAVAILABLE: "尚无 DDS 实测" }[observation];
   return <section className="dds-workspace" aria-label="DDS 通信观测">
     <div className="dds-intro">
-      <div><p className="eyebrow">DATA DISTRIBUTION SERVICE</p><h2>DDS 通信观测</h2><p>从五类 Topic 看数据如何流动，从 QoS 看何时需要关注。</p></div>
+      <div><p className="eyebrow">DATA DISTRIBUTION SERVICE</p><h2>DDS 通信观测</h2><p>从六类 Topic 看数据如何流动，从 QoS 看何时需要关注。</p></div>
       <span className={`dds-observation ${observation.toLowerCase()}`} role="status"><Radio size={16} />{liveLabel}</span>
     </div>
     {observation === "UNAVAILABLE" && <div className="dds-notice">
       <strong>{snapshot.data_mode === "DEMO" ? "本地演示未连接 DDS" : snapshot.data_mode === "REPLAY" ? "CSV 回放未记录 DDS 诊断" : "等待带 DDS 诊断的网关快照"}</strong>
-      <p>下方仍可查看五类 Topic 的职责。运行新版 DDS feed 后会显示实际接收数据；无实机时可使用独立域 81 的通信样例，再选择“DDS 仿真”。</p>
+      <p>下方仍可查看六类 Topic 的职责。运行新版 DDS feed 后会显示实际接收数据；无实机时可使用独立域 81 的通信样例，再选择“DDS 仿真”。</p>
     </div>}
     {observation === "STALE" && <div className="dds-notice"><strong>显示最后一次观测；当前接收速率与存活状态未知。</strong><p>网关连接正常也不代表 DDS 发布端健康。请检查 feed 进程与数据来源。</p></div>}
     <div className="dds-path" aria-label="DDS 观测数据路径">
-      <div><Database size={19} /><span>发布节点<strong>五类 DDS Topic</strong></span></div><ArrowRight size={18} aria-hidden="true" />
+      <div><Database size={19} /><span>发布节点<strong>六类 DDS Topic</strong></span></div><ArrowRight size={18} aria-hidden="true" />
       <div><Radio size={19} /><span>DDS Reader 观测点<strong>{dds ? `Domain ${dds.domain_id} · Observer ${dds.observer_id}` : "等待观测点"}</strong></span></div><ArrowRight size={18} aria-hidden="true" />
       <div><Activity size={19} /><span>只读网关与面板<strong>{dds ? `观测时间 ${formatClock(dds.observed_at_ms)}` : "未采集运行数据"}</strong></span></div>
     </div>
     <div className="dds-summary">
-      <div><span>已收到数据的 Topic</span><strong>{observedTopics ?? "—"}<small> / 5</small></strong></div>
+      <div><span>已收到数据的 Topic</span><strong>{observedTopics ?? "—"}<small> / {dds?.topics.length ?? DDS_TOPICS.length}</small></strong></div>
       <div><span>Reader 有效样本累计</span><strong>{counter(receivedTotal)}</strong></div>
       <div><span>Deadline 未满足累计</span><strong>{counter(deadlineTotal)}<small> / 2 类 Topic</small></strong></div>
       <div><span>事件保留</span><strong>{dds ? dds.events.length : "—"}<small> / 最近 64 条</small></strong></div>
     </div>
     <section className="panel dds-topics">
-      <div className="panel-heading compact"><div><p className="eyebrow">TOPIC EXPLORER</p><h2>五类主题 · 点击查看 QoS</h2></div><small>频率取约 2 秒窗口</small></div>
+      <div className="panel-heading compact"><div><p className="eyebrow">TOPIC EXPLORER</p><h2>六类主题 · 点击查看 QoS</h2></div><small>频率取约 2 秒窗口</small></div>
       <div className="dds-table-scroll"><table className="topic-table">
         <thead><tr><th scope="col">Topic / 职责</th><th scope="col">接收状态</th><th scope="col">样本累计</th><th scope="col">接收速率</th><th scope="col">距上次接收</th><th scope="col">Deadline 累计</th><th scope="col">Liveliness 回调状态</th></tr></thead>
         <tbody>{DDS_TOPICS.map(name => {

@@ -54,6 +54,14 @@ target_link_libraries(
     multi_uav_application
 )
 
+# Reusable, transport-neutral measured-leader formation guidance.
+add_library(multi_uav_formation STATIC
+    src/formation/FormationController.cpp src/formation/FormationFollower.cpp)
+target_include_directories(multi_uav_formation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_executable(formation_controller_demo examples/formation_controller_demo.cpp
+    src/communication/MockCommunication.cpp)
+target_link_libraries(formation_controller_demo PRIVATE multi_uav_formation)
+
 # Pure avoidance algorithm library. It has no DDS/ZRDDS dependency.
 add_library(
     multi_uav_avoidance
@@ -370,6 +378,8 @@ if(ENABLE_ZRDDS)
         dds/generated/MissionCommandTypeSupport.cpp
         dds/generated/SystemStatus.cpp
         dds/generated/SystemStatusTypeSupport.cpp
+        dds/generated/FormationCommand.cpp
+        dds/generated/FormationCommandTypeSupport.cpp
     )
 
     # The currently installed package is Windows x64 with VS2015 libraries.
@@ -512,7 +522,7 @@ if(ENABLE_ZRDDS)
     configure_zrdds_license(multi_uav_dds)
 
     # Read-only DDS-to-NDJSON feed consumed by visualization/gateway.py.
-    # It projects four payload topics plus diagnostics for all five DDS topics.
+    # It projects four payload topics plus diagnostics for all six DDS topics.
     add_executable(
         visualization_dds_feed
         apps/visualization_dds_feed.cpp
@@ -527,6 +537,8 @@ if(ENABLE_ZRDDS)
         dds/generated/MissionCommandTypeSupport.cpp
         dds/generated/SystemStatus.cpp
         dds/generated/SystemStatusTypeSupport.cpp
+        dds/generated/FormationCommand.cpp
+        dds/generated/FormationCommandTypeSupport.cpp
     )
 
     target_include_directories(
@@ -620,6 +632,8 @@ if(ENABLE_ZRDDS)
         dds/generated/MissionCommandTypeSupport.cpp
         dds/generated/SystemStatus.cpp
         dds/generated/SystemStatusTypeSupport.cpp
+        dds/generated/FormationCommand.cpp
+        dds/generated/FormationCommandTypeSupport.cpp
     )
 
     target_include_directories(
@@ -685,6 +699,8 @@ if(ENABLE_ZRDDS)
         dds/generated/MissionCommandTypeSupport.cpp
         dds/generated/SystemStatus.cpp
         dds/generated/SystemStatusTypeSupport.cpp
+        dds/generated/FormationCommand.cpp
+        dds/generated/FormationCommandTypeSupport.cpp
     )
 
     target_include_directories(
@@ -753,6 +769,8 @@ if(ENABLE_ZRDDS)
         dds/generated/MissionCommandTypeSupport.cpp
         dds/generated/SystemStatus.cpp
         dds/generated/SystemStatusTypeSupport.cpp
+        dds/generated/FormationCommand.cpp
+        dds/generated/FormationCommandTypeSupport.cpp
     )
 
     target_include_directories(
@@ -818,6 +836,8 @@ if(ENABLE_ZRDDS)
             dds/generated/MissionCommandTypeSupport.cpp
             dds/generated/SystemStatus.cpp
             dds/generated/SystemStatusTypeSupport.cpp
+            dds/generated/FormationCommand.cpp
+            dds/generated/FormationCommandTypeSupport.cpp
         )
 
         target_include_directories(
@@ -882,6 +902,30 @@ include(CTest)
 
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
+    add_executable(formation_controller_tests tests/FormationControllerTests.cpp)
+    target_link_libraries(formation_controller_tests PRIVATE multi_uav_formation)
+    add_test(NAME formation_controller_tests COMMAND formation_controller_tests)
+    add_test(NAME formation_controller_closed_loop_tests COMMAND formation_controller_demo)
+    add_executable(formation_communication_mock_tests tests/FormationCommunicationTests.cpp
+        src/communication/MockCommunication.cpp)
+    target_link_libraries(formation_communication_mock_tests PRIVATE multi_uav_formation Threads::Threads)
+    add_test(NAME formation_communication_mock_tests COMMAND formation_communication_mock_tests)
+    add_executable(formation_process_transport_tests tests/FormationProcessTransportTests.cpp
+        src/communication/MockCommunication.cpp)
+    target_link_libraries(formation_process_transport_tests PRIVATE multi_uav_formation Threads::Threads)
+    add_test(NAME formation_process_transport_tests COMMAND formation_process_transport_tests)
+    set_tests_properties(formation_process_transport_tests PROPERTIES TIMEOUT 45)
+    if(ENABLE_ZRDDS)
+        add_visualization_dds_tool(formation_communication_zrdds_integration_tests
+            tests/FormationCommunicationTests.cpp)
+        target_compile_definitions(formation_communication_zrdds_integration_tests PRIVATE FORMATION_USE_ZRDDS)
+        target_link_libraries(formation_communication_zrdds_integration_tests PRIVATE multi_uav_formation Threads::Threads)
+        add_test(NAME formation_communication_zrdds_integration_tests COMMAND formation_communication_zrdds_integration_tests)
+        set_tests_properties(formation_communication_zrdds_integration_tests PROPERTIES
+            WORKING_DIRECTORY "$<TARGET_FILE_DIR:formation_communication_zrdds_integration_tests>"
+            TIMEOUT 45 RUN_SERIAL TRUE)
+    endif()
+
 
     add_executable(algorithm_simulation_tests tests/AlgorithmSimulationTests.cpp
         src/communication/MockCommunication.cpp)
@@ -2347,6 +2391,8 @@ if(BUILD_TESTING)
             dds/generated/MissionCommandTypeSupport.cpp
             dds/generated/SystemStatus.cpp
             dds/generated/SystemStatusTypeSupport.cpp
+            dds/generated/FormationCommand.cpp
+            dds/generated/FormationCommandTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2394,6 +2440,8 @@ if(BUILD_TESTING)
             dds/generated/MissionCommandTypeSupport.cpp
             dds/generated/SystemStatus.cpp
             dds/generated/SystemStatusTypeSupport.cpp
+            dds/generated/FormationCommand.cpp
+            dds/generated/FormationCommandTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2442,6 +2490,8 @@ if(BUILD_TESTING)
             dds/generated/MissionCommandTypeSupport.cpp
             dds/generated/SystemStatus.cpp
             dds/generated/SystemStatusTypeSupport.cpp
+            dds/generated/FormationCommand.cpp
+            dds/generated/FormationCommandTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2494,6 +2544,8 @@ if(BUILD_TESTING)
             dds/generated/MissionCommandTypeSupport.cpp
             dds/generated/SystemStatus.cpp
             dds/generated/SystemStatusTypeSupport.cpp
+            dds/generated/FormationCommand.cpp
+            dds/generated/FormationCommandTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2544,6 +2596,8 @@ if(BUILD_TESTING)
             dds/generated/MissionCommandTypeSupport.cpp
             dds/generated/SystemStatus.cpp
             dds/generated/SystemStatusTypeSupport.cpp
+            dds/generated/FormationCommand.cpp
+            dds/generated/FormationCommandTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2594,6 +2648,8 @@ if(BUILD_TESTING)
             dds/generated/MissionCommandTypeSupport.cpp
             dds/generated/SystemStatus.cpp
             dds/generated/SystemStatusTypeSupport.cpp
+            dds/generated/FormationCommand.cpp
+            dds/generated/FormationCommandTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2658,6 +2714,8 @@ if(BUILD_TESTING)
                 dds/generated/MissionCommandTypeSupport.cpp
                 dds/generated/SystemStatus.cpp
                 dds/generated/SystemStatusTypeSupport.cpp
+                dds/generated/FormationCommand.cpp
+                dds/generated/FormationCommandTypeSupport.cpp
             )
 
             target_include_directories(

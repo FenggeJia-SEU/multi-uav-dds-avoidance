@@ -16,7 +16,8 @@ enum class CommunicationTopic
         COLLISION_ALERT,
         AVOIDANCE_COMMAND,
         MISSION_COMMAND,
-        SYSTEM_STATUS
+        SYSTEM_STATUS,
+        FORMATION_COMMAND
 };
 
 
