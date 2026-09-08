@@ -29,7 +29,7 @@ std::uint64_t number(const std::string& text) {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string(argv[1]) == "--describe") {
-            std::cout << "{\"protocol\":\"algorithm-simulation/1\",\"transport\":\"ZRDDS\",\"domains\":[84,85],\"formation_version\":1,\"fault_version\":1}\n";
+            std::cout << "{\"protocol\":\"algorithm-simulation/1\",\"transport\":\"ZRDDS\",\"domains\":[84,85],\"formation_version\":2,\"fault_version\":1}\n";
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--help") {

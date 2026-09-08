@@ -2,13 +2,14 @@
 
 ## 本 PR 的交付边界
 
-现有 `FormationGuidance` / `formation-switch` / `formation-recovery` 演示使用虚拟参考点。
+在本 PR 合并时，`FormationGuidance` / `formation-switch` / `formation-recovery` 演示使用虚拟参考点；后续 PR2 已升级该演示，见下文状态说明。
 新增模块位于 `multi_uav::formation`，使用指定领机发布的实际 `UAV_STATE` 计算跟随机目标。
 两套入口名称分开，原有仿真、避障参数、实机控制入口和任务生命周期保持原行为。
 
 本 PR 提供控制器、编队命令 Topic、Mock/ZRDDS 收发、独立三机闭环仿真、诊断兼容。
-不将编队期望速度直接接入现有实机输出，也不宣称新增控制器已完成避障融合。
-PR2 应把 `preferred_velocity` 接到现有避障输入，由避障与安全策略决定最终执行速度。
+后续编队 PR2 已新增 `FormationAvoidanceCoordinator`，并在 DDS 软件仿真中把
+`preferred_velocity` 接到现有避障输入，由避障与安全策略决定最终执行速度；详见
+`docs/visualization/DdsFormationSimulation.md`。
 `FormationControlResult::tracking()` 为 false 时，调用方应采用 HOLD，不能继续使用旧期望速度。
 MISSION 的 PAUSE/ABORT/RETURN_HOME 等优先级应由 PR2 的应用编排统一处理。
 
@@ -75,7 +76,7 @@ MISSION 的 PAUSE/ABORT/RETURN_HOME 等优先级应由 PR2 的应用编排统一
 建议每 500 ms 续租一次，业务有效期 1500 ms；演示及测试采用更短/不同周期验证边界。
 当前新增 Topic 只上报实际有效样本计数和本地 QoS，未新增 Deadline/Liveliness 业务回调。
 前端显示第六类 Topic；兼容旧五类 Topic 快照和录制。无编队发布端时样本数为 0 是正常现象。
-现有 UI 中的虚拟参考编队场景不会自动变为这个新控制器的演示。
+当前 UI 的编队场景已在后续 PR2 升级为测量领机 + 避障融合 v2；本节保留 PR1 的 Topic 边界说明。
 
 `ICommunication` 提供默认返回 false 的可选扩展，已有测试替身无需伪造编队能力。
 Mock/ZRDDS 实现完整收发。`FaultInjectingCommunication` 对新 Topic 透传，现有故障旋钮只影响其命名通道。

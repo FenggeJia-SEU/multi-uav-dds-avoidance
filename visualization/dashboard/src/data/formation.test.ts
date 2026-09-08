@@ -25,12 +25,18 @@ describe("native formation metadata and observation", () => {
     expect(metadata().formation?.slots).toHaveLength(3);
   });
   it("rejects nonfinite errors, forged members, malformed flags and unsupported versions", () => {
-    for (const patch of [{ rms_error_m: NaN }, { max_error_m: Infinity }, { script_time_ms: 35001 }, { version: 2 },
-      { available: 1 }, { shape: "toString" }, { sample_count: 1 }, { recovery_count: 0.5 }, { slots: [] }]) {
+    for (const patch of [{ rms_error_m: NaN }, { max_error_m: Infinity }, { script_time_ms: 35001 }, { version: 1 },
+      { control_source: "VIRTUAL_REFERENCE" }, { leader_uav_id: 64002 }, { available: 1 }, { shape: "toString" },
+      { sample_count: 1 }, { recovery_count: 0.5 }, { slots: [] }]) {
       expect(isFormationMetadata({ ...fixture.formation, ...patch })).toBe(false);
     }
     const f = structuredClone(fixture.formation); f.slots[1].uav_id = 64004;
     expect(isFormationMetadata(f)).toBe(false);
+    for (const patch of [{ role: "LEADER" }, { fusion_state: "SWITCHING" },
+      { command_available: 1 }, { avoidance_intervention: "false" }]) {
+      const invalid = structuredClone(fixture.formation); Object.assign(invalid.slots[1], patch);
+      expect(isFormationMetadata(invalid)).toBe(false);
+    }
   });
   it("requires null instantaneous errors while the controller is waiting for data", () => {
     const f = { ...structuredClone(fixture.formation), available: false, rms_error_m: null, max_error_m: null,
@@ -39,14 +45,14 @@ describe("native formation metadata and observation", () => {
     f.slots[0].error_m = 0; expect(isFormationMetadata(f)).toBe(false);
   });
   it("rejects wrong configuration, missing members and formation disguised as real telemetry", () => {
-    expect(isSimulationMetadata({ ...metadata(), config_id: "pr3-v1:formation-recovery:60000" })).toBe(false);
+    expect(isSimulationMetadata({ ...metadata(), config_id: "pr5-v1:formation-recovery:60000" })).toBe(false);
     const m = metadata(); m.vehicles.pop(); expect(isSimulationMetadata(m)).toBe(false);
     const real = frame(); real.source!.kind = "REAL";
     expect(isVisualizationSnapshot(real)).toBe(false); expect(formationView(real,"CONNECTED",false,0)).toBeNull();
     expect(isSimulationMetadata({ ...metadata(), formation: undefined })).toBe(false);
   });
   it("compares only the same formation script and version", () => {
-    const current = metadata(); const other = { ...metadata(), config_id: "pr5-v1:formation-switch:60000" };
+    const current = metadata(); const other = { ...metadata(), config_id: "formation-fusion-v2:formation-switch:60000" };
     expect(comparableResults([other,current],"formation-recovery")).toEqual([current]);
   });
   it("shows healthy data and withholds errors after the 300 ms state-age boundary", () => {

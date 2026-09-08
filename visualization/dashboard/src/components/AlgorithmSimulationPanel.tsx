@@ -56,7 +56,7 @@ export function AlgorithmSimulationPanel({ gatewayUrl, displayed, paused, onRun 
   const comparisons = faultComparison(status?.results ?? [], scenario, planner);
   const unsupportedFault = fault !== "none" && status?.fault_version !== 1;
   const formation = isFormationScenario(scenario);
-  const unsupportedFormation = formation && status?.formation_version !== 1;
+  const unsupportedFormation = formation && status?.formation_version !== 2;
   return <section className="algorithm-lab" aria-label="C++ DDS 算法实验台">
     <div className="algorithm-heading"><div><p className="eyebrow">C++ ALGORITHM / NATIVE DDS</p><h2><Radio size={19} /> 算法对照实验台</h2></div>
       <span className={`experiment-phase phase-${status?.phase.toLowerCase() ?? "idle"}`}>{busy ? "正在执行…" : status ? SIM_PHASES[status.phase] : "连接实验服务…"}</span></div>
@@ -70,12 +70,12 @@ export function AlgorithmSimulationPanel({ gatewayUrl, displayed, paused, onRun 
       <button type="button" disabled={!status || busy || !active} onClick={() => void command()}><Square size={14} /> 停止仿真</button>
     </div>
     {(error || status?.error) && <p className="algorithm-error" role="alert">{error || status?.error}</p>}
-    {unsupportedFormation && status && <p className="algorithm-error">当前原生节点或网关没有 PR5 编队能力。请构建新的 algorithm_simulation_node，并重启 algorithm 网关。</p>}
+    {unsupportedFormation && status && <p className="algorithm-error">当前原生节点或网关没有编队避障融合 v2 能力。请构建新的 algorithm_simulation_node，并重启 algorithm 网关。</p>}
     {unsupportedFault && <p className="algorithm-error" role="alert">当前节点或网关没有 PR6 故障能力，请构建新节点并重启网关。</p>}
     {(fault !== "none" || frame?.fault) && <div className="fault-explanation"><strong>UAV-64002 · {frame?.fault ? SIM_FAULTS[frame.fault.profile] : SIM_FAULTS[fault]} · {faultStage(frame ?? undefined)}</strong>
       <p>任务开始后的 [4, 7) 秒，在 UAV_STATE 写入 DDS 之前注入；其他无人机和 Topic 保持发布。延迟保留原始时间戳；恢复时丢弃延迟队列。</p>
       <p>窗口状态来自控制器计划；实际效果看状态年龄、状态不齐周期和 DDS Reader 观测。进程仍存活，不要求出现 Liveliness 丢失，也不把配置比例称为实测网络丢包率。</p></div>}
-    {formation && <p className="algorithm-caption">{scenario === "formation-switch" ? "三机在飞行中自动切换三角形 → 横队 → 纵队，展示编队跟踪能力。" : "三机编队 + 第四架穿越机；先运行无避障观察碰撞，再运行 ORCA 对比避让与归队。"} MISSION_COMMAND 启停 → UAV_STATE 反馈 → 编队引导 + 避障 → AVOIDANCE_COMMAND 执行。</p>}
+    {formation && <p className="algorithm-caption">{scenario === "formation-switch" ? "64001 领机沿航线飞行，64002/64003 根据领机实测状态切换三角形 → 横队 → 纵队。" : "一领两从编队 + 第四架穿越机；先运行无避障观察碰撞，再运行 ORCA 对比避让与归队。"} UAV_STATE → FormationController → 避障优先融合 → AVOIDANCE_COMMAND。</p>}
     <p className="algorithm-caption">先运行无避障，再运行算法。相同初始位置、目标与速度，最长 60 秒。{paused ? "指标正在回看历史帧；上方运行状态与下方结果表为当前实验服务状态。" : frame ? `本轮：${SIM_SCENARIOS[frame.scenario]} / ${SIM_PLANNERS[frame.planner]}` : "等待开始首轮实验。"}</p>
     <div className="experiment-metrics">
       <div><span>累计最小采样间距</span><strong>{formatMetric(m?.minimum_separation_m, 2)} <small>m</small></strong></div>

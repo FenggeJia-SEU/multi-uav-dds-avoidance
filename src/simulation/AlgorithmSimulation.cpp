@@ -12,6 +12,7 @@
 #include "multi_uav/avoidance/OrcaPlanner.hpp"
 #include "multi_uav/avoidance/DelayAwareOrcaPlanner.hpp"
 #include "multi_uav/detection/ConflictDetectionService.hpp"
+#include "multi_uav/formation/FormationAvoidanceCoordinator.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -180,12 +181,15 @@ struct AlgorithmSimulationController::Impl {
     detection::UavStateCache cache;
     detection::ConflictDetectionService detector;
     std::vector<std::unique_ptr<avoidance::IAvoidancePlanner>> planners;
+    std::vector<std::unique_ptr<multi_uav::formation::FormationController>> formation_controllers;
+    std::vector<std::unique_ptr<multi_uav::formation::FormationAvoidanceCoordinator>> formation_coordinators;
+    std::vector<multi_uav::formation::FormationAvoidanceResult> formation_fusion_results;
     AlgorithmSimulationMetrics metrics;
     std::string phase = "WAITING";
     core::TimestampMs first_time = 0, last_time = 0, started = 0, ready_since = 0;
     core::TimestampMs last_status = 0, last_mission = 0;
     bool has_time = false, was_ready = false;
-    std::uint64_t mission_sequence = 0, status_sequence = 0, rejected_states = 0;
+    std::uint64_t mission_sequence = 0, status_sequence = 0, formation_sequence = 0, rejected_states = 0;
     std::map<core::UavId, core::UavState> previous;
     std::set<std::pair<core::UavId, core::UavId>> collisions, violations;
     bool formation_enabled = false;
@@ -197,7 +201,23 @@ struct AlgorithmSimulationController::Impl {
         : communication(comm), config(cfg), vehicles(makeAlgorithmScenario(cfg, 0)),
           cache(stateCacheConfig()), detector(detectionConfig()) {
         formation_enabled = isFormationScenario(config.scenario);
-        if (formation_enabled) formation = formationReference(config.scenario, 0);
+        if (formation_enabled) {
+            formation = formationReference(config.scenario, 0);
+            formation_fusion_results.resize(3);
+            for (std::size_t i=0; i<3; ++i) {
+                formation_coordinators.emplace_back(
+                    new multi_uav::formation::FormationAvoidanceCoordinator());
+                if (i == 0) {
+                    formation_controllers.emplace_back();
+                } else {
+                    multi_uav::formation::FormationControllerConfig controller_config;
+                    controller_config.leader_id = 64001;
+                    controller_config.follower_id = static_cast<core::UavId>(64001+i);
+                    formation_controllers.emplace_back(
+                        new multi_uav::formation::FormationController(controller_config));
+                }
+            }
+        }
         for (std::size_t i=0; i<vehicles.size(); ++i) {
             planners.push_back(makePlanner(config.planner));
         }
@@ -296,36 +316,79 @@ struct AlgorithmSimulationController::Impl {
             if (phase == "RUNNING" && metrics.elapsed_ms >= config.duration_ms) phase = "TIMED_OUT";
         }
         bool intervention = false;
+        bool formation_control_ready = ready;
         if (phase == "RUNNING") {
             if (last_mission == 0 || now-last_mission >= (metrics.elapsed_ms < 2000 ? 100 : 1000))
                 ok = mission(now, core::MissionCommandType::START) && ok;
             if (ready) {
+                const std::uint64_t command_sequence = formation_enabled
+                    ? ++formation_sequence : 0;
                 for (std::size_t i=0; i<vehicles.size(); ++i) {
                     const auto report = detector.detectAll(cache, states[i].uav_id, now);
                     avoidance::AvoidanceService service(*planners[i]);
                     core::AvoidanceCommand command;
-                    const auto preferred = formation_enabled && i < 3
-                        ? formationPreferredVelocity(states[i], formation.slots[i], formation.velocities[i])
-                        : guidance(states[i], vehicles[i]);
-                    if (service.tryPlan(report, preferred, command) == avoidance::AvoidanceServicePlanStatus::Success) {
-                        if (formation_enabled && i < 3) {
-                            core::Velocity3D delta;
-                            delta.east_mps = command.desired_velocity.east_mps-preferred.east_mps;
-                            delta.north_mps = command.desired_velocity.north_mps-preferred.north_mps;
-                            delta.up_mps = command.desired_velocity.up_mps-preferred.up_mps;
-                            intervention = intervention || speed(delta) > 0.2;
+                    bool planned = false;
+                    if (formation_enabled && i < 3) {
+                        multi_uav::formation::FormationControlResult control;
+                        if (i == 0) {
+                            control.status = multi_uav::formation::FormationTrackingStatus::TRACKING;
+                            control.target = formation.slots[0];
+                            control.preferred_velocity = formationPreferredVelocity(
+                                states[0],formation.slots[0],formation.velocities[0]);
+                            control.error_m = distance(states[0].position,formation.slots[0]);
+                        } else {
+                            core::FormationCommand formation_command;
+                            formation_command.target_uav_id = states[i].uav_id;
+                            formation_command.leader_uav_id = states[0].uav_id;
+                            formation_command.sequence_number = command_sequence;
+                            formation_command.timestamp_ms = now;
+                            formation_command.valid_until_ms = now+500;
+                            formation_command.active = true;
+                            formation_command.offset.east_m = formation.slots[i].east_m-formation.slots[0].east_m;
+                            formation_command.offset.north_m = formation.slots[i].north_m-formation.slots[0].north_m;
+                            formation_command.offset.up_m = formation.slots[i].up_m-formation.slots[0].up_m;
+                            formation_command.max_speed_mps = 3.0;
+                            const bool accepted = formation_controllers[i]->acceptCommand(
+                                formation_command,now);
+                            control = formation_controllers[i]->update(states[i],&states[0],now);
+                            formation_control_ready = formation_control_ready && accepted;
+                            if (control.tracking()) formation.slots[i] = control.target;
                         }
+                        formation_fusion_results[i] = formation_coordinators[i]->step(
+                            control,report,service,now);
+                        planned = formation_fusion_results[i].has_command;
+                        formation_control_ready = formation_control_ready && planned;
+                        intervention = intervention
+                            || formation_fusion_results[i].avoidance_intervention;
+                        if (planned) command = formation_fusion_results[i].command;
+                    } else {
+                        const auto preferred = guidance(states[i],vehicles[i]);
+                        planned = service.tryPlan(report,preferred,command)
+                            == avoidance::AvoidanceServicePlanStatus::Success;
+                    }
+                    if (planned) {
                         const bool published = communication.publishAvoidanceCommand(command);
                         if (published) ++metrics.commands_published;
                         ok = published && ok;
                     }
+                }
+            } else if (formation_enabled) {
+                for (std::size_t i=0; i<formation_coordinators.size(); ++i) {
+                    multi_uav::formation::FormationControlResult unavailable_control;
+                    detection::ConflictDetectionReport unavailable_report;
+                    unavailable_report.evaluation_timestamp_ms = now;
+                    avoidance::AvoidanceService service(*planners[i]);
+                    formation_fusion_results[i] = formation_coordinators[i]->step(
+                        unavailable_control,unavailable_report,service,now);
                 }
             }
         } else if (terminal() && (last_mission == 0 || now-last_mission >= 100)) {
             ok = mission(now, core::MissionCommandType::PAUSE) && ok;
         }
         if (formation_enabled && (phase == "RUNNING" || (terminal() && metrics.elapsed_ms == now-started))) {
-            formation_observer.observe(formation, states, ready, intervention, now);
+            if (ready) formation.anchor = states[0].position;
+            formation_observer.observe(formation, states,
+                ready && formation_control_ready, intervention, now);
         }
         if (phase == "RUNNING") {
             metrics.max_compute_time_ms = std::max(metrics.max_compute_time_ms,
@@ -366,7 +429,7 @@ std::string AlgorithmSimulationController::metadataJson(core::TimestampMs now) c
     out << std::setprecision(12)
         << "{\"protocol\":\"algorithm-simulation/1\",\"timestamp_ms\":" << now
         << ",\"scenario\":\"" << p.config.scenario << "\",\"planner\":\"" << p.config.planner
-        << "\",\"config_id\":\"" << (p.formation_enabled ? "pr5-v1:" : "pr3-v1:") << p.config.scenario << ':' << p.config.duration_ms
+        << "\",\"config_id\":\"" << (p.formation_enabled ? "formation-fusion-v2:" : "pr3-v1:") << p.config.scenario << ':' << p.config.duration_ms
         << (p.config.fault == "none" ? "" : ":pr6-v1:"+p.config.fault)
         << "\",\"phase\":\"" << p.phase << "\",\"duration_ms\":" << p.config.duration_ms
         << ",\"step_ms\":100,\"safety_distance_m\":3,\"collision_distance_m\":1,\"goal_tolerance_m\":0.25"
@@ -390,7 +453,8 @@ std::string AlgorithmSimulationController::metadataJson(core::TimestampMs now) c
     out << ']';
     if (p.config.fault != "none") out << ",\"fault\":{\"version\":1,\"profile\":\"" << p.config.fault
         << "\",\"target_uav_id\":64002,\"start_ms\":4000,\"end_ms\":7000,\"scope\":\"PRE_DDS_STATE_WRITER\"}";
-    if (p.formation_enabled) out << ",\"formation\":" << p.formation_observer.json(p.formation, p.formation_time);
+    if (p.formation_enabled) out << ",\"formation\":" << p.formation_observer.json(
+        p.formation,p.formation_time,p.formation_fusion_results);
     out << '}';
     return out.str();
 }

@@ -89,9 +89,12 @@ void FormationObserver::observe(const FormationReference& f, const std::vector<c
         : stable ? "STABLE" : "TRACKING";
 }
 
-std::string FormationObserver::json(const FormationReference& f, core::TimestampMs script_ms) const {
+std::string FormationObserver::json(const FormationReference& f,
+        core::TimestampMs script_ms,
+        const std::vector<formation::FormationAvoidanceResult>& fusion) const {
     std::ostringstream out; out.imbue(std::locale::classic()); out << std::setprecision(12);
-    out << "{\"version\":1,\"script_time_ms\":" << script_ms << ",\"shape\":\"" << f.shape
+    out << "{\"version\":2,\"control_source\":\"MEASURED_LEADER\",\"leader_uav_id\":64001"
+        << ",\"script_time_ms\":" << script_ms << ",\"shape\":\"" << f.shape
         << "\",\"transitioning\":" << (f.transitioning ? "true" : "false")
         << ",\"tracking_state\":\"" << state_ << "\",\"available\":" << (available_ ? "true" : "false")
         << ",\"avoidance_intervention\":" << (intervention_ ? "true" : "false")
@@ -99,7 +102,14 @@ std::string FormationObserver::json(const FormationReference& f, core::Timestamp
     out << ",\"slots\":[";
     for (std::size_t i=0; i<3; ++i) {
         if (i) out << ',';
-        out << "{\"uav_id\":" << 64001+i << ",\"target_enu_m\":"; vectorJson(out, f.slots[i]);
+        const formation::FormationAvoidanceResult empty;
+        const auto& member = fusion.size() == 3 ? fusion[i] : empty;
+        out << "{\"uav_id\":" << 64001+i
+            << ",\"role\":\"" << (i == 0 ? "LEADER" : "FOLLOWER")
+            << "\",\"fusion_state\":\"" << formation::formationAvoidanceModeName(member.mode)
+            << "\",\"command_available\":" << (member.has_command ? "true" : "false")
+            << ",\"avoidance_intervention\":" << (member.avoidance_intervention ? "true" : "false")
+            << ",\"target_enu_m\":"; vectorJson(out, f.slots[i]);
         out << ",\"error_m\":";
         if (available_) out << errors_[i]; else out << "null";
         out << '}';

@@ -3,10 +3,12 @@
 #include <string>
 #include <vector>
 #include "multi_uav/core/Types.hpp"
+#include "multi_uav/formation/FormationAvoidanceCoordinator.hpp"
 
 namespace multi_uav { namespace simulation {
 
-// Software experiment only. The reference is virtual, never a measured UAV.
+// Software experiment only. Slot 0 is the leader flight-path target. Follower
+// slots are replaced each tick with targets derived from measured leader state.
 // The script advances by 100 ms only when the entire fleet has fresh DDS state.
 struct FormationReference {
     std::string shape = "TRIANGLE";
@@ -26,7 +28,9 @@ class FormationObserver {
 public:
     void observe(const FormationReference& reference, const std::vector<core::UavState>& states,
                  bool complete, bool avoidance_intervention, core::TimestampMs now);
-    std::string json(const FormationReference& reference, core::TimestampMs script_ms) const;
+    std::string json(const FormationReference& reference,
+        core::TimestampMs script_ms,
+        const std::vector<formation::FormationAvoidanceResult>& fusion_results) const;
     bool available() const { return available_; }
     double maxError() const { return maximum_; }
     unsigned recoveryCount() const { return recoveries_; }

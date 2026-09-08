@@ -2,11 +2,16 @@ import type { EnuVector, StreamState, VisualizationSnapshot } from "../types";
 
 export const FORMATION_SHAPES = { TRIANGLE: "三角形", LINE: "横队", COLUMN: "纵队" };
 export const FORMATION_STATES = { WAITING: "等待成员", HOLDING: "缺帧等待", TRACKING: "跟踪队位", STABLE: "队形稳定", SWITCHING: "平滑切换", AVOIDING: "避障干预", RECOVERING: "恢复编队" };
+export const FORMATION_ROLES = { LEADER: "领机", FOLLOWER: "跟随机" };
 export interface FormationMetadata {
-  version: 1; script_time_ms: number; shape: keyof typeof FORMATION_SHAPES;
+  version: 2; control_source: "MEASURED_LEADER"; leader_uav_id: 64001;
+  script_time_ms: number; shape: keyof typeof FORMATION_SHAPES;
   transitioning: boolean; tracking_state: keyof typeof FORMATION_STATES; available: boolean;
   avoidance_intervention: boolean; reference_enu_m: EnuVector;
-  slots: { uav_id: number; target_enu_m: EnuVector; error_m: number | null }[];
+  slots: { uav_id: number; role: keyof typeof FORMATION_ROLES;
+    fusion_state: Exclude<keyof typeof FORMATION_STATES, "WAITING" | "SWITCHING">;
+    command_available: boolean; avoidance_intervention: boolean;
+    target_enu_m: EnuVector; error_m: number | null }[];
   rms_error_m: number | null; max_error_m: number | null; sample_count: number;
   overall_rms_m: number | null; peak_error_m: number | null;
   recovery_count: number; last_recovery_ms: number | null; recovery_pending: boolean;
@@ -17,7 +22,8 @@ const vector = (v: unknown) => record(v) && [v.east, v.north, v.up].every(x => t
 const member = (v: unknown, values: object) => typeof v === "string" && Object.prototype.hasOwnProperty.call(values, v);
 export const isFormationScenario = (scenario: string) => scenario === "formation-switch" || scenario === "formation-recovery";
 export function isFormationMetadata(v: unknown): v is FormationMetadata {
-  if (!record(v) || v.version !== 1 || !member(v.shape, FORMATION_SHAPES) || !member(v.tracking_state, FORMATION_STATES)
+  if (!record(v) || v.version !== 2 || v.control_source !== "MEASURED_LEADER" || v.leader_uav_id !== 64001
+    || !member(v.shape, FORMATION_SHAPES) || !member(v.tracking_state, FORMATION_STATES)
     || !vector(v.reference_enu_m)) return false;
   for (const key of ["available", "transitioning", "avoidance_intervention", "recovery_pending"]) if (typeof v[key] !== "boolean") return false;
   for (const key of ["script_time_ms", "sample_count", "recovery_count"]) if (!number(v[key]) || !Number.isSafeInteger(v[key])) return false;
@@ -26,7 +32,10 @@ export function isFormationMetadata(v: unknown): v is FormationMetadata {
   for (const key of ["overall_rms_m", "peak_error_m"]) if (v.sample_count ? !number(v[key]) : v[key] !== null) return false;
   if (v.recovery_count ? !number(v.last_recovery_ms) : v.last_recovery_ms !== null) return false;
   return Array.isArray(v.slots) && v.slots.length === 3 && v.slots.every((slot, i) => record(slot)
-    && slot.uav_id === 64001+i && vector(slot.target_enu_m) && (v.available ? number(slot.error_m) : slot.error_m === null));
+    && slot.uav_id === 64001+i && slot.role === (i === 0 ? "LEADER" : "FOLLOWER")
+    && ["HOLDING", "TRACKING", "AVOIDING", "RECOVERING", "STABLE"].includes(String(slot.fusion_state))
+    && typeof slot.command_available === "boolean" && typeof slot.avoidance_intervention === "boolean"
+    && vector(slot.target_enu_m) && (v.available ? number(slot.error_m) : slot.error_m === null));
 }
 
 export interface FormationView { metadata: FormationMetadata; usable: boolean; historical: boolean; reason: string }
