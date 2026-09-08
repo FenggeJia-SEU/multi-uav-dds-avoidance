@@ -31,6 +31,10 @@ namespace multi_uav
 			public ICommunicationDiagnosticsSource
 		{
 		public:
+            bool publishEnvironmentMapFeature(
+                const core::EnvironmentMapFeature& feature) override;
+            std::vector<core::EnvironmentMapFeature>
+                takeEnvironmentMapFeatures() override;
             bool publishFormationCommand(const core::FormationCommand& command) override;
             bool takeLatestFormationCommand(core::UavId expected_leader_id, core::TimestampMs now_ms,
                                             core::FormationCommand& output) override;

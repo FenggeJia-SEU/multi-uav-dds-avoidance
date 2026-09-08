@@ -131,6 +131,21 @@ class VisualizationGatewayTests(unittest.TestCase):
         self.assertEqual([1, 2, 3], [uav["uav_id"] for uav in snapshot["uavs"]])
         self.assertFalse(snapshot["safety_envelope"]["configured"])
         self.assertIsNone(snapshot["safety_envelope"]["horizontal_m"])
+        self.assertEqual(12, snapshot["environment_maps"][0]["feature_count"])
+        self.assertTrue(snapshot["environment_maps"][0]["complete"])
+        self.assertEqual(
+            {"ROAD_SEGMENT", "OBSTACLE", "INSPECTION_REGION"},
+            {feature["type"] for feature in snapshot["environment_maps"][0]["features"]})
+
+    def test_environment_map_rejects_incomplete_claim_and_duplicate_features(self):
+        snapshot = self.make_demo()
+        snapshot["environment_maps"][0]["complete"] = False
+        with self.assertRaisesRegex(ValueError, "completeness"):
+            gateway.validate_snapshot(snapshot)
+        snapshot = self.make_demo()
+        snapshot["environment_maps"][0]["features"][1]["feature_id"] = 1
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            gateway.validate_snapshot(snapshot)
 
     def test_demo_positions_remain_bounded_and_repeat(self):
         hub = gateway.SnapshotHub(stale_after_ms=300)

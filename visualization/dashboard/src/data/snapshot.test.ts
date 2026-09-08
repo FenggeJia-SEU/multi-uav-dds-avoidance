@@ -54,6 +54,20 @@ describe("visualization snapshot contract", () => {
     };
     expect(isVisualizationSnapshot(snapshot)).toBe(false);
   });
+
+  it("keeps old snapshots compatible and rejects inconsistent map revisions", () => {
+    const legacy = makeDemoSnapshot(0, 1);
+    delete legacy.environment_maps;
+    expect(isVisualizationSnapshot(legacy)).toBe(true);
+
+    const incomplete = makeDemoSnapshot(0, 1);
+    incomplete.environment_maps![0].complete = false;
+    expect(isVisualizationSnapshot(incomplete)).toBe(false);
+
+    const duplicate = makeDemoSnapshot(0, 1);
+    duplicate.environment_maps![0].features[1].feature_id = 1;
+    expect(isVisualizationSnapshot(duplicate)).toBe(false);
+  });
 });
 
 describe("dashboard data helpers", () => {

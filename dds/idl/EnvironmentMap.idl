@@ -1,0 +1,21 @@
+// One feature per sample in a versioned fixed-ENU digital map.
+// The compound DDS key separates sources, maps and features. A revision is an
+// immutable full snapshot; publishers repeat all features for volatile late join.
+struct EnvironmentMap
+{
+    unsigned long source_id; //@key
+    unsigned long map_id; //@key
+    unsigned long feature_id; //@key
+    unsigned long revision;
+    unsigned long feature_count;
+    unsigned long feature_type;
+    unsigned long long timestamp_ms;
+    boolean active;
+    double center_east_m;
+    double center_north_m;
+    double base_up_m;
+    double heading_rad;
+    double length_m;
+    double width_m;
+    double height_m;
+};

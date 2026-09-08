@@ -63,6 +63,12 @@ add_executable(formation_controller_demo examples/formation_controller_demo.cpp
     src/communication/MockCommunication.cpp)
 target_link_libraries(formation_controller_demo PRIVATE multi_uav_formation)
 
+# Transport-neutral catalog for the artificial sand-table digital map.
+add_library(multi_uav_environment STATIC
+    src/environment/EnvironmentMapCatalog.cpp)
+target_include_directories(multi_uav_environment PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
 # Pure avoidance algorithm library. It has no DDS/ZRDDS dependency.
 add_library(
     multi_uav_avoidance
@@ -391,6 +397,8 @@ if(ENABLE_ZRDDS)
         dds/generated/SystemStatusTypeSupport.cpp
         dds/generated/FormationCommand.cpp
         dds/generated/FormationCommandTypeSupport.cpp
+        dds/generated/EnvironmentMap.cpp
+        dds/generated/EnvironmentMapTypeSupport.cpp
     )
 
     # The currently installed package is Windows x64 with VS2015 libraries.
@@ -533,7 +541,7 @@ if(ENABLE_ZRDDS)
     configure_zrdds_license(multi_uav_dds)
 
     # Read-only DDS-to-NDJSON feed consumed by visualization/gateway.py.
-    # It projects four payload topics plus diagnostics for all six DDS topics.
+    # It projects business payloads plus diagnostics for all seven DDS topics.
     add_executable(
         visualization_dds_feed
         apps/visualization_dds_feed.cpp
@@ -550,6 +558,8 @@ if(ENABLE_ZRDDS)
         dds/generated/SystemStatusTypeSupport.cpp
         dds/generated/FormationCommand.cpp
         dds/generated/FormationCommandTypeSupport.cpp
+        dds/generated/EnvironmentMap.cpp
+        dds/generated/EnvironmentMapTypeSupport.cpp
     )
 
     target_include_directories(
@@ -626,6 +636,9 @@ if(ENABLE_ZRDDS)
     add_visualization_dds_tool(visualization_dds_demo apps/visualization_dds_demo.cpp)
     add_visualization_dds_tool(algorithm_simulation_node apps/algorithm_simulation_node.cpp)
     target_link_libraries(algorithm_simulation_node PRIVATE multi_uav_simulation)
+    add_visualization_dds_tool(environment_map_publisher
+        apps/environment_map_publisher.cpp)
+    target_link_libraries(environment_map_publisher PRIVATE multi_uav_environment)
 
     # Read-only real UAV UDP state ingress. One process represents one UAV and
     # republishes only validated state through the existing ZRDDS adapter.
@@ -645,6 +658,8 @@ if(ENABLE_ZRDDS)
         dds/generated/SystemStatusTypeSupport.cpp
         dds/generated/FormationCommand.cpp
         dds/generated/FormationCommandTypeSupport.cpp
+        dds/generated/EnvironmentMap.cpp
+        dds/generated/EnvironmentMapTypeSupport.cpp
     )
 
     target_include_directories(
@@ -712,6 +727,8 @@ if(ENABLE_ZRDDS)
         dds/generated/SystemStatusTypeSupport.cpp
         dds/generated/FormationCommand.cpp
         dds/generated/FormationCommandTypeSupport.cpp
+        dds/generated/EnvironmentMap.cpp
+        dds/generated/EnvironmentMapTypeSupport.cpp
     )
 
     target_include_directories(
@@ -782,6 +799,8 @@ if(ENABLE_ZRDDS)
         dds/generated/SystemStatusTypeSupport.cpp
         dds/generated/FormationCommand.cpp
         dds/generated/FormationCommandTypeSupport.cpp
+        dds/generated/EnvironmentMap.cpp
+        dds/generated/EnvironmentMapTypeSupport.cpp
     )
 
     target_include_directories(
@@ -849,6 +868,8 @@ if(ENABLE_ZRDDS)
             dds/generated/SystemStatusTypeSupport.cpp
             dds/generated/FormationCommand.cpp
             dds/generated/FormationCommandTypeSupport.cpp
+            dds/generated/EnvironmentMap.cpp
+            dds/generated/EnvironmentMapTypeSupport.cpp
         )
 
         target_include_directories(
@@ -931,6 +952,13 @@ if(BUILD_TESTING)
     target_link_libraries(formation_process_transport_tests PRIVATE multi_uav_formation Threads::Threads)
     add_test(NAME formation_process_transport_tests COMMAND formation_process_transport_tests)
     set_tests_properties(formation_process_transport_tests PROPERTIES TIMEOUT 45)
+    add_executable(environment_map_communication_mock_tests
+        tests/EnvironmentMapCommunicationTests.cpp
+        src/communication/MockCommunication.cpp)
+    target_link_libraries(environment_map_communication_mock_tests PRIVATE
+        multi_uav_environment Threads::Threads)
+    add_test(NAME environment_map_communication_mock_tests
+        COMMAND environment_map_communication_mock_tests)
     if(ENABLE_ZRDDS)
         add_visualization_dds_tool(formation_communication_zrdds_integration_tests
             tests/FormationCommunicationTests.cpp)
@@ -940,6 +968,17 @@ if(BUILD_TESTING)
         set_tests_properties(formation_communication_zrdds_integration_tests PROPERTIES
             WORKING_DIRECTORY "$<TARGET_FILE_DIR:formation_communication_zrdds_integration_tests>"
             TIMEOUT 45 RUN_SERIAL TRUE)
+        add_visualization_dds_tool(environment_map_communication_zrdds_integration_tests
+            tests/EnvironmentMapCommunicationTests.cpp)
+        target_compile_definitions(environment_map_communication_zrdds_integration_tests
+            PRIVATE ENVIRONMENT_MAP_USE_ZRDDS)
+        target_link_libraries(environment_map_communication_zrdds_integration_tests PRIVATE
+            multi_uav_environment Threads::Threads)
+        add_test(NAME environment_map_communication_zrdds_integration_tests
+            COMMAND environment_map_communication_zrdds_integration_tests)
+        set_tests_properties(environment_map_communication_zrdds_integration_tests PROPERTIES
+            WORKING_DIRECTORY "$<TARGET_FILE_DIR:environment_map_communication_zrdds_integration_tests>"
+            TIMEOUT 90 RUN_SERIAL TRUE)
     endif()
 
 
@@ -2409,6 +2448,8 @@ if(BUILD_TESTING)
             dds/generated/SystemStatusTypeSupport.cpp
             dds/generated/FormationCommand.cpp
             dds/generated/FormationCommandTypeSupport.cpp
+            dds/generated/EnvironmentMap.cpp
+            dds/generated/EnvironmentMapTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2458,6 +2499,8 @@ if(BUILD_TESTING)
             dds/generated/SystemStatusTypeSupport.cpp
             dds/generated/FormationCommand.cpp
             dds/generated/FormationCommandTypeSupport.cpp
+            dds/generated/EnvironmentMap.cpp
+            dds/generated/EnvironmentMapTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2508,6 +2551,8 @@ if(BUILD_TESTING)
             dds/generated/SystemStatusTypeSupport.cpp
             dds/generated/FormationCommand.cpp
             dds/generated/FormationCommandTypeSupport.cpp
+            dds/generated/EnvironmentMap.cpp
+            dds/generated/EnvironmentMapTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2562,6 +2607,8 @@ if(BUILD_TESTING)
             dds/generated/SystemStatusTypeSupport.cpp
             dds/generated/FormationCommand.cpp
             dds/generated/FormationCommandTypeSupport.cpp
+            dds/generated/EnvironmentMap.cpp
+            dds/generated/EnvironmentMapTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2614,6 +2661,8 @@ if(BUILD_TESTING)
             dds/generated/SystemStatusTypeSupport.cpp
             dds/generated/FormationCommand.cpp
             dds/generated/FormationCommandTypeSupport.cpp
+            dds/generated/EnvironmentMap.cpp
+            dds/generated/EnvironmentMapTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2666,6 +2715,8 @@ if(BUILD_TESTING)
             dds/generated/SystemStatusTypeSupport.cpp
             dds/generated/FormationCommand.cpp
             dds/generated/FormationCommandTypeSupport.cpp
+            dds/generated/EnvironmentMap.cpp
+            dds/generated/EnvironmentMapTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2732,6 +2783,8 @@ if(BUILD_TESTING)
                 dds/generated/SystemStatusTypeSupport.cpp
                 dds/generated/FormationCommand.cpp
                 dds/generated/FormationCommandTypeSupport.cpp
+                dds/generated/EnvironmentMap.cpp
+                dds/generated/EnvironmentMapTypeSupport.cpp
             )
 
             target_include_directories(

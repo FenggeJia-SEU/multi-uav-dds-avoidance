@@ -143,6 +143,36 @@ function isSafetyEnvelope(value: unknown): boolean {
   );
 }
 
+function isEnvironmentMapFeature(value: unknown): boolean {
+  return isRecord(value) && isFiniteNumber(value.feature_id) &&
+    Number.isInteger(value.feature_id) && value.feature_id > 0 &&
+    ["ROAD_SEGMENT", "OBSTACLE", "INSPECTION_REGION"].includes(String(value.type)) &&
+    isEnuVector(value.center_enu_m) && isFiniteNumber(value.heading_rad) &&
+    Math.abs(value.heading_rad) <= Math.PI * 2 &&
+    isFiniteNumber(value.length_m) && value.length_m > 0 &&
+    isFiniteNumber(value.width_m) && value.width_m > 0 &&
+    isFiniteNumber(value.height_m) && value.height_m >= 0 &&
+    (value.type !== "OBSTACLE" || value.height_m > 0);
+}
+
+function isEnvironmentMap(value: unknown): boolean {
+  if (!isRecord(value) || !Array.isArray(value.features) ||
+    !isFiniteNumber(value.source_id) || !Number.isInteger(value.source_id) || value.source_id <= 0 ||
+    !isFiniteNumber(value.map_id) || !Number.isInteger(value.map_id) || value.map_id <= 0 ||
+    !isFiniteNumber(value.revision) || !Number.isInteger(value.revision) || value.revision <= 0 ||
+    !isFiniteNumber(value.timestamp_ms) || value.timestamp_ms <= 0 ||
+    !isFiniteNumber(value.feature_count) || !Number.isInteger(value.feature_count) ||
+    value.feature_count <= 0 || value.feature_count > 256 ||
+    !isFiniteNumber(value.received_feature_count) || !Number.isInteger(value.received_feature_count) ||
+    value.received_feature_count < 0 || value.received_feature_count > value.feature_count ||
+    typeof value.complete !== "boolean" ||
+    value.complete !== (value.received_feature_count === value.feature_count) ||
+    value.features.length > value.received_feature_count ||
+    !value.features.every(isEnvironmentMapFeature)) return false;
+  const ids = value.features.map(feature => (feature as Record<string, unknown>).feature_id);
+  return new Set(ids).size === ids.length;
+}
+
 export function isVisualizationSnapshot(
   value: unknown,
 ): value is VisualizationSnapshot {
@@ -152,6 +182,8 @@ export function isVisualizationSnapshot(
   if (value.simulation !== undefined && (!isSimulationMetadata(value.simulation)
     || value.data_mode !== "LIVE" || !isRecord(value.source) || value.source.kind !== "SIMULATION")) return false;
   if (!isFiniteNumber(value.timestamp_ms)) return false;
+  if (value.environment_maps !== undefined &&
+    (!Array.isArray(value.environment_maps) || !value.environment_maps.every(isEnvironmentMap))) return false;
   if (value.source !== undefined) {
     const source = value.source;
     if (!isRecord(source)

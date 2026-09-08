@@ -45,6 +45,7 @@ import {
 } from "./data/demoScenario";
 import type { RiskLevel, SourceSelection } from "./types";
 import { SOURCE_LABELS, STREAM_LABELS, observedHealth } from "./data/sourceSession";
+import { displayedEnvironmentMap } from "./data/environmentMap";
 
 const RISK_LABEL: Record<RiskLevel, string> = {
   NONE: "正常",
@@ -129,6 +130,7 @@ export default function App() {
   const minimumSeparation = snapshot.uavs.find(
     (uav) => uav.monitoring?.min_separation_m != null,
   )?.monitoring?.min_separation_m;
+  const environmentMap = displayedEnvironmentMap(snapshot);
 
   return (
     <main className={`dashboard-shell${stream.sourceSelection === "SIMULATION" ? " has-algorithm-lab" : ""}${presentation ? " presentation-mode" : ""}`}>
@@ -283,6 +285,9 @@ export default function App() {
               <h2>{isDemo ? `${scenario.label} · ${planner}` : stream.sourceSelection === "REAL" ? "实机轨迹 · ENU" : snapshot.simulation ? `${SIM_SCENARIOS[snapshot.simulation.scenario]} · ${planner}` : "局部空域态势"}</h2>
             </div>
             <div className="scene-tools">
+              {environmentMap && <span title={`地图来源 ${environmentMap.source_id}`}>
+                数字地图 {environmentMap.map_id} · R{environmentMap.revision} · {environmentMap.received_feature_count}/{environmentMap.feature_count}{environmentMap.complete ? " 完整" : " 接收中"}
+              </span>}
               <span><LocateFixed size={14} /> E 东 / N 北 / U 上</span>
               <button type="button" onClick={() => setResetToken((token) => token + 1)}>
                 <RotateCcw size={15} /> 重置视角
@@ -440,7 +445,7 @@ export default function App() {
               </div>
               {communicationHealthy ? <Radio className="healthy-icon" size={19} /> : <WifiOff className="critical-icon" size={19} />}
             </div>
-            <button type="button" className="dds-open" onClick={() => setView("DDS")}>查看六类 Topic 与 QoS →</button>
+            <button type="button" className="dds-open" onClick={() => setView("DDS")}>查看七类 Topic 与 QoS →</button>
             <p className="dds-health-note">监控汇总：{communicationHealth}{stream.paused ? " · 历史帧" : ""}</p>
             <div className="health-grid">
               <div><span>当前算法</span><strong>{planner}</strong></div>

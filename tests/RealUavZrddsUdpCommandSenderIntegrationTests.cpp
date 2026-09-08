@@ -13,6 +13,7 @@
 #include "multi_uav/communication/ZrddsCommunication.hpp"
 #include "multi_uav/platform/RealUavCommandForwarder.hpp"
 #include "multi_uav/platform/RealUavUdpCommandSocketSender.hpp"
+#include "FormationProcessCommunication.hpp"
 
 namespace
 {
@@ -146,7 +147,7 @@ AvoidanceCommand commandAt(
 }
 
 bool publishUntilForwarded(
-	ZrddsCommunication& publisher,
+	multi_uav::communication::ICommunication& publisher,
 	RealUavCommandForwarder& forwarder,
 	AvoidanceCommand& command,
 	RealUavCommandForwarderStepResult& result)
@@ -168,7 +169,7 @@ bool publishUntilForwarded(
 	return false;
 }
 
-void testZrddsToFixedUdpUnicast()
+void testZrddsToFixedUdpUnicast(const std::string& executable)
 {
 	LoopbackReceiver receiver;
 	RealUavUdpCommandSocketSenderConfig sender_config;
@@ -178,8 +179,11 @@ void testZrddsToFixedUdpUnicast()
 	RealUavUdpCommandSocketSender sender(sender_config);
 	require(sender.start(), "start fixed UDP sender");
 
-	ZrddsCommunication publisher;
-	ZrddsCommunication command_reader;
+	// Match deployment topology: each node owns one Participant in its own
+	// process. This also avoids ZRDDS 2.5.0 racing a receive thread against
+	// teardown when two Participants are destroyed inside one process.
+	formation_test::ProcessCommunication publisher(executable, 80);
+	formation_test::ProcessCommunication command_reader(executable, 80);
 	require(publisher.start(9100), "start ZRDDS command publisher");
 	require(command_reader.start(3), "start ZRDDS target command reader");
 	RealUavCommandForwarder forwarder(egressConfig(), command_reader, sender);
@@ -234,18 +238,34 @@ void testZrddsToFixedUdpUnicast()
 		"overspeed ZRDDS command reaches egress rejection gate");
 	require(!receiver.receive(datagram), "overspeed command does not reach UDP");
 
-	command_reader.stop();
-	publisher.stop();
 	sender.stop();
+	publisher.requestProcessBoundaryExit();
+	command_reader.requestProcessBoundaryExit();
+	publisher.finishProcessBoundaryExit();
+	command_reader.finishProcessBoundaryExit();
 }
 
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
-	WinsockSession winsock;
-	testZrddsToFixedUdpUnicast();
-	std::cout << "[PASS] real UAV ZRDDS UDP command sender integration tests"
-		<< std::endl;
-	return 0;
+	try
+	{
+		if (formation_test::workerMode(argc, argv))
+		{
+			ZrddsCommunication endpoint(formation_test::workerDomain(argv));
+			return formation_test::serveWorker(endpoint, argv);
+		}
+
+		WinsockSession winsock;
+		testZrddsToFixedUdpUnicast(argv[0]);
+		std::cout << "[PASS] real UAV ZRDDS UDP command sender integration tests"
+			<< std::endl;
+		return 0;
+	}
+	catch (const std::exception& error)
+	{
+		std::cerr << "[FAIL] " << error.what() << std::endl;
+		return 1;
+	}
 }

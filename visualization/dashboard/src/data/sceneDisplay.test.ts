@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { AirspaceLegend } from "../components/AirspaceScene";
+import { addEnvironmentMap, AirspaceLegend } from "../components/AirspaceScene";
 import { SceneLayerControls } from "../components/SceneLayerControls";
 import { addUavMarker, toThree } from "../components/scenePrimitives";
 import { DEFAULT_SCENE_LAYERS, horizontalHeading, type SceneLayers } from "./sceneDisplay";
@@ -14,7 +14,7 @@ function draw(frame = predictionFrame(), layers = DEFAULT_SCENE_LAYERS) {
   addUavMarker(group, frame, 0, 1, [], layers);
   return group;
 }
-const hidden: SceneLayers = { trails: false, safety: false, velocity: false, projection: false };
+const hidden: SceneLayers = { environment: false, trails: false, safety: false, velocity: false, projection: false };
 
 it("keeps ENU right handed and maps height to Three Y", () => {
   const east = toThree({ east: 1, north: 0, up: 0 });
@@ -78,6 +78,21 @@ it("obeys layer visibility and never substitutes a safety sphere or invents an e
   expect(draw(frame).getObjectByName("safety-cylinder")).toBeUndefined();
 });
 
+it("draws roads, solid obstacles and inspection overlays from the versioned map", () => {
+  const frame = predictionFrame();
+  frame.environment_maps = [{ source_id: 7001, map_id: 1, revision: 2,
+    timestamp_ms: frame.timestamp_ms, feature_count: 3, received_feature_count: 3,
+    complete: true, features: [
+      { feature_id: 1, type: "ROAD_SEGMENT", center_enu_m: { east: 1, north: 2, up: 0 }, heading_rad: 0, length_m: 8, width_m: 2, height_m: 0.02 },
+      { feature_id: 2, type: "OBSTACLE", center_enu_m: { east: -2, north: 1, up: 0 }, heading_rad: 0.2, length_m: 2, width_m: 1, height_m: 1.5 },
+      { feature_id: 3, type: "INSPECTION_REGION", center_enu_m: { east: 0, north: -2, up: 0 }, heading_rad: 0, length_m: 3, width_m: 2, height_m: 0.03 },
+    ] }];
+  const group = new THREE.Group(); addEnvironmentMap(group, frame);
+  expect(group.getObjectByName("environment-road_segment-1")).toBeDefined();
+  expect(group.getObjectByName("environment-obstacle-2")!.position.y).toBeCloseTo(0.75);
+  expect(group.getObjectByName("environment-inspection-outline-3")).toBeDefined();
+});
+
 it("keeps forecast/CPA legend separate when ordinary layers are hidden", () => {
   const frame = predictionFrame();
   const prediction = predictTrajectory(frame, DEFAULT_PREDICTION, { historical: true, streamState: "CONNECTED" });
@@ -96,7 +111,7 @@ it("labels projection and inferred direction honestly, including negative relati
   }));
   expect(html).toContain("U=-2.00 m"); expect(html).toContain("非地形或离地高度");
   expect(html).toContain("非实机姿态"); expect(html).toContain("恢复默认图层");
-  expect((html.match(/type="checkbox"/g) ?? []).length).toBe(4);
+  expect((html.match(/type="checkbox"/g) ?? []).length).toBe(5);
 });
 
 it("does not label another aircraft's velocity arrow with the stale selection's colour", () => {

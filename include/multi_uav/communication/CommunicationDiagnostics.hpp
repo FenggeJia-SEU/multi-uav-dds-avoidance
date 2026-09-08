@@ -31,6 +31,7 @@ inline const char* communicationTopicName(CommunicationTopic topic)
     case CommunicationTopic::MISSION_COMMAND: return "MISSION_COMMAND";
     case CommunicationTopic::SYSTEM_STATUS: return "SYSTEM_STATUS";
     case CommunicationTopic::FORMATION_COMMAND: return "FORMATION_COMMAND";
+    case CommunicationTopic::ENVIRONMENT_MAP: return "ENVIRONMENT_MAP";
     default: return "UNKNOWN";
     }
 }
@@ -114,7 +115,8 @@ public:
         next_event_id_ = 0;
         for (auto topic : {CommunicationTopic::UAV_STATE, CommunicationTopic::COLLISION_ALERT,
                            CommunicationTopic::AVOIDANCE_COMMAND, CommunicationTopic::MISSION_COMMAND,
-                           CommunicationTopic::SYSTEM_STATUS, CommunicationTopic::FORMATION_COMMAND}) {
+                           CommunicationTopic::SYSTEM_STATUS, CommunicationTopic::FORMATION_COMMAND,
+                           CommunicationTopic::ENVIRONMENT_MAP}) {
             TopicDiagnostics entry;
             entry.topic = topic;
             entry.qos_events_supported = topic == CommunicationTopic::UAV_STATE

@@ -8,7 +8,7 @@
 
 | 展示项 | 来源与含义 | 不应据此推断 |
 | --- | --- | --- |
-| 五类 Topic 有效样本累计 | 本地 Reader 的 `valid_data=true` 样本，在目标过滤和业务有效性校验之前计数 | 网络收发包数、业务接受数、丢包率 |
+| 七类 Topic 有效样本累计 | 本地 Reader 的 `valid_data=true` 样本，在目标过滤和业务有效性校验之前计数 | 网络收发包数、业务接受数、丢包率 |
 | 接收速率 | 样本累计差 / 观测进程单调运行时间差，约 2 秒窗口 | WebSocket 帧率、发送速率、网络吞吐上限 |
 | 距上次接收 | 本地 Reader 最近接收的单调时钟年龄，附加网关缓存和浏览器等待时间 | 单向网络延迟；不要求无人机与监控机时钟同步 |
 | Reader / Writer QoS | 创建本地 DDS 实体时使用的实际参数 | 远端 Writer 配置、QoS 协商结果、端点匹配成功 |
@@ -16,8 +16,8 @@
 | Liveliness 状态 / 变化 | DDS 回调与现有健康源相同的失联 / 恢复判定 | 只看 alive_count > 0 就认为所有发布者健康 |
 | 存活 / 非存活 Writer 数 | DDS 回调的聚合计数，可能包含监控进程实体 | 在线 / 离线无人机数量 |
 
-- 观测全部五类 Topic：`UAV_STATE`、`COLLISION_ALERT`、`AVOIDANCE_COMMAND`、`MISSION_COMMAND`、`SYSTEM_STATUS`。
-- 本项目目前仅在 `UAV_STATE`、`SYSTEM_STATUS` 上注册 Deadline / Liveliness 回调。其余三类显示“未采集”，协议用 `null` 表示，不以 `0` 冒充已观测。
+- 观测全部七类 Topic：`UAV_STATE`、`COLLISION_ALERT`、`AVOIDANCE_COMMAND`、`MISSION_COMMAND`、`SYSTEM_STATUS`、`FORMATION_COMMAND`、`ENVIRONMENT_MAP`。
+- 本项目目前仅在 `UAV_STATE`、`SYSTEM_STATUS` 上注册 Deadline / Liveliness 回调。其余五类显示“未采集”，协议用 `null` 表示，不以 `0` 冒充已观测。
 - `MISSION_COMMAND` 即使发给其他 UAV，也计入 Reader 样本数；原有目标过滤和命令消费逻辑保持有效。
 - 诊断接口 `ICommunicationDiagnosticsSource::getCommunicationDiagnostics()` 返回副本，不消耗原有 `ICommunicationHealthSource` 的增量和业务接收队列。
 - 事件最多保留最近 64 条，有递增 ID；样本 / 事件累计直到通信实例重新启动才重置。超过 JavaScript 精确整数范围的累计显示“≈”，速率停止估计。
@@ -30,7 +30,7 @@
 ## 协议增量
 
 `schema_version` 保持 `1.0`，新增可选根字段 `dds`。旧数据不含此字段仍可显示轨迹。
-`available=true` 时必须有五类不同名称的 Topic，事件按 ID 升序，最多 64 条。
+`available=true` 时当前 feed 提供七类不同名称的 Topic；前端也接受历史五类和六类录制。事件按 ID 升序，最多 64 条。
 
 ```text
 dds
@@ -108,7 +108,7 @@ Set-Location D:\DDS_Project\multi-uav-dds-avoidance\out\build\x64-Debug-v140-ZRD
 
 打开 `http://127.0.0.1:4173`，选择“DDS 仿真”及“DDS 通信观测”。约等待一次发现过程后：
 
-1. Domain 81 / Observer 9001；五类 Topic 的样本累计增长，默认 100ms 发布间隔，接收速率应接近 10Hz，允许发现过程和调度带来的波动。
+1. Domain 81 / Observer 9001；已启动发布端的 Topic 样本累计增长；按需 Topic 没有发布端时保持 0 是正常现象。
 2. 每 16 秒循环：发布 6 秒、停发 4 秒、恢复发布 6 秒。终端显示 `PUBLISH / SILENCE / RECOVER`。
 3. 停发时，样本累计停止、接收年龄增长，UAV_STATE / SYSTEM_STATUS 出现 Deadline 未满足事件；Liveliness 可能仍存活，这是 AUTOMATIC 策略的预期区别。
 4. 恢复后样本累计继续、近期接收恢复，历史 Deadline 累计保留。
@@ -140,6 +140,6 @@ Stop-Process -Id $ddsDemo.Id -Force
 ## 回归与暂缓验收
 
 SDK 无关单元测试覆盖并发计数、非消费读取、保留上限、重置、时钟回退及序列化。
-新增 Windows 原生集成测试覆盖五类样本、目标过滤保持、原有消息与健康增量不被消费、实际本地 QoS、Domain 82 / 83 隔离及真实 Deadline 回调；已有 ZRDDS 集成测试继续负责进程失联场景回归。
+Windows 原生集成测试现覆盖七类样本、目标过滤保持、原有消息与健康增量不被消费、实际本地 QoS、Domain 82 / 83 隔离及真实 Deadline 回调；已有 ZRDDS 集成测试继续负责进程失联场景回归。
 
 本次无实机时可完成上述软件验收。实机阶段另记录：Domain 80 真机状态经现有桥接到达、不同飞机身份与轨迹正确、停发 / 断链 / 恢复时的新鲜度和 DDS 事件正确、只读观测未影响原有控制链路。出现问题后另提 PR，不把尚未执行的步骤标成通过。
