@@ -36,7 +36,7 @@ export function useVisualizationStream() {
     receivedAt.current = 0;
     if (playback.recording) {
       setStreamState("FILE_REPLAY");
-      setConnectionDetail("本机记录文件 · 未连接网关；位置、DDS 回调和指标均为记录时的历史数据。");
+      setConnectionDetail("离线记录/轨迹文件 · 位置、态势与分析均来源于导入的历史帧。");
       return;
     }
     if (sourceSelection === "DEMO") {
@@ -72,6 +72,7 @@ export function useVisualizationStream() {
     }, 50);
     return () => window.clearInterval(timer);
   }, [playback.recording, playback.playing, playback.speed]);
+
   const frames = playback.recording?.frames ?? history.frozen ?? history.live;
   const paused = fileReplay ? !playback.playing : history.frozen !== null;
   const cursor = Math.max(0, Math.min(fileReplay ? playback.cursor : history.cursor, frames.length - 1));

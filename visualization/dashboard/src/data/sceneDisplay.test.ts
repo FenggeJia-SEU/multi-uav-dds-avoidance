@@ -86,7 +86,7 @@ it("keeps forecast/CPA legend separate when ordinary layers are hidden", () => {
   for (const text of ["历史轨迹", "速度箭头", "当前安全圆柱", "参考平面投影"]) expect(off).not.toContain(text);
   for (const text of ["机体", "预测虚线", "预测误差球", "CPA 点与连线"]) expect(off).toContain(text);
   const on = renderToStaticMarkup(createElement(AirspaceLegend, { ...props, layers: DEFAULT_SCENE_LAYERS }));
-  expect(on).toContain("参考平面投影"); expect(on).toContain("当前安全圆柱");
+  expect(on).toContain("参考平面投影"); expect(on).toContain("安全圆柱");
 });
 
 it("labels projection and inferred direction honestly, including negative relative height", () => {

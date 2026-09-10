@@ -14,6 +14,6 @@ export function SceneLayerControls({ layers, onChange, selected }:
     </fieldset>
     {layers.projection && <p>投影到 ENU 零高度参考平面（U=0），非地形或离地高度。
       {selected && <strong> UAV-{selected.uav_id}：U={selected.position_enu_m.up.toFixed(2)} m</strong>}</p>}
-    <p>机体为示意图标；方向标记表示水平速度方向，非实机姿态。水平速度低于 0.1 m/s 或状态过期时不显示方向标记。</p>
+    <p>机体为示意图标；方向标记表示水平速度方向与标量速度大小，非实机姿态。水平速度低于 0.1 m/s 或状态过期时不显示方向标记。</p>
   </div>;
 }

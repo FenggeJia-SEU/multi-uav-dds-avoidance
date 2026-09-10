@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { RiskLevel, VisualizationSnapshot } from "../types";
+import type { RiskLevel, VisualizationSnapshot, UavSnapshot } from "../types";
 import { trajectorySegments } from "../data/sourceSession";
 import type { PairPrediction, PredictionResult, VehiclePrediction } from "../data/trajectoryPrediction";
 import type { FormationMetadata } from "../data/formation";
@@ -63,7 +63,7 @@ export function AirspaceLegend({ snapshot, prediction, selectedUavId, selectedPa
       {layers.velocity && velocityExample && <LegendItem symbol="velocity" color={velocityColor}>速度箭头{velocityExample.uav_id !== example?.uav_id && `（UAV-${velocityExample.uav_id}）`}</LegendItem>}
       {layers.projection && snapshot.uavs.length > 0 && <LegendItem symbol="projection" color={color}>参考平面投影</LegendItem>}
       {snapshot.uavs.some(u => u.target_position_enu_m && !snapshot.simulation?.formation?.slots.some(s => s.uav_id === u.uav_id)) && <LegendItem symbol="target" color={color}>目标圆环</LegendItem>}
-      {layers.safety && snapshot.uavs.length > 0 && snapshot.safety_envelope.configured && <LegendItem symbol="cylinder" color={color}>当前安全圆柱</LegendItem>}
+      {layers.safety && snapshot.uavs.length > 0 && <LegendItem symbol="cylinder" color={color}>安全圆柱</LegendItem>}
       {drawableAlerts.some(a => a.risk_level === "CRITICAL") && <LegendItem symbol="alert" color={alertColor("CRITICAL")}>{source} 严重冲突</LegendItem>}
       {drawableAlerts.some(a => a.risk_level !== "CRITICAL") && <LegendItem symbol="alert" color={alertColor("WARNING")}>{source} 冲突预警</LegendItem>}
       {forecastExample && <LegendItem symbol="forecast" color={forecastColor}>预测虚线{forecastExample.uavId !== example?.uav_id && `（UAV-${forecastExample.uavId}）`}</LegendItem>}
@@ -130,17 +130,76 @@ function addTrajectory(
   color: number,
 ) {
   trajectorySegments(frames, uavId).forEach((segment) => {
-  const points = segment.map(toThree);
-  const geometry = new THREE.BufferGeometry().setFromPoints(points);
-  const material = new THREE.LineBasicMaterial({
-    color,
-    transparent: true,
-    opacity: 0.62,
-  });
-  group.add(new THREE.Line(geometry, material));
+    const points = segment.map(toThree);
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    const material = new THREE.LineBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.62,
+    });
+    group.add(new THREE.Line(geometry, material));
   });
 }
 
+function addSafetyCylinder(
+  group: THREE.Group,
+  uav: UavSnapshot,
+  color: number,
+  snapshot: VisualizationSnapshot,
+) {
+  const horizontalRadius = snapshot.safety_envelope.horizontal_m ?? 2.5;
+  const verticalHeight = (snapshot.safety_envelope.vertical_m ?? 3.0) * 2;
+  const pos = toThree(uav.position_enu_m);
+
+  const geometry = new THREE.CylinderGeometry(
+    horizontalRadius,
+    horizontalRadius,
+    verticalHeight,
+    24,
+    1,
+    true,
+  );
+  const material = new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity: 0.18,
+    wireframe: true,
+    depthWrite: false,
+  });
+  const cylinder = new THREE.Mesh(geometry, material);
+  cylinder.position.copy(pos);
+  group.add(cylinder);
+}
+
+function addVelocityArrow(
+  group: THREE.Group,
+  uav: UavSnapshot,
+  color: number,
+) {
+  if (!uav.velocity_enu_mps) return;
+  const vx = uav.velocity_enu_mps.east;
+  const vy = uav.velocity_enu_mps.up;
+  const vz = -uav.velocity_enu_mps.north;
+  const speed = Math.hypot(vx, vy, vz);
+
+  if (speed < 0.1) return;
+
+  const dir = new THREE.Vector3(vx, vy, vz).normalize();
+  const origin = toThree(uav.position_enu_m);
+  const arrowLength = Math.max(1.0, speed * 1.5);
+  const headLength = Math.min(0.6, arrowLength * 0.3);
+  const headWidth = headLength * 0.5;
+
+  const arrow = new THREE.ArrowHelper(
+    dir,
+    origin,
+    arrowLength,
+    color,
+    headLength,
+    headWidth,
+  );
+  group.add(arrow);
+}
 
 function addPredictions(group: THREE.Group, prediction: PredictionResult, selectedUavId: number | null,
   selectedPair: PairPrediction | null, showUncertainty: boolean, snapshot: VisualizationSnapshot) {
@@ -341,7 +400,10 @@ export function AirspaceScene({
     state.scene.add(dataGroup);
 
     snapshot.uavs.forEach((uav, index) => {
-      if (layers.trails) addTrajectory(dataGroup, frames, uav.uav_id, UAV_COLORS[index % UAV_COLORS.length]);
+      const color = UAV_COLORS[index % UAV_COLORS.length];
+      if (layers.trails) addTrajectory(dataGroup, frames, uav.uav_id, color);
+      if (layers.safety) addSafetyCylinder(dataGroup, uav, color, snapshot);
+      if (layers.velocity) addVelocityArrow(dataGroup, uav, color);
       addUavMarker(dataGroup, snapshot, index, selectedUavId, state.pulseMaterials, layers);
     });
     if (prediction) addPredictions(dataGroup, prediction, selectedUavId, selectedPair, showUncertainty, snapshot);

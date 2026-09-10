@@ -11,7 +11,7 @@ export type DemoScenarioId =
   | "CROSSING"
   | "OVERTAKING"
   | "THREE_UAV"
-  | "RECOVERY";
+  | "COMPLEX_MULTI";
 
 export type DemoPlannerId =
   | "APF"
@@ -31,7 +31,7 @@ export const DEMO_SCENARIOS: DemoOption<DemoScenarioId>[] = [
   { id: "CROSSING", label: "双机交叉", description: "西向东与南向北航迹交叉" },
   { id: "OVERTAKING", label: "同向追越", description: "后机绕行较慢前机" },
   { id: "THREE_UAV", label: "三机汇聚", description: "等边三角形顶点向中心汇聚" },
-  { id: "RECOVERY", label: "任务恢复", description: "避障后继续飞向对侧任务点" },
+  { id: "COMPLEX_MULTI", label: "复杂多机冲突", description: "五机多方位向中心交叉会聚" },
 ];
 
 export const DEMO_PLANNERS: DemoOption<DemoPlannerId>[] = [
@@ -111,7 +111,7 @@ function scenarioPaths(scenario: DemoScenarioId): DemoPath[] {
         },
       ];
     case "THREE_UAV": {
-      const triangleNorth = 18 * Math.sqrt(3) / 2;
+      const triangleNorth = (18 * Math.sqrt(3)) / 2;
       return [
         { id: 1, start: vector(-18, 0), goal: vector(18, 0) },
         {
@@ -126,10 +126,13 @@ function scenarioPaths(scenario: DemoScenarioId): DemoPath[] {
         },
       ];
     }
-    case "RECOVERY":
+    case "COMPLEX_MULTI":
       return [
-        { id: 1, start: vector(-24, 0), goal: vector(26, 0) },
-        { id: 2, start: vector(24, 0), goal: vector(-26, 0) },
+        { id: 1, start: vector(-20, 0), goal: vector(20, 0) },
+        { id: 2, start: vector(20, 0), goal: vector(-20, 0) },
+        { id: 3, start: vector(0, -20), goal: vector(0, 20) },
+        { id: 4, start: vector(-14, -14), goal: vector(14, 14) },
+        { id: 5, start: vector(14, -14), goal: vector(-14, 14) },
       ];
   }
 }
@@ -144,7 +147,7 @@ function plannerWeight(
   index: number,
 ): number {
   if (path.lateralWeight !== undefined) return path.lateralWeight;
-  if (planner === "VO") return index === 0 ? 1 : 0.18;
+  if (planner === "VO") return index % 2 === 0 ? 1 : 0.18;
   if (planner === "RVO") return 0.78;
   return 1;
 }
@@ -380,10 +383,10 @@ export function makeDemoSnapshot(
       },
     ],
     safety_envelope: {
-      configured: false,
-      horizontal_m: null,
-      vertical_m: null,
-      source: "NOT_CONFIGURED",
+      configured: true,
+      horizontal_m: 2.5,
+      vertical_m: 3.0,
+      source: "DEMO_DEFAULT",
     },
   };
 }
