@@ -31,6 +31,10 @@ namespace multi_uav
 			public ICommunicationDiagnosticsSource
 		{
 		public:
+            bool publishObjectDetection(
+                const core::ObjectDetection& detection) override;
+            std::vector<core::ObjectDetection>
+                takeObjectDetections() override;
             bool publishEnvironmentMapFeature(
                 const core::EnvironmentMapFeature& feature) override;
             std::vector<core::EnvironmentMapFeature>

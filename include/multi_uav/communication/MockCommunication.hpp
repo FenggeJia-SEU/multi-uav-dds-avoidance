@@ -4,6 +4,7 @@
 #include <vector>
 #include "multi_uav/communication/EnvironmentMapInbox.hpp"
 #include "multi_uav/communication/FormationCommandInbox.hpp"
+#include "multi_uav/communication/ObjectDetectionInbox.hpp"
 #include <cstdint>
 #include <map>
 #include <utility>
@@ -34,6 +35,10 @@ namespace multi_uav
 			public IMonitoringEventSource
 		{
 		public:
+            bool publishObjectDetection(
+                const core::ObjectDetection& detection) override;
+            std::vector<core::ObjectDetection>
+                takeObjectDetections() override;
             bool publishEnvironmentMapFeature(
                 const core::EnvironmentMapFeature& feature) override;
             std::vector<core::EnvironmentMapFeature>
@@ -115,6 +120,7 @@ namespace multi_uav
 				takeObservedAvoidanceCommands() override;
 
 		private:
+            ObjectDetectionInbox object_detection_inbox_; // Protected by bus_mutex_.
             EnvironmentMapInbox environment_map_inbox_; // Protected by bus_mutex_.
             FormationCommandInbox formation_inbox_; // Protected by bus_mutex_.
 			/**

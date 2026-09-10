@@ -70,6 +70,13 @@ add_library(multi_uav_environment STATIC
 target_include_directories(multi_uav_environment PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
+# Transport-neutral vision orchestration. Inference runtimes are injected
+# through IObjectDetector and therefore do not impose OpenCV/ONNX dependencies.
+add_library(multi_uav_vision STATIC
+    src/vision/VisionNode.cpp)
+target_include_directories(multi_uav_vision PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
 # Pure avoidance algorithm library. It has no DDS/ZRDDS dependency.
 add_library(
     multi_uav_avoidance
@@ -400,6 +407,8 @@ if(ENABLE_ZRDDS)
         dds/generated/FormationCommandTypeSupport.cpp
         dds/generated/EnvironmentMap.cpp
         dds/generated/EnvironmentMapTypeSupport.cpp
+        dds/generated/ObjectDetection.cpp
+        dds/generated/ObjectDetectionTypeSupport.cpp
     )
 
     # The currently installed package is Windows x64 with VS2015 libraries.
@@ -542,7 +551,7 @@ if(ENABLE_ZRDDS)
     configure_zrdds_license(multi_uav_dds)
 
     # Read-only DDS-to-NDJSON feed consumed by visualization/gateway.py.
-    # It projects business payloads plus diagnostics for all seven DDS topics.
+    # It projects business payloads plus diagnostics for all eight DDS topics.
     add_executable(
         visualization_dds_feed
         apps/visualization_dds_feed.cpp
@@ -561,6 +570,8 @@ if(ENABLE_ZRDDS)
         dds/generated/FormationCommandTypeSupport.cpp
         dds/generated/EnvironmentMap.cpp
         dds/generated/EnvironmentMapTypeSupport.cpp
+        dds/generated/ObjectDetection.cpp
+        dds/generated/ObjectDetectionTypeSupport.cpp
     )
 
     target_include_directories(
@@ -643,6 +654,8 @@ if(ENABLE_ZRDDS)
     add_visualization_dds_tool(sand_table_patrol_simulation
         apps/sand_table_patrol_simulation.cpp)
     target_link_libraries(sand_table_patrol_simulation PRIVATE multi_uav_environment)
+    add_visualization_dds_tool(vision_node apps/vision_node.cpp)
+    target_link_libraries(vision_node PRIVATE multi_uav_vision)
 
     # Read-only real UAV UDP state ingress. One process represents one UAV and
     # republishes only validated state through the existing ZRDDS adapter.
@@ -664,6 +677,8 @@ if(ENABLE_ZRDDS)
         dds/generated/FormationCommandTypeSupport.cpp
         dds/generated/EnvironmentMap.cpp
         dds/generated/EnvironmentMapTypeSupport.cpp
+        dds/generated/ObjectDetection.cpp
+        dds/generated/ObjectDetectionTypeSupport.cpp
     )
 
     target_include_directories(
@@ -733,6 +748,8 @@ if(ENABLE_ZRDDS)
         dds/generated/FormationCommandTypeSupport.cpp
         dds/generated/EnvironmentMap.cpp
         dds/generated/EnvironmentMapTypeSupport.cpp
+        dds/generated/ObjectDetection.cpp
+        dds/generated/ObjectDetectionTypeSupport.cpp
     )
 
     target_include_directories(
@@ -805,6 +822,8 @@ if(ENABLE_ZRDDS)
         dds/generated/FormationCommandTypeSupport.cpp
         dds/generated/EnvironmentMap.cpp
         dds/generated/EnvironmentMapTypeSupport.cpp
+        dds/generated/ObjectDetection.cpp
+        dds/generated/ObjectDetectionTypeSupport.cpp
     )
 
     target_include_directories(
@@ -874,6 +893,8 @@ if(ENABLE_ZRDDS)
             dds/generated/FormationCommandTypeSupport.cpp
             dds/generated/EnvironmentMap.cpp
             dds/generated/EnvironmentMapTypeSupport.cpp
+            dds/generated/ObjectDetection.cpp
+            dds/generated/ObjectDetectionTypeSupport.cpp
         )
 
         target_include_directories(
@@ -963,6 +984,21 @@ if(BUILD_TESTING)
         multi_uav_environment Threads::Threads)
     add_test(NAME environment_map_communication_mock_tests
         COMMAND environment_map_communication_mock_tests)
+    add_executable(vision_node_tests
+        tests/VisionNodeTests.cpp
+        src/communication/MockCommunication.cpp)
+    target_link_libraries(vision_node_tests PRIVATE
+        multi_uav_vision Threads::Threads)
+    add_test(NAME vision_node_tests COMMAND vision_node_tests)
+    add_executable(object_detection_communication_mock_tests
+        tests/ObjectDetectionCommunicationTests.cpp
+        src/communication/MockCommunication.cpp)
+    target_include_directories(object_detection_communication_mock_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(object_detection_communication_mock_tests PRIVATE
+        Threads::Threads)
+    add_test(NAME object_detection_communication_mock_tests
+        COMMAND object_detection_communication_mock_tests)
     add_executable(sand_table_road_patrol_tests
         tests/SandTableRoadPatrolTests.cpp)
     target_link_libraries(sand_table_road_patrol_tests PRIVATE
@@ -993,6 +1029,20 @@ if(BUILD_TESTING)
         set_tests_properties(environment_map_communication_zrdds_integration_tests PROPERTIES
             WORKING_DIRECTORY "$<TARGET_FILE_DIR:environment_map_communication_zrdds_integration_tests>"
             TIMEOUT 90 RUN_SERIAL TRUE)
+        add_visualization_dds_tool(object_detection_communication_zrdds_integration_tests
+            tests/ObjectDetectionCommunicationTests.cpp)
+        target_compile_definitions(object_detection_communication_zrdds_integration_tests
+            PRIVATE OBJECT_DETECTION_USE_ZRDDS)
+        target_link_libraries(object_detection_communication_zrdds_integration_tests PRIVATE
+            Threads::Threads)
+        add_test(NAME object_detection_communication_zrdds_integration_tests
+            COMMAND object_detection_communication_zrdds_integration_tests)
+        set_tests_properties(object_detection_communication_zrdds_integration_tests PROPERTIES
+            WORKING_DIRECTORY "$<TARGET_FILE_DIR:object_detection_communication_zrdds_integration_tests>"
+            TIMEOUT 90 RUN_SERIAL TRUE)
+        add_test(NAME vision_node_describe COMMAND vision_node --describe)
+        set_tests_properties(vision_node_describe PROPERTIES
+            WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision_node>")
     endif()
 
 
@@ -2464,6 +2514,8 @@ if(BUILD_TESTING)
             dds/generated/FormationCommandTypeSupport.cpp
             dds/generated/EnvironmentMap.cpp
             dds/generated/EnvironmentMapTypeSupport.cpp
+            dds/generated/ObjectDetection.cpp
+            dds/generated/ObjectDetectionTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2515,6 +2567,8 @@ if(BUILD_TESTING)
             dds/generated/FormationCommandTypeSupport.cpp
             dds/generated/EnvironmentMap.cpp
             dds/generated/EnvironmentMapTypeSupport.cpp
+            dds/generated/ObjectDetection.cpp
+            dds/generated/ObjectDetectionTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2567,6 +2621,8 @@ if(BUILD_TESTING)
             dds/generated/FormationCommandTypeSupport.cpp
             dds/generated/EnvironmentMap.cpp
             dds/generated/EnvironmentMapTypeSupport.cpp
+            dds/generated/ObjectDetection.cpp
+            dds/generated/ObjectDetectionTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2623,6 +2679,8 @@ if(BUILD_TESTING)
             dds/generated/FormationCommandTypeSupport.cpp
             dds/generated/EnvironmentMap.cpp
             dds/generated/EnvironmentMapTypeSupport.cpp
+            dds/generated/ObjectDetection.cpp
+            dds/generated/ObjectDetectionTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2677,6 +2735,8 @@ if(BUILD_TESTING)
             dds/generated/FormationCommandTypeSupport.cpp
             dds/generated/EnvironmentMap.cpp
             dds/generated/EnvironmentMapTypeSupport.cpp
+            dds/generated/ObjectDetection.cpp
+            dds/generated/ObjectDetectionTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2731,6 +2791,8 @@ if(BUILD_TESTING)
             dds/generated/FormationCommandTypeSupport.cpp
             dds/generated/EnvironmentMap.cpp
             dds/generated/EnvironmentMapTypeSupport.cpp
+            dds/generated/ObjectDetection.cpp
+            dds/generated/ObjectDetectionTypeSupport.cpp
         )
 
         target_include_directories(
@@ -2799,6 +2861,8 @@ if(BUILD_TESTING)
                 dds/generated/FormationCommandTypeSupport.cpp
                 dds/generated/EnvironmentMap.cpp
                 dds/generated/EnvironmentMapTypeSupport.cpp
+                dds/generated/ObjectDetection.cpp
+                dds/generated/ObjectDetectionTypeSupport.cpp
             )
 
             target_include_directories(

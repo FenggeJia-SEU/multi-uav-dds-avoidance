@@ -41,6 +41,36 @@ namespace multi_uav
 			stop();
 		}
 
+        bool MockCommunication::publishObjectDetection(
+            const core::ObjectDetection& detection)
+        {
+            std::lock_guard<std::mutex> lock(bus_mutex_);
+            if (!running_ || detection.source_id != local_uav_id_ ||
+                !core::validObjectDetection(detection))
+            {
+                return false;
+            }
+            for (MockCommunication* node : nodes_)
+            {
+                if (node != nullptr && node->running_)
+                {
+                    node->object_detection_inbox_.enqueue(detection);
+                }
+            }
+            return true;
+        }
+
+        std::vector<core::ObjectDetection>
+            MockCommunication::takeObjectDetections()
+        {
+            std::lock_guard<std::mutex> lock(bus_mutex_);
+            if (!running_)
+            {
+                return {};
+            }
+            return object_detection_inbox_.take();
+        }
+
         bool MockCommunication::publishEnvironmentMapFeature(
             const core::EnvironmentMapFeature& feature)
         {
@@ -140,6 +170,7 @@ namespace multi_uav
 			);
 
 			running_ = false;
+            object_detection_inbox_.reset();
             environment_map_inbox_.reset();
             formation_inbox_.reset();
 			local_uav_id_ = 0;

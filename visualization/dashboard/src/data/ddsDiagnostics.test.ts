@@ -31,12 +31,13 @@ function render(snapshot: VisualizationSnapshot, streamState: "CONNECTED" | "DIS
 }
 
 describe("DDS diagnostics contract", () => {
-  it("accepts all seven real topic projections and legacy diagnostics", () => {
+  it("accepts all eight real topic projections and legacy diagnostics", () => {
     expect(isDdsDiagnostics(frame().dds)).toBe(true);
     const legacy = frame(); legacy.dds!.topics.pop();
     expect(parseSnapshot(JSON.stringify(legacy))).not.toBeNull();
     expect(render(frame())).toContain("编队指令");
     expect(render(frame())).toContain("环境地图");
+    expect(render(frame())).toContain("目标识别");
     expect(parseSnapshot(JSON.stringify(frame()))).not.toBeNull();
     expect(parseSnapshot(JSON.stringify(emptySnapshot("REAL")))).not.toBeNull();
   });

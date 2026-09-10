@@ -1,0 +1,17 @@
+// Normalized image-plane detections published by VisionNode.
+struct ObjectDetection
+{
+    unsigned long source_id; //@key
+    unsigned long detection_index; //@key
+    unsigned long long frame_id;
+    unsigned long detection_count;
+    unsigned long long capture_timestamp_ms;
+    unsigned long long valid_until_ms;
+    unsigned long class_id;
+    double confidence;
+    double center_x_norm;
+    double center_y_norm;
+    double width_norm;
+    double height_norm;
+    double range_m;
+};

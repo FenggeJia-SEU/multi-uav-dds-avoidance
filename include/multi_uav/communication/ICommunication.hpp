@@ -3,6 +3,7 @@
 #include <vector>
 #include "multi_uav/core/EnvironmentMap.hpp"
 #include "multi_uav/core/FormationCommand.hpp"
+#include "multi_uav/core/ObjectDetection.hpp"
 
 #include "multi_uav/core/Types.hpp"
 
@@ -25,6 +26,12 @@ namespace multi_uav
 		class ICommunication
 		{
 		public:
+            // Optional camera-perception channel. One complete frame is sent
+            // as detection_count samples; an empty frame uses one zero-count marker.
+            virtual bool publishObjectDetection(
+                const core::ObjectDetection&) { return false; }
+            virtual std::vector<core::ObjectDetection>
+                takeObjectDetections() { return {}; }
             // Optional versioned digital-map channel. Each sample is one
             // feature in ENVIRONMENT_MAP; unsupported transports return false.
             virtual bool publishEnvironmentMapFeature(

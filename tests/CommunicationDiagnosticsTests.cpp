@@ -29,7 +29,7 @@ int main(int argc, char** argv)
     qos.liveliness = "AUTOMATIC";
     qos.lease_ms = 1500;
     auto initial = recorder.snapshot(1000, 100);
-    require(initial.topics.size() == 7 && initial.available, "all seven topics must be reported");
+    require(initial.topics.size() == 8 && initial.available, "all eight topics must be reported");
     for (const auto& topic : initial.topics) recorder.configure(topic.topic, qos, qos);
     recorder.sample(CommunicationTopic::MISSION_COMMAND, 900, 1000, 200);
     recorder.deadline(CommunicationTopic::UAV_STATE, 3, 1000);

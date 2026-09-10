@@ -18,7 +18,8 @@ enum class CommunicationTopic
         MISSION_COMMAND,
         SYSTEM_STATUS,
         FORMATION_COMMAND,
-        ENVIRONMENT_MAP
+        ENVIRONMENT_MAP,
+        OBJECT_DETECTION
 };
 
 

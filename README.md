@@ -39,6 +39,11 @@
   the dashboard without exposing domain or executable selection over HTTP. A
   restart also replaces the native DDS feed and does not report `RUNNING` until
   the new map and fresh states from UAV 7201/7202/7203 have been observed.
+- A transport-neutral `VisionNode` accepts an injected detector backend and
+  publishes validated, expiring image-plane results on `OBJECT_DETECTION`.
+  Complete frames are reassembled atomically per source; the supplied
+  executable uses an explicit deterministic synthetic backend so this PR does
+  not add a hidden camera, model, OpenCV or ONNX Runtime dependency.
 
 Visualization data gateway and browser-facing contract:
 [`docs/visualization/VisualizationGateway.md`](docs/visualization/VisualizationGateway.md).
@@ -51,6 +56,9 @@ Surveyed sand-table map contract and publisher:
 
 Road topology, software patrol and browser acceptance:
 [`docs/environment/SandTableRoadPatrol.md`](docs/environment/SandTableRoadPatrol.md).
+
+VisionNode extension boundary and `OBJECT_DETECTION` contract:
+[`docs/vision/ObjectDetection.md`](docs/vision/ObjectDetection.md).
 
 Real-UAV state bridge protocol and bring-up notes:
 [`docs/real_uav/RealUavUdpStateBridge.md`](docs/real_uav/RealUavUdpStateBridge.md).

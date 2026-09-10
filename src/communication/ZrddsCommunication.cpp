@@ -50,6 +50,12 @@
 #include "EnvironmentMapDataReader.h"
 #include "multi_uav/communication/EnvironmentMapInbox.hpp"
 
+#include "ObjectDetection.h"
+#include "ObjectDetectionTypeSupport.h"
+#include "ObjectDetectionDataWriter.h"
+#include "ObjectDetectionDataReader.h"
+#include "multi_uav/communication/ObjectDetectionInbox.hpp"
+
 #include "SystemStatus.h"
 #include "SystemStatusTypeSupport.h"
 #include "SystemStatusDataWriter.h"
@@ -1251,6 +1257,73 @@ namespace multi_uav
                 }
             };
 
+            struct ObjectDetectionListener : public DDS::DataReaderListener
+            {
+                Impl* owner;
+                explicit ObjectDetectionListener(Impl* value) : owner(value) {}
+
+                void on_data_available(DDS::DataReader* reader) override
+                {
+                    std::lock_guard<std::mutex> callback_lock(
+                        owner->object_detection_callback_mutex);
+                    if (owner->object_detection_stopping) return;
+
+                    ::ObjectDetectionDataReader* typed =
+                        dynamic_cast<::ObjectDetectionDataReader*>(reader);
+                    if (typed == nullptr) return;
+
+                    ::ObjectDetectionSeq samples;
+                    DDS::SampleInfoSeq infos;
+                    if (typed->take(samples, infos, LENGTH_UNLIMITED,
+                        DDS::ANY_SAMPLE_STATE, DDS::ANY_VIEW_STATE,
+                        DDS::ANY_INSTANCE_STATE) != DDS::RETCODE_OK)
+                    {
+                        return;
+                    }
+
+                    {
+                        std::lock_guard<std::mutex> lock(
+                            owner->object_detection_mutex);
+                        for (unsigned int index = 0; index < infos.length(); ++index)
+                        {
+                            if (!infos[index].valid_data) continue;
+                            const ::ObjectDetection& sample = samples[index];
+                            owner->diagnostics.sample(
+                                CommunicationTopic::OBJECT_DETECTION,
+                                sample.capture_timestamp_ms,
+                                diagnosticsWallClockMs());
+
+                            core::ObjectDetection detection;
+                            detection.source_id = sample.source_id;
+                            detection.detection_index = sample.detection_index;
+                            detection.frame_id = sample.frame_id;
+                            detection.detection_count = sample.detection_count;
+                            detection.capture_timestamp_ms =
+                                sample.capture_timestamp_ms;
+                            detection.valid_until_ms = sample.valid_until_ms;
+                            detection.class_id = sample.class_id;
+                            detection.confidence = sample.confidence;
+                            detection.center_x_norm = sample.center_x_norm;
+                            detection.center_y_norm = sample.center_y_norm;
+                            detection.width_norm = sample.width_norm;
+                            detection.height_norm = sample.height_norm;
+                            detection.range_m = sample.range_m;
+                            owner->object_detection_inbox.enqueue(detection);
+                        }
+                    }
+                    typed->return_loan(samples, infos);
+                }
+            };
+
+            DDS::Topic* object_detection_topic = nullptr;
+            DDS::DataReader* object_detection_reader = nullptr;
+            ::ObjectDetectionDataWriter* object_detection_writer = nullptr;
+            std::mutex object_detection_callback_mutex;
+            std::mutex object_detection_mutex;
+            bool object_detection_stopping = false;
+            ObjectDetectionInbox object_detection_inbox;
+            ObjectDetectionListener object_detection_listener;
+
             DDS::Topic* environment_map_topic = nullptr;
             DDS::DataReader* environment_map_reader = nullptr;
             ::EnvironmentMapDataWriter* environment_map_writer = nullptr;
@@ -1472,6 +1545,7 @@ namespace multi_uav
 
 			Impl()
 				: formation_listener(this),
+                object_detection_listener(this),
                 environment_map_listener(this),
                 listener(this),
 				collision_alert_listener(this),
@@ -1610,6 +1684,16 @@ namespace multi_uav
 			void cleanup()
 			{
                 {
+                    std::lock_guard<std::mutex> lock(
+                        object_detection_callback_mutex);
+                    object_detection_stopping = true;
+                }
+                if (object_detection_reader != nullptr)
+                {
+                    object_detection_reader->set_listener(
+                        nullptr, DDS::STATUS_MASK_NONE);
+                }
+                {
                         std::lock_guard<std::mutex> lock(environment_map_callback_mutex);
                         environment_map_stopping = true;
                     }
@@ -1697,7 +1781,18 @@ namespace multi_uav
 
 					DDS::ReturnCode_t delete_result;
 
-                    // ENVIRONMENT_MAP is created last and therefore released first.
+                    // OBJECT_DETECTION is created last and therefore released first.
+                    if (subscriber != nullptr && object_detection_reader != nullptr)
+                    {
+                        delete_result = subscriber->delete_datareader(
+                            object_detection_reader);
+                        if (delete_result == DDS::RETCODE_OK)
+                        {
+                            object_detection_reader = nullptr;
+                        }
+                    }
+
+                    // ENVIRONMENT_MAP is released before earlier topics.
                     if (subscriber != nullptr && environment_map_reader != nullptr)
                     {
                         delete_result = subscriber->delete_datareader(environment_map_reader);
@@ -1794,6 +1889,14 @@ namespace multi_uav
 							participant);
 					}
 				}
+
+                object_detection_topic = nullptr;
+                object_detection_reader = nullptr;
+                object_detection_writer = nullptr;
+                {
+                    std::lock_guard<std::mutex> lock(object_detection_mutex);
+                    object_detection_inbox.reset();
+                }
 
                 formation_topic = nullptr;
                 formation_reader = nullptr;
@@ -1991,6 +2094,12 @@ namespace multi_uav
                     std::lock_guard<std::mutex> callback_lock(
                         impl_->environment_map_callback_mutex);
                     impl_->environment_map_stopping = false;
+                }
+
+                {
+                    std::lock_guard<std::mutex> callback_lock(
+                        impl_->object_detection_callback_mutex);
+                    impl_->object_detection_stopping = false;
                 }
 
 			{
@@ -2940,6 +3049,77 @@ namespace multi_uav
                     diagnosticProfile(environment_map_reader_qos),
                     diagnosticWriterProfile(environment_map_writer_qos));
 
+                // OBJECT_DETECTION transports bounded image-plane slots. It stays
+                // VOLATILE because stale camera frames must never replay to a late joiner.
+                const DDS::Char* object_detection_type =
+                    ::ObjectDetectionTypeSupport::get_instance()->get_type_name();
+                if (object_detection_type == nullptr ||
+                    ::ObjectDetectionTypeSupport::get_instance()->register_type(
+                        impl_->participant, object_detection_type) != DDS::RETCODE_OK)
+                {
+                    impl_->cleanup();
+                    return false;
+                }
+                impl_->object_detection_topic = impl_->participant->create_topic(
+                    "OBJECT_DETECTION", object_detection_type,
+                    DDS::TOPIC_QOS_DEFAULT, nullptr, DDS::STATUS_MASK_NONE);
+                if (impl_->object_detection_topic == nullptr)
+                {
+                    impl_->cleanup();
+                    return false;
+                }
+
+                DDS::DataWriterQos object_detection_writer_qos;
+                DDS::DataReaderQos object_detection_reader_qos;
+                if (impl_->publisher->get_default_datawriter_qos(
+                        object_detection_writer_qos) != DDS::RETCODE_OK ||
+                    impl_->subscriber->get_default_datareader_qos(
+                        object_detection_reader_qos) != DDS::RETCODE_OK)
+                {
+                    impl_->cleanup();
+                    return false;
+                }
+                object_detection_writer_qos.reliability.kind =
+                    DDS::RELIABLE_RELIABILITY_QOS;
+                object_detection_reader_qos.reliability.kind =
+                    DDS::RELIABLE_RELIABILITY_QOS;
+                object_detection_writer_qos.durability.kind =
+                    DDS::VOLATILE_DURABILITY_QOS;
+                object_detection_reader_qos.durability.kind =
+                    DDS::VOLATILE_DURABILITY_QOS;
+                object_detection_writer_qos.history.kind = DDS::KEEP_LAST_HISTORY_QOS;
+                object_detection_reader_qos.history.kind = DDS::KEEP_LAST_HISTORY_QOS;
+                object_detection_writer_qos.history.depth = 4;
+                object_detection_reader_qos.history.depth = 4;
+                object_detection_writer_qos.lifespan.duration =
+                    durationFromMs(static_cast<int>(
+                        core::kMaxObjectDetectionLifetimeMs));
+
+                DDS::DataWriter* object_detection_writer =
+                    impl_->publisher->create_datawriter(
+                        impl_->object_detection_topic, object_detection_writer_qos,
+                        nullptr, DDS::STATUS_MASK_NONE);
+                impl_->object_detection_writer =
+                    dynamic_cast<::ObjectDetectionDataWriter*>(
+                        object_detection_writer);
+                if (impl_->object_detection_writer == nullptr)
+                {
+                    impl_->cleanup();
+                    return false;
+                }
+                impl_->object_detection_reader = impl_->subscriber->create_datareader(
+                    impl_->object_detection_topic, object_detection_reader_qos,
+                    &impl_->object_detection_listener, DDS::DATA_AVAILABLE_STATUS);
+                if (dynamic_cast<::ObjectDetectionDataReader*>(
+                        impl_->object_detection_reader) == nullptr)
+                {
+                    impl_->cleanup();
+                    return false;
+                }
+                impl_->diagnostics.configure(CommunicationTopic::OBJECT_DETECTION,
+                    diagnosticProfile(object_detection_reader_qos),
+                    diagnosticWriterProfile(object_detection_writer_qos));
+
 				impl_->diagnostics.setReady();
 
 			impl_->running = true;
@@ -3238,6 +3418,47 @@ namespace multi_uav
 		/**
 		 * @brief 通过 ZRDDS 发布一个版本化环境地图要素。
 		 */
+        bool ZrddsCommunication::publishObjectDetection(
+            const core::ObjectDetection& detection)
+        {
+            std::lock_guard<std::mutex> lock(impl_->lifecycle_mutex);
+            if (!impl_->running || impl_->object_detection_writer == nullptr ||
+                detection.source_id != impl_->local_uav_id ||
+                !core::validObjectDetection(detection))
+            {
+                return false;
+            }
+
+            ::ObjectDetection sample;
+            sample.source_id = detection.source_id;
+            sample.detection_index = detection.detection_index;
+            sample.frame_id = detection.frame_id;
+            sample.detection_count = detection.detection_count;
+            sample.capture_timestamp_ms = detection.capture_timestamp_ms;
+            sample.valid_until_ms = detection.valid_until_ms;
+            sample.class_id = detection.class_id;
+            sample.confidence = detection.confidence;
+            sample.center_x_norm = detection.center_x_norm;
+            sample.center_y_norm = detection.center_y_norm;
+            sample.width_norm = detection.width_norm;
+            sample.height_norm = detection.height_norm;
+            sample.range_m = detection.range_m;
+            return impl_->object_detection_writer->write(
+                sample, DDS::HANDLE_NIL_NATIVE) == DDS::RETCODE_OK;
+        }
+
+        std::vector<core::ObjectDetection>
+            ZrddsCommunication::takeObjectDetections()
+        {
+            std::lock_guard<std::mutex> lifecycle(impl_->lifecycle_mutex);
+            if (!impl_->running)
+            {
+                return {};
+            }
+            std::lock_guard<std::mutex> lock(impl_->object_detection_mutex);
+            return impl_->object_detection_inbox.take();
+        }
+
 		bool ZrddsCommunication::publishEnvironmentMapFeature(
             const core::EnvironmentMapFeature& feature)
         {

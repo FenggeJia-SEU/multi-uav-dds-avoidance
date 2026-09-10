@@ -9,9 +9,11 @@ flight-control output.
 
 ## Components
 
-- `visualization_dds_feed` observes state, alert, command, status, formation and
-  `ENVIRONMENT_MAP` data through the existing communication and monitoring
-  interfaces. It writes one NDJSON snapshot per interval.
+- `visualization_dds_feed` observes state, alert, command, status, formation,
+  `ENVIRONMENT_MAP` and `OBJECT_DETECTION` diagnostics through the existing
+  communication and monitoring interfaces. It writes one NDJSON snapshot per
+  interval. Detection boxes remain outside the browser snapshot until the
+  perception-fusion PR defines their map/aircraft association.
 - `visualization/gateway.py` uses only the Python standard library. It serves
   HTTP and WebSocket clients and provides `live`, `csv`, and `demo` sources.
 - `multi_uav_visualization` is a DDS-independent keyed snapshot store and JSON

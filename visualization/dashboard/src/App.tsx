@@ -502,7 +502,7 @@ export default function App() {
               </div>
               {communicationHealthy ? <Radio className="healthy-icon" size={19} /> : <WifiOff className="critical-icon" size={19} />}
             </div>
-            <button type="button" className="dds-open" onClick={() => setView("DDS")}>查看七类 Topic 与 QoS →</button>
+            <button type="button" className="dds-open" onClick={() => setView("DDS")}>查看八类 Topic 与 QoS →</button>
             <p className="dds-health-note">监控汇总：{communicationHealth}{stream.paused ? " · 历史帧" : ""}</p>
             <div className="health-grid">
               <div><span>当前算法</span><strong>{planner}</strong></div>

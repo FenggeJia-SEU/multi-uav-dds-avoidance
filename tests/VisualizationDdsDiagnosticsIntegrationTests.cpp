@@ -49,19 +49,28 @@ int main()
             map_feature.type = core::EnvironmentFeatureType::ROAD_SEGMENT;
             map_feature.timestamp_ms = now; map_feature.active = true;
             map_feature.length_m = 10.0; map_feature.width_m = 2.0;
+            core::ObjectDetection detection;
+            detection.source_id = 62001; detection.detection_index = 0;
+            detection.frame_id = sequence; detection.detection_count = 1;
+            detection.capture_timestamp_ms = now; detection.valid_until_ms = now + 750;
+            detection.class_id = 1; detection.confidence = 0.9;
+            detection.center_x_norm = 0.5; detection.center_y_norm = 0.5;
+            detection.width_norm = 0.2; detection.height_norm = 0.2;
             require(publisher.publishFormationCommand(formation), "Formation publication failed");
             require(publisher.publishEnvironmentMapFeature(map_feature),
                 "Environment-map publication failed");
+            require(publisher.publishObjectDetection(detection),
+                "Object-detection publication failed");
             require(publisher.publishState(state) && publisher.publishCollisionAlert(alert)
                 && publisher.publishAvoidanceCommand(avoidance) && publisher.publishMissionCommand(mission)
                 && publisher.publishSystemStatus(status), "DDS publication failed");
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             const auto observed = observer.getCommunicationDiagnostics();
-            all_received = observed.available && observed.topics.size() == 7;
+            all_received = observed.available && observed.topics.size() == 8;
             for (const auto& topic : observed.topics) all_received = all_received && topic.samples_total > 0;
         }
         require(all_received,
-            "observer must receive valid_data for all seven topics, including EnvironmentMap");
+            "observer must receive valid_data for all eight topics, including ObjectDetection");
         const auto first = observer.getCommunicationDiagnostics();
         const auto second = observer.getCommunicationDiagnostics();
         require(second.topics[3].samples_total >= first.topics[3].samples_total,
@@ -93,7 +102,7 @@ int main()
             "taking application health reset diagnostic history");
         observer.stop();
         require(!observer.getCommunicationDiagnostics().available, "stop must invalidate diagnostic session");
-        std::cout << "DDS diagnostics: seven topics, local QoS, non-consuming reads, domain isolation, Deadline passed\n";
+        std::cout << "DDS diagnostics: eight topics, local QoS, non-consuming reads, domain isolation, Deadline passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << std::endl;
