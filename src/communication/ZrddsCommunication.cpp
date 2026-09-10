@@ -1523,8 +1523,12 @@ namespace multi_uav
 				int alive_count_change,
 				int not_alive_count_change)
 			{
+				// ZRDDS may either move a departed Writer into the not-alive
+				// set or remove it from the alive set during discovery cleanup.
+				// Both deltas are evidence that a previously alive peer was lost.
 				const bool loss_reported =
-					not_alive_count_change > 0;
+					not_alive_count_change > 0 ||
+					alive_count_change < 0;
 				const bool recovery_reported =
 					alive_count_change > 0;
 				const bool initial_alive_state =
