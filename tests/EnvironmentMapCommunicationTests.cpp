@@ -104,8 +104,8 @@ int main(int argc, char** argv)
 #endif
 
         const core::TimestampMs timestamp = nowMs();
-        const auto revision1 = environment::makeDefaultSandTableMap(7101, 1, 1, timestamp);
-        require(revision1.size() == 12, "unexpected default map feature count");
+        const auto revision1 = environment::makeSurveyedSandTableMap(7101, 1, 2, timestamp);
+        require(revision1.size() == 16, "unexpected surveyed map feature count");
 
         auto invalid = revision1.front();
         invalid.source_id = 9999;
@@ -146,8 +146,8 @@ int main(int argc, char** argv)
         require(receiver.takeEnvironmentMapFeatures().empty(),
             "inconsistent metadata entered an immutable map revision");
 
-        const auto revision2 = environment::makeDefaultSandTableMap(
-            7101, 1, 2, timestamp + 1);
+        const auto revision2 = environment::makeSurveyedSandTableMap(
+            7101, 1, 3, timestamp + 1);
         const auto received2 = receiveRevision(publisher, receiver, revision2);
         require(received2.size() == revision2.size(),
             "new environment-map revision was not delivered");
@@ -178,7 +178,7 @@ int main(int argc, char** argv)
         receiver.stop();
         require(receiver.start(7102), "map receiver restart failed");
         require(publisher.publishEnvironmentMapFeature(revision1.front()),
-            "revision-one republish after receiver restart failed");
+            "baseline revision republish after receiver restart failed");
         require(receiver.takeEnvironmentMapFeatures().size() == 1,
             "receiver restart did not reset map revision baseline");
         publisher.stop();

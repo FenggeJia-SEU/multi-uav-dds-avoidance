@@ -5,14 +5,12 @@ import type {
   UavSnapshot,
   VisualizationSnapshot,
 } from "../types";
-import { defaultEnvironmentMaps } from "./environmentMap";
 
 export type DemoScenarioId =
   | "HEAD_ON"
   | "CROSSING"
   | "OVERTAKING"
-  | "THREE_UAV"
-  | "RECOVERY";
+  | "THREE_UAV";
 
 export type DemoPlannerId =
   | "APF"
@@ -28,11 +26,10 @@ export interface DemoOption<T extends string> {
 }
 
 export const DEMO_SCENARIOS: DemoOption<DemoScenarioId>[] = [
-  { id: "HEAD_ON", label: "双机对头", description: "两机沿东西轴相向飞行" },
-  { id: "CROSSING", label: "双机交叉", description: "西向东与南向北航迹交叉" },
-  { id: "OVERTAKING", label: "同向追越", description: "后机绕行较慢前机" },
-  { id: "THREE_UAV", label: "三机汇聚", description: "等边三角形顶点向中心汇聚" },
-  { id: "RECOVERY", label: "任务恢复", description: "避障后继续飞向对侧任务点" },
+  { id: "HEAD_ON", label: "双机对头", description: "东北—西南轴相向接近，并在同一高度水平绕行" },
+  { id: "CROSSING", label: "双机交叉", description: "同一高度的水平航迹交叉避让" },
+  { id: "OVERTAKING", label: "同向追越", description: "后方快机以明显更高速度追上并超过前方慢机" },
+  { id: "THREE_UAV", label: "三机汇聚", description: "三机在同一高度汇聚并进行水平避让" },
 ];
 
 export const DEMO_PLANNERS: DemoOption<DemoPlannerId>[] = [
@@ -91,11 +88,13 @@ function vector(east: number, north: number, up = 5): EnuVector {
 
 function scenarioPaths(scenario: DemoScenarioId): DemoPath[] {
   switch (scenario) {
-    case "HEAD_ON":
+    case "HEAD_ON": {
+      const diagonal = 18 / Math.sqrt(2);
       return [
-        { id: 1, start: vector(-18, 0), goal: vector(18, 0) },
-        { id: 2, start: vector(18, 0), goal: vector(-18, 0) },
+        { id: 1, start: vector(-diagonal, -diagonal), goal: vector(diagonal, diagonal) },
+        { id: 2, start: vector(diagonal, diagonal), goal: vector(-diagonal, -diagonal) },
       ];
+    }
     case "CROSSING":
       return [
         { id: 1, start: vector(-18, 0), goal: vector(18, 0) },
@@ -107,7 +106,7 @@ function scenarioPaths(scenario: DemoScenarioId): DemoPath[] {
         {
           id: 2,
           start: vector(0, 0),
-          goal: vector(18, 0),
+          goal: vector(12, 0),
           lateralWeight: -0.35,
         },
       ];
@@ -127,11 +126,6 @@ function scenarioPaths(scenario: DemoScenarioId): DemoPath[] {
         },
       ];
     }
-    case "RECOVERY":
-      return [
-        { id: 1, start: vector(-24, 0), goal: vector(26, 0) },
-        { id: 2, start: vector(24, 0), goal: vector(-26, 0) },
-      ];
   }
 }
 
@@ -386,6 +380,5 @@ export function makeDemoSnapshot(
       vertical_m: null,
       source: "NOT_CONFIGURED",
     },
-    environment_maps: defaultEnvironmentMaps(timestampMs),
   };
 }

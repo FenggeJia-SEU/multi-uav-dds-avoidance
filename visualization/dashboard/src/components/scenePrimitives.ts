@@ -15,11 +15,16 @@ export function addUavMarker(
   selectedUavId: number | null,
   pulseMaterials: THREE.MeshBasicMaterial[],
   layers: SceneLayers,
+  physicalFootprintM?: number,
 ) {
   const uav = snapshot.uavs[uavIndex];
   const color = UAV_COLORS[uavIndex % UAV_COLORS.length];
   const position = toThree(uav.position_enu_m);
   const selected = selectedUavId === uav.uav_id;
+  const physicalMode = physicalFootprintM != null && Number.isFinite(physicalFootprintM)
+    && physicalFootprintM > 0;
+  const markerFootprint = physicalMode ? physicalFootprintM! : 0.98;
+  const airframeScale = markerFootprint / 0.98;
   const markerGroup = new THREE.Group();
   markerGroup.name = `uav-${uav.uav_id}`;
   markerGroup.position.copy(position);
@@ -46,11 +51,19 @@ export function addUavMarker(
     nose.name = "movement-direction";
     nose.rotation.x = -Math.PI / 2; nose.position.set(0, 0.05, -0.58); body.add(nose);
   }
-  if (selected) body.scale.setScalar(1.15);
+  body.scale.setScalar(airframeScale * (selected ? 1.15 : 1));
+  body.userData.physicalFootprintM = physicalMode ? markerFootprint : null;
   markerGroup.add(body);
 
+  // In surveyed mode markerFootprint is the full rotor-to-rotor width, so all
+  // decorative rings must be based on its radius. The previous coefficients
+  // accidentally made the selection halo look like a second safety envelope.
+  const ringInner = physicalMode ? markerFootprint * (selected ? 0.52 : 0.49)
+    : selected ? 0.62 : 0.48;
+  const ringOuter = physicalMode ? markerFootprint * (selected ? 0.58 : 0.54)
+    : selected ? 0.68 : 0.53;
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(selected ? 0.62 : 0.48, selected ? 0.68 : 0.53, 32),
+    new THREE.RingGeometry(ringInner, ringOuter, 32),
     new THREE.MeshBasicMaterial({
       color,
       transparent: true,
@@ -63,13 +76,16 @@ export function addUavMarker(
 
   const velocity = toThree(uav.velocity_enu_mps);
   if (layers.velocity && hasDisplayVelocity(uav)) {
+    const arrowLength = physicalMode
+      ? Math.min(0.65, markerFootprint + velocity.length())
+      : Math.min(2.8, 0.8 + velocity.length());
     const arrow = new THREE.ArrowHelper(
       velocity.clone().normalize(),
       new THREE.Vector3(),
-      Math.min(2.8, 0.8 + velocity.length()),
+      arrowLength,
       color,
-      0.35,
-      0.18,
+      physicalMode ? 0.09 : 0.35,
+      physicalMode ? 0.045 : 0.18,
     );
     arrow.name = "velocity";
     markerGroup.add(arrow);
@@ -102,8 +118,9 @@ export function addUavMarker(
 
   if (uav.target_position_enu_m && !snapshot.simulation?.formation?.slots.some(s => s.uav_id === uav.uav_id)) {
     const target = toThree(uav.target_position_enu_m);
+    const targetRadius = physicalMode ? markerFootprint * 0.60 : 0.22;
     const targetMarker = new THREE.Mesh(
-      new THREE.TorusGeometry(0.22, 0.035, 8, 24),
+      new THREE.TorusGeometry(targetRadius, physicalMode ? markerFootprint * 0.07 : 0.035, 8, 24),
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8 }),
     );
     targetMarker.position.copy(target);
@@ -114,11 +131,14 @@ export function addUavMarker(
   if (layers.projection) {
     const foot = new THREE.Vector3(position.x, 0, position.z);
     const projection = new THREE.Line(new THREE.BufferGeometry().setFromPoints([position, foot]),
-      new THREE.LineDashedMaterial({ color, dashSize: 0.22, gapSize: 0.18,
+      new THREE.LineDashedMaterial({ color, dashSize: physicalMode ? 0.08 : 0.22,
+        gapSize: physicalMode ? 0.06 : 0.18,
         transparent: true, opacity: uav.status === "STALE" ? 0.2 : 0.5 }));
     projection.name = "reference-projection";
     projection.computeLineDistances(); group.add(projection);
-    const footprint = new THREE.Mesh(new THREE.RingGeometry(0.12, 0.18, 20),
+    const footprint = new THREE.Mesh(new THREE.RingGeometry(
+      physicalMode ? markerFootprint * 0.22 : 0.12,
+      physicalMode ? markerFootprint * 0.31 : 0.18, 20),
       new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.55 }));
     footprint.name = "reference-footprint";
     footprint.rotation.x = -Math.PI / 2; footprint.position.copy(foot); group.add(footprint);
@@ -133,7 +153,9 @@ export function addUavMarker(
       side: THREE.DoubleSide,
     });
     const pulse = new THREE.Mesh(
-      new THREE.RingGeometry(0.75, 0.79, 40),
+      new THREE.RingGeometry(
+        physicalMode ? markerFootprint * 0.59 : 0.75,
+        physicalMode ? markerFootprint * 0.64 : 0.79, 40),
       pulseMaterial,
     );
     pulse.position.copy(position);

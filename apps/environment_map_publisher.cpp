@@ -2,6 +2,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -11,6 +12,7 @@
 #include "multi_uav/communication/CommunicationDiagnostics.hpp"
 #include "multi_uav/communication/ZrddsCommunication.hpp"
 #include "multi_uav/environment/EnvironmentMapCatalog.hpp"
+#include "multi_uav/environment/SandTableRoadNetwork.hpp"
 
 namespace
 {
@@ -22,12 +24,29 @@ struct Options
     std::uint32_t domain_id = 80;
     multi_uav::core::UavId source_id = 7001;
     std::uint32_t map_id = 1;
-    std::uint32_t revision = 1;
+    std::uint32_t revision = multi_uav::environment::kSurveyedSandTableRevision;
     std::uint64_t interval_ms = 2000;
     bool once = false;
+    std::string stop_file;
 };
 
 void onSignal(int) { running.store(false); }
+
+bool stopRequested(const Options& options)
+{
+    if (!running.load()) return true;
+    if (options.stop_file.empty()) return false;
+    std::ifstream marker(options.stop_file.c_str());
+    return marker.good();
+}
+
+void waitUntilNextPublish(const Options& options)
+{
+    const auto deadline = std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(options.interval_ms);
+    while (!stopRequested(options) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+}
 
 std::uint64_t parseUnsigned(const std::string& text, const char* option)
 {
@@ -42,14 +61,15 @@ std::uint64_t parseUnsigned(const std::string& text, const char* option)
 void printUsage()
 {
     std::cout
-        << "Publish the artificial sand-table map on DDS ENVIRONMENT_MAP.\n\n"
+        << "Publish the surveyed sand-table map on DDS ENVIRONMENT_MAP.\n\n"
         << "Options:\n"
         << "  --domain-id <0..230>       DDS domain (default: 80)\n"
         << "  --source-id <uint32>       map publisher identity (default: 7001)\n"
         << "  --map-id <uint32>          map identity (default: 1)\n"
-        << "  --revision <uint32>        immutable revision (default: 1)\n"
+        << "  --revision <uint32>        immutable revision (default: 2)\n"
         << "  --interval-ms <500..60000> full-map repeat interval (default: 2000)\n"
         << "  --once                     publish one full revision and exit\n"
+        << "  --stop-file <path>          optional managed graceful-stop marker\n"
         << "  --help                     show this help\n";
 }
 
@@ -63,6 +83,12 @@ Options parseOptions(int argc, char** argv)
         if (argument == "--once") { options.once = true; continue; }
         if (index + 1 >= argc) throw std::runtime_error("missing value for " + argument);
         const std::string value(argv[++index]);
+        if (argument == "--stop-file")
+        {
+            if (value.empty()) throw std::runtime_error("--stop-file must not be empty");
+            options.stop_file = value;
+            continue;
+        }
         const std::uint64_t parsed = parseUnsigned(value, argument.c_str());
         if (argument == "--domain-id")
         {
@@ -83,8 +109,9 @@ Options parseOptions(int argc, char** argv)
         }
         else if (argument == "--revision")
         {
-            if (parsed == 0 || parsed > std::numeric_limits<std::uint32_t>::max())
-                throw std::runtime_error("--revision must be a non-zero uint32");
+            if (parsed < multi_uav::environment::kSurveyedSandTableRevision ||
+                parsed > std::numeric_limits<std::uint32_t>::max())
+                throw std::runtime_error("--revision must be an R2-or-newer uint32");
             options.revision = static_cast<std::uint32_t>(parsed);
         }
         else if (argument == "--interval-ms")
@@ -117,7 +144,7 @@ int main(int argc, char** argv)
 
         // Give discovery a bounded warm-up. Repetition still handles late join.
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
-        const auto features = multi_uav::environment::makeDefaultSandTableMap(
+        const auto features = multi_uav::environment::makeSurveyedSandTableMap(
             options.source_id, options.map_id, options.revision,
             multi_uav::communication::diagnosticsWallClockMs());
 
@@ -137,13 +164,10 @@ int main(int argc, char** argv)
                       << " map=" << options.map_id
                       << " revision=" << options.revision
                       << " features=" << features.size() << std::endl;
-            if (!options.once && running.load())
-            {
-                std::this_thread::sleep_for(
-                    std::chrono::milliseconds(options.interval_ms));
-            }
+            if (!options.once && !stopRequested(options))
+                waitUntilNextPublish(options);
         }
-        while (!options.once && running.load());
+        while (!options.once && !stopRequested(options));
 
         communication.stop();
         return 0;

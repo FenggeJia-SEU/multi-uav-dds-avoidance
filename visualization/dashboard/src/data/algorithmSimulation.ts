@@ -1,7 +1,14 @@
 import type { EnuVector } from "../types";
 import { isFormationMetadata, isFormationScenario, type FormationMetadata } from "./formation";
 
-export const SIM_SCENARIOS = { "head-on": "迎面对遇", crossing: "交叉冲突", overtaking: "同向追赶", convergence: "三机汇聚", recovery: "避障后恢复航线", "formation-switch": "编队 · 三角 / 横队 / 纵队", "formation-recovery": "编队 · 穿越避障与恢复" };
+export const SIM_SCENARIOS = { "head-on": "迎面对遇", crossing: "交叉冲突", overtaking: "同向追赶", convergence: "三机汇聚", "formation-switch": "编队 · 三角 / 横队 / 纵队", "formation-recovery": "编队 · 穿越避障与恢复" };
+export const AVOIDANCE_SIM_SCENARIOS = [
+  "head-on", "crossing", "overtaking", "convergence",
+] as const;
+export const FORMATION_SIM_SCENARIOS = [
+  "formation-switch", "formation-recovery",
+] as const;
+export type SimulationFamily = "AVOIDANCE" | "FORMATION";
 export const SIM_PLANNERS = { none: "无避障", apf: "APF", vo: "VO", rvo: "RVO", orca: "ORCA", "delay-aware-orca": "Delay-aware ORCA" };
 export const SIM_FAULTS = { none: "正常发布", "state-loss": "隔次丢弃状态", "state-delay": "状态延迟 500 ms", "state-outage": "状态中断 3 s" };
 export type SimFault = keyof typeof SIM_FAULTS;
@@ -27,6 +34,9 @@ export interface SimulationStatus {
   fault_version?: number;
   protocol: "algorithm-simulation/1"; transport: "ZRDDS"; domain_id: 84; phase: SimPhase;
   current: SimulationMetadata | null; results: SimulationMetadata[]; error: string | null;
+}
+export function simulationScenariosFor(family: SimulationFamily): SimScenario[] {
+  return [...(family === "FORMATION" ? FORMATION_SIM_SCENARIOS : AVOIDANCE_SIM_SCENARIOS)];
 }
 function record(v: unknown): v is Record<string, unknown> { return !!v && typeof v === "object" && !Array.isArray(v); }
 function nonnegative(v: unknown): v is number { return typeof v === "number" && Number.isFinite(v) && v >= 0; }
@@ -76,7 +86,7 @@ export function comparableResults(results: SimulationMetadata[], scenario: SimSc
 export function simulationConfigId(scenario: SimScenario, fault: SimFault = "none"): string { return `${isFormationScenario(scenario) ? "formation-fusion-v2" : "pr3-v1"}:${scenario}:60000${fault === "none" ? "" : `:pr6-v1:${fault}`}`; }
 export async function requestSimulation(url: string, signal: AbortSignal, command?: { action: "start"; scenario: SimScenario; planner: SimPlanner; fault?: SimFault } | { action: "stop" }): Promise<SimulationStatus> {
   const response = await fetch(url, { signal, cache: "no-store", ...(command ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command) } : {}) });
-  if (response.status === 404 || response.status === 405) throw new Error("当前网关是只读模式。请按 PR3 文档启动 gateway.py algorithm，再连接此网关。");
+  if (response.status === 404 || response.status === 405) throw new Error("当前网关不提供算法控制；请用 gateway.py algorithm 启动算法网关。");
   if (!response.ok) throw new Error(`仿真网关请求失败（HTTP ${response.status}），请查看网关日志`);
   const value: unknown = await response.json();
   if (!isSimulationStatus(value)) throw new Error("网关未返回有效的原生 ZRDDS 仿真状态");

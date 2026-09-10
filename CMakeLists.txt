@@ -63,9 +63,10 @@ add_executable(formation_controller_demo examples/formation_controller_demo.cpp
     src/communication/MockCommunication.cpp)
 target_link_libraries(formation_controller_demo PRIVATE multi_uav_formation)
 
-# Transport-neutral catalog for the artificial sand-table digital map.
+# Transport-neutral surveyed sand-table map and road-patrol planner.
 add_library(multi_uav_environment STATIC
-    src/environment/EnvironmentMapCatalog.cpp)
+    src/environment/EnvironmentMapCatalog.cpp
+    src/environment/SandTableRoadNetwork.cpp)
 target_include_directories(multi_uav_environment PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
@@ -639,6 +640,9 @@ if(ENABLE_ZRDDS)
     add_visualization_dds_tool(environment_map_publisher
         apps/environment_map_publisher.cpp)
     target_link_libraries(environment_map_publisher PRIVATE multi_uav_environment)
+    add_visualization_dds_tool(sand_table_patrol_simulation
+        apps/sand_table_patrol_simulation.cpp)
+    target_link_libraries(sand_table_patrol_simulation PRIVATE multi_uav_environment)
 
     # Read-only real UAV UDP state ingress. One process represents one UAV and
     # republishes only validated state through the existing ZRDDS adapter.
@@ -959,7 +963,17 @@ if(BUILD_TESTING)
         multi_uav_environment Threads::Threads)
     add_test(NAME environment_map_communication_mock_tests
         COMMAND environment_map_communication_mock_tests)
+    add_executable(sand_table_road_patrol_tests
+        tests/SandTableRoadPatrolTests.cpp)
+    target_link_libraries(sand_table_road_patrol_tests PRIVATE
+        multi_uav_environment)
+    add_test(NAME sand_table_road_patrol_tests
+        COMMAND sand_table_road_patrol_tests)
     if(ENABLE_ZRDDS)
+        add_test(NAME sand_table_patrol_simulation_describe
+            COMMAND sand_table_patrol_simulation --describe)
+        set_tests_properties(sand_table_patrol_simulation_describe PROPERTIES
+            WORKING_DIRECTORY "$<TARGET_FILE_DIR:sand_table_patrol_simulation>")
         add_visualization_dds_tool(formation_communication_zrdds_integration_tests
             tests/FormationCommunicationTests.cpp)
         target_compile_definitions(formation_communication_zrdds_integration_tests PRIVATE FORMATION_USE_ZRDDS)

@@ -130,21 +130,6 @@ std::vector<AlgorithmVehicle> makeAlgorithmScenario(
         }
         return result;
     }
-    if (config.scenario == "recovery") {
-        RecoveryScenarioConfig c;
-        c.initial_timestamp_ms = initial_time;
-        c.center.up_m = 5.0;
-        c.start_distance_m = 12.0;
-        c.goal_distance_m = 24.0;
-        c.cruise_speed_mps = 2.0;
-        for (const auto& item : ScenarioFactory::createPostAvoidanceRecovery(ids, c).uavs) {
-            AlgorithmVehicle v;
-            v.initial_state = item.initial_state;
-            v.goal = item.goal_position;
-            result.push_back(v);
-        }
-        return result;
-    }
     ScenarioType type;
     if (config.scenario == "head-on") type = ScenarioType::HeadOn;
     else if (config.scenario == "crossing") type = ScenarioType::Crossing;
@@ -155,19 +140,35 @@ std::vector<AlgorithmVehicle> makeAlgorithmScenario(
     c.initial_timestamp_ms = initial_time;
     c.center.up_m = 5.0;
     c.initial_distance_m = 12.0;
-    c.speed_mps = 2.0;
-    c.lead_speed_mps = 1.0;
+    c.speed_mps = type == ScenarioType::Overtaking ? 2.4 : 2.0;
+    c.lead_speed_mps = 0.8;
     for (const auto& state : ScenarioFactory::create(type, ids, c)) {
         AlgorithmVehicle v;
         v.initial_state = state;
+        if (type == ScenarioType::HeadOn) {
+            // The physical demonstration corridor runs southwest to northeast.
+            // Rotate the standard E-W factory scenario by +45 degrees without
+            // changing its distances, speeds or planner comparison contract.
+            const double inv_sqrt_two = 0.70710678118654752440;
+            const double east = v.initial_state.position.east_m;
+            const double north = v.initial_state.position.north_m;
+            v.initial_state.position.east_m = (east - north) * inv_sqrt_two;
+            v.initial_state.position.north_m = (east + north) * inv_sqrt_two;
+            const double velocity_east = v.initial_state.velocity.east_mps;
+            const double velocity_north = v.initial_state.velocity.north_mps;
+            v.initial_state.velocity.east_mps =
+                (velocity_east - velocity_north) * inv_sqrt_two;
+            v.initial_state.velocity.north_mps =
+                (velocity_east + velocity_north) * inv_sqrt_two;
+        }
         v.goal = state.position;
-        v.goal.east_m = -state.position.east_m;
-        v.goal.north_m = -state.position.north_m;
+        v.goal.east_m = -v.initial_state.position.east_m;
+        v.goal.north_m = -v.initial_state.position.north_m;
         if (type == ScenarioType::Overtaking) {
             // Different endpoints; the collision baseline comes from catching
             // the moving lead UAV, not two vehicles sharing a destination.
-            v.goal.east_m = state.uav_id == ids[0] ? 36.0 : 24.0;
-            v.cruise_speed_mps = state.uav_id == ids[0] ? 2.0 : 1.0;
+            v.goal.east_m = state.uav_id == ids[0] ? 36.0 : 20.0;
+            v.cruise_speed_mps = state.uav_id == ids[0] ? c.speed_mps : c.lead_speed_mps;
         }
         result.push_back(v);
     }

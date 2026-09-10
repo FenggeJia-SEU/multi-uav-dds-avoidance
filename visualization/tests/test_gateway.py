@@ -3,8 +3,10 @@ import importlib.util
 import json
 import os
 import socket
+import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 import urllib.error
@@ -19,6 +21,27 @@ SPEC.loader.exec_module(gateway)
 
 
 class VisualizationGatewayTests(unittest.TestCase):
+    def test_live_feed_restart_replaces_native_process_cache(self):
+        source = gateway.LiveFeedSource(gateway.SnapshotHub(), [
+            sys.executable, "-u", "-c",
+            "import time; print('feed-ready', flush=True); time.sleep(30)",
+        ])
+        source.start()
+        try:
+            deadline = time.monotonic() + 3.0
+            while source.process is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertIsNotNone(source.process)
+            first_pid = source.process.pid
+            source.restart_process(timeout=3.0)
+            self.assertIsNotNone(source.process)
+            self.assertNotEqual(first_pid, source.process.pid)
+            self.assertGreaterEqual(source._launch_count, 2)
+        finally:
+            source.stop()
+            source.join(timeout=3.0)
+        self.assertFalse(source.is_alive())
+
     def test_source_metadata_declares_origin_and_identifies_each_gateway_session(self):
         first = gateway.SnapshotHub(source_kind="REAL")
         second = gateway.SnapshotHub(source_kind="SIMULATION")
@@ -131,18 +154,28 @@ class VisualizationGatewayTests(unittest.TestCase):
         self.assertEqual([1, 2, 3], [uav["uav_id"] for uav in snapshot["uavs"]])
         self.assertFalse(snapshot["safety_envelope"]["configured"])
         self.assertIsNone(snapshot["safety_envelope"]["horizontal_m"])
-        self.assertEqual(12, snapshot["environment_maps"][0]["feature_count"])
-        self.assertTrue(snapshot["environment_maps"][0]["complete"])
-        self.assertEqual(
-            {"ROAD_SEGMENT", "OBSTACLE", "INSPECTION_REGION"},
-            {feature["type"] for feature in snapshot["environment_maps"][0]["features"]})
+        self.assertNotIn("environment_maps", snapshot)
+
+    def test_surveyed_map_keeps_tank_dimensions_and_two_endpoint_closures(self):
+        map_item = gateway.default_environment_maps(123)[0]
+        self.assertEqual(16, map_item["feature_count"])
+        by_id = {feature["feature_id"]: feature for feature in map_item["features"]}
+        self.assertEqual((3.65, 0.26), (by_id[5]["length_m"], by_id[5]["width_m"]))
+        self.assertEqual((2.20, 0.26), (by_id[6]["length_m"], by_id[6]["width_m"]))
+        self.assertEqual((1.11, 0.97), (by_id[9]["length_m"], by_id[9]["width_m"]))
+        self.assertEqual({-1.10, 1.10}, {by_id[7]["center_enu_m"]["north"],
+                                        by_id[8]["center_enu_m"]["north"]})
 
     def test_environment_map_rejects_incomplete_claim_and_duplicate_features(self):
         snapshot = self.make_demo()
+        snapshot["environment_maps"] = gateway.default_environment_maps(
+            snapshot["timestamp_ms"])
         snapshot["environment_maps"][0]["complete"] = False
         with self.assertRaisesRegex(ValueError, "completeness"):
             gateway.validate_snapshot(snapshot)
         snapshot = self.make_demo()
+        snapshot["environment_maps"] = gateway.default_environment_maps(
+            snapshot["timestamp_ms"])
         snapshot["environment_maps"][0]["features"][1]["feature_id"] = 1
         with self.assertRaisesRegex(ValueError, "duplicate"):
             gateway.validate_snapshot(snapshot)
@@ -234,6 +267,47 @@ class VisualizationGatewayTests(unittest.TestCase):
             self.assertEqual(405, raised.exception.code)
             body = json.loads(raised.exception.read().decode("utf-8"))
             self.assertEqual("read_only_gateway", body["error"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+    def test_patrol_endpoint_is_opt_in_and_keeps_domain_out_of_http_body(self):
+        class Control(object):
+            def __init__(self):
+                self.request = None
+
+            def status(self):
+                return {"protocol": "sand-table-patrol/1", "phase": "RUNNING"}
+
+            def command(self, request):
+                self.request = request
+                return self.status()
+
+        hub = gateway.SnapshotHub(stale_after_ms=300)
+        hub.publish(self.make_demo())
+        control = Control()
+        server = gateway.create_server("127.0.0.1", 0, hub,
+                                       patrol_control=control)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base_url = "http://127.0.0.1:{}".format(server.server_port)
+        try:
+            request = urllib.request.Request(
+                base_url + "/api/v1/patrol", data=b'{"action":"start"}',
+                method="POST", headers={"Content-Type": "application/json",
+                                         "Origin": "http://127.0.0.1:4173"})
+            with urllib.request.urlopen(request) as response:
+                self.assertEqual("RUNNING", json.loads(response.read())["phase"])
+            self.assertEqual({"action": "start"}, control.request)
+
+            forbidden = urllib.request.Request(
+                base_url + "/api/v1/patrol", data=b'{"action":"start"}',
+                method="POST", headers={"Content-Type": "application/json",
+                                         "Origin": "https://example.invalid"})
+            with self.assertRaises(urllib.error.HTTPError) as raised:
+                urllib.request.urlopen(forbidden)
+            self.assertEqual(403, raised.exception.code)
         finally:
             server.shutdown()
             server.server_close()

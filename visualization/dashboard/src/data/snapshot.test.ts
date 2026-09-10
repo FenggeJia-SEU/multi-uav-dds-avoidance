@@ -10,9 +10,11 @@ import {
 } from "./snapshot";
 import {
   DEMO_CYCLE_TICKS,
+  DEMO_MOTION_TICKS,
   DEMO_PLANNERS,
   DEMO_SCENARIOS,
 } from "./demoScenario";
+import { defaultEnvironmentMaps } from "./environmentMap";
 
 describe("visualization snapshot contract", () => {
   it("accepts a complete schema 1.0 demo snapshot", () => {
@@ -61,10 +63,12 @@ describe("visualization snapshot contract", () => {
     expect(isVisualizationSnapshot(legacy)).toBe(true);
 
     const incomplete = makeDemoSnapshot(0, 1);
+    incomplete.environment_maps = defaultEnvironmentMaps(1);
     incomplete.environment_maps![0].complete = false;
     expect(isVisualizationSnapshot(incomplete)).toBe(false);
 
     const duplicate = makeDemoSnapshot(0, 1);
+    duplicate.environment_maps = defaultEnvironmentMaps(1);
     duplicate.environment_maps![0].features[1].feature_id = 1;
     expect(isVisualizationSnapshot(duplicate)).toBe(false);
   });
@@ -129,13 +133,41 @@ describe("bounded scenario laboratory", () => {
     }
   });
 
+  it("aligns the head-on demonstration southwest to northeast without a map", () => {
+    const snapshot = makeDemoSnapshot(0, 1, "HEAD_ON", "ORCA");
+    expect(snapshot.environment_maps).toBeUndefined();
+    expect(snapshot.uavs[0].position_enu_m.east).toBeCloseTo(
+      snapshot.uavs[0].position_enu_m.north,
+    );
+    expect(snapshot.uavs[0].position_enu_m.east).toBeLessThan(0);
+    expect(snapshot.uavs[1].position_enu_m.east).toBeGreaterThan(0);
+  });
+
+  it("shows a faster rear UAV completing the overtake", () => {
+    const start = makeDemoSnapshot(0, 1, "OVERTAKING", "ORCA");
+    const finish = makeDemoSnapshot(DEMO_MOTION_TICKS, 2, "OVERTAKING", "ORCA");
+    expect(start.uavs[0].position_enu_m.east).toBeLessThan(start.uavs[1].position_enu_m.east);
+    expect(speedMagnitude(start.uavs[0].velocity_enu_mps)).toBeGreaterThan(
+      speedMagnitude(start.uavs[1].velocity_enu_mps),
+    );
+    expect(finish.uavs[0].position_enu_m.east).toBeGreaterThan(finish.uavs[1].position_enu_m.east);
+  });
+
+  it("keeps every avoidance scenario on the same altitude plane", () => {
+    for (const scenario of DEMO_SCENARIOS) {
+      const moving = makeDemoSnapshot(45, 1, scenario.id, "ORCA");
+      expect(moving.uavs.every((uav) => uav.position_enu_m.up === 5)).toBe(true);
+      expect(moving.uavs.every((uav) => uav.velocity_enu_mps.up === 0)).toBe(true);
+    }
+  });
+
   it("holds at the goal and restarts without unbounded position growth", () => {
-    const start = makeDemoSnapshot(0, 1, "RECOVERY", "DELAY_AWARE_ORCA");
-    const hold = makeDemoSnapshot(200, 2, "RECOVERY", "DELAY_AWARE_ORCA");
+    const start = makeDemoSnapshot(0, 1, "HEAD_ON", "DELAY_AWARE_ORCA");
+    const hold = makeDemoSnapshot(200, 2, "HEAD_ON", "DELAY_AWARE_ORCA");
     const repeated = makeDemoSnapshot(
       DEMO_CYCLE_TICKS,
       3,
-      "RECOVERY",
+      "HEAD_ON",
       "DELAY_AWARE_ORCA",
     );
 
@@ -145,7 +177,9 @@ describe("bounded scenario laboratory", () => {
     );
     for (const snapshot of [start, hold, repeated]) {
       expect(snapshot.uavs.every(
-        (uav) => Math.abs(uav.position_enu_m.east) <= 26,
+        (uav) => Math.abs(uav.position_enu_m.east) <= 18 &&
+          Math.abs(uav.position_enu_m.north) <= 18 &&
+          uav.position_enu_m.up === 5,
       )).toBe(true);
     }
   });

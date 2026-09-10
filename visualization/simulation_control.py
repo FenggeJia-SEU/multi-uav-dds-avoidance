@@ -16,7 +16,7 @@ import uuid
 
 PROTOCOL = "algorithm-simulation/1"
 FORMATION_SCENARIOS = ("formation-switch", "formation-recovery")
-SCENARIOS = ("head-on", "crossing", "overtaking", "convergence", "recovery") + FORMATION_SCENARIOS
+SCENARIOS = ("head-on", "crossing", "overtaking", "convergence") + FORMATION_SCENARIOS
 PLANNERS = ("none", "apf", "vo", "rvo", "orca", "delay-aware-orca")
 TERMINAL = ("COMPLETED", "TIMED_OUT", "STOPPED", "FAILED")
 DOMAIN = 84

@@ -1,4 +1,57 @@
-import type { EnvironmentMapSnapshot, VisualizationSnapshot } from "../types";
+import type { EnvironmentMapSnapshot, EnuVector, VisualizationSnapshot } from "../types";
+
+export const SURVEYED_SAND_TABLE_UAV_FOOTPRINT_M = 0.18;
+export const SURVEYED_SAND_TABLE_COOPERATIVE_SEPARATION_M = 0.25;
+export const SURVEYED_SAND_TABLE_DIMENSIONS = {
+  eastWestSpanM: 3.65,
+  northSouthSpanM: 3.14,
+  eastWestRoadWidthM: 0.505,
+  northSouthRoadWidthM: 0.555,
+  internalRoadWidthM: 0.26,
+  tankCompoundEastWestM: 1.11,
+  tankCompoundNorthSouthM: 0.97,
+} as const;
+
+export function isSurveyedSandTableMap(map: EnvironmentMapSnapshot | null | undefined): boolean {
+  return map?.map_id === 1 && (map?.revision ?? 0) >= 2;
+}
+
+export function surveyedSandTableCooperativePatrolRoutes(up = 0.05): EnuVector[][] {
+  const halfEast = 3.65 / 2;
+  const halfNorth = 3.14 / 2;
+  const approachDistance = (2 * 0.97 + 0.26) / 2 - 0.12;
+  return [
+    [
+      { east: -approachDistance, north: 0, up },
+      { east: 0, north: 0, up },
+      { east: halfEast, north: 0, up },
+      { east: halfEast, north: halfNorth, up },
+      { east: -halfEast, north: halfNorth, up },
+    ],
+    [
+      { east: 0, north: -approachDistance, up },
+      { east: 0, north: 0, up },
+      { east: 0, north: approachDistance, up },
+      { east: 0, north: 0, up },
+      { east: halfEast, north: 0, up },
+      { east: halfEast, north: -halfNorth, up },
+      { east: -halfEast, north: -halfNorth, up },
+    ],
+    [
+      { east: approachDistance, north: 0, up },
+      { east: 0, north: 0, up },
+      { east: -halfEast, north: 0, up },
+      { east: -halfEast, north: halfNorth, up },
+      { east: halfEast, north: halfNorth, up },
+    ],
+  ];
+}
+
+export function surveyedSandTableCooperativeGoal(slotIndex: number, up = 0.8): EnuVector {
+  const routes = surveyedSandTableCooperativePatrolRoutes(up);
+  const route = routes[Math.max(0, Math.min(2, slotIndex))];
+  return route[route.length - 1];
+}
 
 const feature = (feature_id: number, type: EnvironmentMapSnapshot["features"][number]["type"],
   east: number, north: number, heading_rad: number, length_m: number,
@@ -7,23 +60,31 @@ const feature = (feature_id: number, type: EnvironmentMapSnapshot["features"][nu
     length_m, width_m, height_m,
   });
 
+/** Mirrors the photographed R2 map published by makeSurveyedSandTableMap. */
 export function defaultEnvironmentMaps(timestamp_ms: number): EnvironmentMapSnapshot[] {
   const halfPi = Math.PI / 2;
-  const features: EnvironmentMapSnapshot["features"] = [
-    feature(1, "ROAD_SEGMENT", 0, 0, 0, 24, 3, 0.02),
-    feature(2, "ROAD_SEGMENT", -7, 0, halfPi, 14, 2.6, 0.02),
-    feature(3, "ROAD_SEGMENT", 7, 0, halfPi, 14, 2.6, 0.02),
-    feature(4, "ROAD_SEGMENT", 0, 5, 0, 16.5, 2.4, 0.02),
-    feature(5, "ROAD_SEGMENT", 0, -5, 0, 16.5, 2.4, 0.02),
-    feature(6, "OBSTACLE", -3.6, 2.6, 0.18, 2.8, 2, 1.4),
-    feature(7, "OBSTACLE", 3.4, 2.7, -0.12, 2.4, 2.2, 1.8),
-    feature(8, "OBSTACLE", -3.2, -2.7, -0.22, 2.2, 1.7, 1.2),
-    feature(9, "OBSTACLE", 3.8, -2.6, 0.26, 2.8, 1.8, 1.6),
-    feature(10, "INSPECTION_REGION", -7, 5, 0, 4.4, 2, 0.03),
-    feature(11, "INSPECTION_REGION", 7, -5, 0, 4.4, 2, 0.03),
-    feature(12, "INSPECTION_REGION", 7, 5, 0, 3.8, 1.8, 0.03),
+  const halfEast = 3.65 / 2;
+  const halfNorth = 3.14 / 2;
+  const tankCentres = [
+    [-0.685, 0.615], [0.685, 0.615], [-0.685, -0.615], [0.685, -0.615],
   ];
-  return [{ source_id: 7001, map_id: 1, revision: 1, timestamp_ms,
+  const features: EnvironmentMapSnapshot["features"] = [
+    feature(1, "ROAD_SEGMENT", 0, -halfNorth, 0, 3.65, 0.505, 0.02),
+    feature(2, "ROAD_SEGMENT", halfEast, 0, halfPi, 3.14, 0.555, 0.02),
+    feature(3, "ROAD_SEGMENT", 0, halfNorth, 0, 3.65, 0.505, 0.02),
+    feature(4, "ROAD_SEGMENT", -halfEast, 0, halfPi, 3.14, 0.555, 0.02),
+    feature(5, "ROAD_SEGMENT", 0, 0, 0, 3.65, 0.26, 0.02),
+    feature(6, "ROAD_SEGMENT", 0, 0, halfPi, 2.20, 0.26, 0.02),
+    // The N-S road remains usable inside the tank area, but the tree rows at
+    // both endpoints prevent it from connecting to the outer N/S roads.
+    feature(7, "OBSTACLE", 0, 1.10, 0, 0.34, 0.08, 0.08),
+    feature(8, "OBSTACLE", 0, -1.10, 0, 0.34, 0.08, 0.08),
+    ...tankCentres.map(([east, north], index) =>
+      feature(9 + index, "OBSTACLE", east, north, 0, 1.11, 0.97, 0.18)),
+    ...tankCentres.map(([east, north], index) =>
+      feature(13 + index, "INSPECTION_REGION", east, north, 0, 1.19, 1.05, 0.03)),
+  ];
+  return [{ source_id: 7001, map_id: 1, revision: 2, timestamp_ms,
     feature_count: features.length, received_feature_count: features.length,
     complete: true, features }];
 }
