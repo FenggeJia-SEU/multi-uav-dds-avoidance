@@ -58,7 +58,7 @@ sim::AlgorithmSimulationMetrics run(const std::string& scenario, const std::stri
 
 int main() {
     try {
-        for (const std::string scenario : {"head-on", "crossing", "overtaking", "convergence", "recovery"}) {
+        for (const std::string scenario : {"head-on", "crossing", "overtaking", "convergence"}) {
             sim::AlgorithmSimulationConfig a, b;
             a.scenario = b.scenario = scenario;
             a.planner = "none"; b.planner = "orca";
@@ -67,7 +67,9 @@ int main() {
             for (std::size_t i=0; i<av.size(); ++i) {
                 require(av[i].initial_state.position.east_m == bv[i].initial_state.position.east_m &&
                         av[i].initial_state.position.north_m == bv[i].initial_state.position.north_m &&
+                        av[i].initial_state.position.up_m == bv[i].initial_state.position.up_m &&
                         av[i].goal.east_m == bv[i].goal.east_m && av[i].goal.north_m == bv[i].goal.north_m &&
+                        av[i].goal.up_m == bv[i].goal.up_m &&
                         av[i].cruise_speed_mps == bv[i].cruise_speed_mps, "unfair comparison geometry");
             }
             std::string phase;
@@ -76,6 +78,53 @@ int main() {
             require(baseline.collision_pairs > 0 && baseline.minimum_separation_m < 1.0, "baseline lacks geometric collision");
             require(baseline.alerts_observed > 0 && baseline.commands_published > 0, "baseline disabled detection or command path");
             std::cout << scenario << " baseline collision_pairs=" << baseline.collision_pairs << std::endl;
+        }
+        {
+            sim::AlgorithmSimulationConfig overtaking;
+            overtaking.scenario = "overtaking";
+            const auto vehicles = sim::makeAlgorithmScenario(overtaking, 1000);
+            require(vehicles.size() == 2, "overtaking vehicle count");
+            require(vehicles[0].initial_state.position.east_m <
+                    vehicles[1].initial_state.position.east_m,
+                    "overtaking rear UAV does not start behind");
+            require(vehicles[0].cruise_speed_mps > vehicles[1].cruise_speed_mps,
+                    "overtaking rear UAV is not faster than lead UAV");
+            require(std::abs(vehicles[0].cruise_speed_mps-2.4) < 1e-9 &&
+                    std::abs(vehicles[1].cruise_speed_mps-0.8) < 1e-9,
+                    "overtaking cruise speeds are not the reviewed fast/slow pair");
+            require(vehicles[0].goal.east_m > vehicles[1].goal.east_m,
+                    "overtaking rear UAV does not finish ahead");
+            require(std::abs(vehicles[0].initial_state.velocity.east_mps) >
+                    std::abs(vehicles[1].initial_state.velocity.east_mps)+0.5,
+                    "overtaking initial speeds are not visibly different");
+        }
+        for (const std::string scenario : {"head-on", "crossing", "overtaking", "convergence"}) {
+            sim::AlgorithmSimulationConfig planar;
+            planar.scenario = scenario;
+            planar.planner = "orca";
+            Experiment experiment(planar);
+            for (core::TimestampMs now_ms = 100000; now_ms <= 125000; now_ms += 100) {
+                experiment.tick(now_ms);
+                for (const auto& node : experiment.nodes) {
+                    require(std::abs(node->currentObservation().position.up_m - 5.0) < 1e-9 &&
+                            std::abs(node->currentObservation().velocity.up_mps) < 1e-9,
+                        "planar scenario changed altitude during avoidance");
+                }
+            }
+        }
+        {
+            sim::AlgorithmSimulationConfig diagonal;
+            diagonal.scenario = "head-on";
+            const auto vehicles = sim::makeAlgorithmScenario(diagonal, 1000);
+            require(vehicles.size() == 2, "head-on vehicle count");
+            require(std::abs(vehicles[0].initial_state.position.east_m -
+                    vehicles[0].initial_state.position.north_m) < 1e-9 &&
+                std::abs(vehicles[1].initial_state.position.east_m -
+                    vehicles[1].initial_state.position.north_m) < 1e-9,
+                "head-on is not aligned southwest to northeast");
+            require(vehicles[0].initial_state.position.east_m < 0.0 &&
+                vehicles[1].initial_state.position.east_m > 0.0,
+                "head-on endpoints are not southwest and northeast");
         }
         std::string phase;
         const auto orca = run("head-on", "orca", phase);
@@ -123,6 +172,12 @@ int main() {
             bool rejected = false;
             try { sim::makeAlgorithmScenario(c, 0); } catch (const std::invalid_argument&) { rejected = true; }
             require(rejected, "invalid planner accepted");
+        }
+        for (const std::string invalid : {"recovery", "vertical-crossing", "unknown", "vertical;shutdown"}) {
+            sim::AlgorithmSimulationConfig c; c.scenario = invalid;
+            bool rejected = false;
+            try { sim::makeAlgorithmScenario(c, 0); } catch (const std::invalid_argument&) { rejected = true; }
+            require(rejected, "removed or invalid scenario accepted");
         }
         std::cout << "Algorithm simulation contracts passed." << std::endl;
         return 0;

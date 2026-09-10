@@ -8,11 +8,11 @@ const steps: { title: string; view: View; task: string; evidence: string }[] = [
   { title: "05 编队展示", view: "FORMATION", task: "运行编队队形切换，再运行编队穿越避障，对照队位误差与恢复次数。", evidence: "实际位置来自 DDS；白色队位是参考目标。队形切换和避障后归队分别演示。" },
   { title: "06 记录复现", view: "PREDICTION", task: "到本轮末帧导出 JSON，导出实验 CSV；打开 JSON，用 0.5×、1×、2×播放。", evidence: "离线模式不连接网关；导出是有限缓冲区，保留原始来源声明但不证明文件真实性。" },
 ];
-export function DefenseGuide({ onView, presentation, onPresentation }: { view: View; onView: (view: View) => void; presentation: boolean; onPresentation: () => void }) {
+export function DefenseGuide({ onView }: { onView: (view: View) => void }) {
   const [step, setStep] = useState(0);
-  return <section className="defense-guide" aria-label="答辩展示引导"><details>
-    <summary>答辩路线 · 从 DDS 数据到可复现实验</summary>
-    <nav aria-label="答辩步骤">{steps.map((s,i) => <button type="button" key={s.title} aria-pressed={step === i} onClick={() => { setStep(i); onView(s.view); }}>{s.title}</button>)}</nav>
+  return <section className="defense-guide" aria-label="系统操作引导"><details>
+    <summary>操作引导 · 从场景运行到结果复现</summary>
+    <nav aria-label="操作步骤">{steps.map((s,i) => <button type="button" key={s.title} aria-pressed={step === i} onClick={() => { setStep(i); onView(s.view); }}>{s.title}</button>)}</nav>
     <p><strong>{steps[step].task}</strong></p><p>{steps[step].evidence}</p>
-  </details><button type="button" aria-pressed={presentation} onClick={onPresentation}>{presentation ? "退出演示布局" : "演示布局"}</button></section>;
+  </details></section>;
 }

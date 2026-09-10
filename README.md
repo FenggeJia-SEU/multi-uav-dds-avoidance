@@ -28,9 +28,17 @@
   deterministic demo source.
 - A read-only React/TypeScript dashboard renders the gateway stream as a 3D ENU
   airspace view with fleet health, conflict alerts, metrics and local history.
-- A versioned `ENVIRONMENT_MAP` DDS contract publishes an artificial sand-table
-  model with roads, obstacles and inspection regions for the dashboard. Road
-  constrained patrol planning remains a separate follow-up.
+- A versioned `ENVIRONMENT_MAP` DDS contract publishes the photographed R2
+  sand-table model. Three independently launched software patrol nodes wait for
+  a complete map, start and finish 28 cm apart, traverse the outer roads and
+  tank-area cross, then hold at the north-east destination instead of circling.
+  DDS peer CPA assigns deterministic road right-of-way while all three remain
+  at the reviewed patrol altitude, keeping the horizontal coordination visible.
+  A loopback-only managed patrol gateway assigns all three identities, captures
+  per-process logs, and lets the operator start or restart the full patrol from
+  the dashboard without exposing domain or executable selection over HTTP. A
+  restart also replaces the native DDS feed and does not report `RUNNING` until
+  the new map and fresh states from UAV 7201/7202/7203 have been observed.
 
 Visualization data gateway and browser-facing contract:
 [`docs/visualization/VisualizationGateway.md`](docs/visualization/VisualizationGateway.md).
@@ -38,8 +46,11 @@ Visualization data gateway and browser-facing contract:
 3D visualization dashboard setup and operator guide:
 [`docs/visualization/VisualizationDashboard.md`](docs/visualization/VisualizationDashboard.md).
 
-Artificial sand-table map contract and publisher:
+Surveyed sand-table map contract and publisher:
 [`docs/environment/EnvironmentMap.md`](docs/environment/EnvironmentMap.md).
+
+Road topology, software patrol and browser acceptance:
+[`docs/environment/SandTableRoadPatrol.md`](docs/environment/SandTableRoadPatrol.md).
 
 Real-UAV state bridge protocol and bring-up notes:
 [`docs/real_uav/RealUavUdpStateBridge.md`](docs/real_uav/RealUavUdpStateBridge.md).

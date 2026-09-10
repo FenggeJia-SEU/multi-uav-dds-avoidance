@@ -5,7 +5,9 @@ import type { RiskLevel, VisualizationSnapshot } from "../types";
 import { trajectorySegments } from "../data/sourceSession";
 import type { PairPrediction, PredictionResult, VehiclePrediction } from "../data/trajectoryPrediction";
 import type { FormationMetadata } from "../data/formation";
-import { displayedEnvironmentMap } from "../data/environmentMap";
+import { displayedEnvironmentMap, isSurveyedSandTableMap,
+  SURVEYED_SAND_TABLE_UAV_FOOTPRINT_M } from "../data/environmentMap";
+import { addSurveyedSandTableDigitalTwin } from "./surveyedSandTableScene";
 
 import { addUavMarker, toThree, UAV_COLORS } from "./scenePrimitives";
 import { DEFAULT_SCENE_LAYERS, hasDisplayVelocity, type SceneLayers } from "../data/sceneDisplay";
@@ -59,11 +61,13 @@ export function AirspaceLegend({ snapshot, prediction, selectedUavId, selectedPa
   const source = snapshot.data_mode === "LIVE" ? "DDS" : snapshot.data_mode === "DEMO" ? "合成" : "记录";
   const drawableAlerts = snapshot.alerts.filter(a => snapshot.uavs.some(u => u.uav_id === a.self_id)
     && snapshot.uavs.some(u => u.uav_id === a.peer_id));
+  const environmentMap = displayedEnvironmentMap(snapshot);
+  const surveyedPatrol = isSurveyedSandTableMap(environmentMap);
   return <div className="scene-legend" aria-label="三维场景图例">
     <p className="legend-caption">颜色对应左侧机号{example && <>，机号图形以 <b style={{ color }}>UAV-{example.uav_id}</b> 为例</>}。CPA 红 / 橙分别表示已侵入 / 预计侵入，其余状态用紫色。</p>
     <div className="legend-items">
       <LegendItem symbol="uav" color={color}>机体</LegendItem>
-      {layers.environment && displayedEnvironmentMap(snapshot) && <><LegendItem symbol="road" color="#55747f">道路</LegendItem><LegendItem symbol="obstacle" color="#d77b55">人工障碍物</LegendItem><LegendItem symbol="region" color="#58e7a0">巡检区域</LegendItem></>}
+      {layers.environment && environmentMap && <><LegendItem symbol="road" color="#55747f">道路</LegendItem><LegendItem symbol="obstacle" color="#d7a455">沙盘实体 / 封闭</LegendItem><LegendItem symbol="region" color="#58e7a0">巡检区域</LegendItem>{surveyedPatrol && <LegendItem symbol="trail" color="#f3b85c">道路巡检规划线</LegendItem>}</>}
       {layers.trails && <LegendItem symbol="trail" color={color}>历史轨迹</LegendItem>}
       {layers.velocity && velocityExample && <LegendItem symbol="velocity" color={velocityColor}>速度箭头{velocityExample.uav_id !== example?.uav_id && `（UAV-${velocityExample.uav_id}）`}</LegendItem>}
       {layers.projection && snapshot.uavs.length > 0 && <LegendItem symbol="projection" color={color}>参考平面投影</LegendItem>}
@@ -201,14 +205,20 @@ function addFormation(group: THREE.Group, formation: FormationMetadata, snapshot
 export function addEnvironmentMap(group: THREE.Group, snapshot: VisualizationSnapshot) {
   const map = displayedEnvironmentMap(snapshot);
   if (!map) return;
+  if (isSurveyedSandTableMap(map)) {
+    addSurveyedSandTableDigitalTwin(group, map);
+    return;
+  }
   for (const feature of map.features) {
     const height = feature.type === "OBSTACLE" ? feature.height_m : Math.max(0.02, feature.height_m);
     const geometry = new THREE.BoxGeometry(feature.length_m, height, feature.width_m);
+    const roadClosure = isSurveyedSandTableMap(map) &&
+      (feature.feature_id === 7 || feature.feature_id === 8) && feature.type === "OBSTACLE";
     const color = feature.type === "ROAD_SEGMENT" ? 0x55747f
-      : feature.type === "OBSTACLE" ? 0xd77b55 : 0x58e7a0;
+      : roadClosure ? 0xff3b30 : feature.type === "OBSTACLE" ? 0xd7a455 : 0x58e7a0;
     const material = new THREE.MeshStandardMaterial({
       color, transparent: true,
-      opacity: feature.type === "ROAD_SEGMENT" ? 0.42 : feature.type === "OBSTACLE" ? 0.78 : 0.13,
+      opacity: feature.type === "ROAD_SEGMENT" ? 0.52 : feature.type === "OBSTACLE" ? 0.84 : 0.13,
       roughness: 0.82, metalness: 0.05, depthWrite: feature.type === "OBSTACLE",
     });
     const mesh = new THREE.Mesh(geometry, material);
@@ -244,20 +254,29 @@ function fitSnapshot(
   if (snapshot.simulation?.formation) {
     points.push(new THREE.Vector3(-27,5,-21),new THREE.Vector3(16,5,21));
   }
-  displayedEnvironmentMap(snapshot)?.features.forEach(feature => {
+  const environmentMap = displayedEnvironmentMap(snapshot);
+  environmentMap?.features.forEach(feature => {
     const radius = Math.hypot(feature.length_m, feature.width_m) / 2;
     points.push(toThree({ ...feature.center_enu_m, east: feature.center_enu_m.east - radius }));
     points.push(toThree({ ...feature.center_enu_m, east: feature.center_enu_m.east + radius,
       up: feature.center_enu_m.up + feature.height_m }));
   });
+  const surveyed = isSurveyedSandTableMap(environmentMap);
+  if (surveyed) {
+    // Include the photographed perimeter scenery, which deliberately sits
+    // outside the measured navigation-feature rectangle.
+    points.push(toThree({ east: -2.58, north: -2.18, up: 0 }));
+    points.push(toThree({ east: 2.58, north: 2.18, up: 0.42 }));
+  }
   if (points.length === 0) points.push(new THREE.Vector3(0, 4, 0));
 
   const bounds = new THREE.Box3().setFromPoints(points);
   const center = bounds.getCenter(new THREE.Vector3());
   const size = bounds.getSize(new THREE.Vector3());
-  const span = Math.max(14, size.x, size.z, size.y * 2);
-  const distance = span * 1.25;
-  const direction = new THREE.Vector3(0.9, 0.68, 1).normalize();
+  const minimumSpan = surveyed ? 5.2 : environmentMap ? 4.5 : 14;
+  const span = Math.max(minimumSpan, size.x, size.z, size.y * 2);
+  const distance = span * (surveyed ? 0.98 : 1.25);
+  const direction = new THREE.Vector3(0.82, surveyed ? 1.02 : 0.68, 1).normalize();
 
   state.controls.target.copy(center);
   state.camera.position.copy(center).addScaledVector(direction, distance);
@@ -306,7 +325,7 @@ export function AirspaceScene({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
-    controls.minDistance = 6;
+    controls.minDistance = 2.4;
     controls.maxDistance = 240;
     controls.target.set(0, 3, 0);
 
@@ -382,7 +401,9 @@ export function AirspaceScene({
     if (layers.environment) addEnvironmentMap(dataGroup, snapshot);
     snapshot.uavs.forEach((uav, index) => {
       if (layers.trails) addTrajectory(dataGroup, frames, uav.uav_id, UAV_COLORS[index % UAV_COLORS.length]);
-      addUavMarker(dataGroup, snapshot, index, selectedUavId, state.pulseMaterials, layers);
+      addUavMarker(dataGroup, snapshot, index, selectedUavId, state.pulseMaterials, layers,
+        isSurveyedSandTableMap(displayedEnvironmentMap(snapshot))
+          ? SURVEYED_SAND_TABLE_UAV_FOOTPRINT_M : undefined);
     });
     if (prediction) addPredictions(dataGroup, prediction, selectedUavId, selectedPair, showUncertainty, snapshot);
     if (formation) addFormation(dataGroup, formation, snapshot);

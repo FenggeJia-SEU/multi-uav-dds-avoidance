@@ -28,7 +28,7 @@ dashboard has no DDS writer, command endpoint, or flight-control action.
 - Remote gateway reconnection is retried every three seconds. A connected socket
   alone is not considered valid telemetry or healthy DDS.
 - A deterministic local scenario laboratory covering head-on, crossing,
-  overtaking, three-UAV convergence, and mission recovery presentations.
+  overtaking, three-UAV convergence, and vertical crossing presentations.
 - APF, VO, RVO, ORCA, and Delay-aware ORCA presentation switches. These
   produce bounded, representative paths for UI demonstrations; they are not
   benchmark results and do not execute the C++ planners in the browser.

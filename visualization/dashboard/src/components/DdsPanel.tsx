@@ -104,6 +104,6 @@ export function DdsPanel({ snapshot, frames, streamState, paused, receivedAgeMs 
         </article>) : <div className="dds-event-empty"><Clock3 size={24} /><strong>{dds ? "当前保留范围内暂无对应事件" : "等待 DDS 事件"}</strong><span>仅 UAV_STATE 和 SYSTEM_STATUS 已接入 Deadline / Liveliness 回调。</span></div>}</div>
       </section>
     </div>
-    <div className="dds-explain"><strong>答辩观察点</strong><p>Deadline 关注“是否按期更新”，Liveliness 关注“发布者是否存活”。AUTOMATIC 模式下，进程仍在但停止写入，可出现 Deadline 未满足而 Liveliness 仍存活。实测数据新鲜度、DDS 回调与网关连接状态需要分别观察。</p></div>
+    <div className="dds-explain"><strong>验收观察点</strong><p>Deadline 关注“是否按期更新”，Liveliness 关注“发布者是否存活”。AUTOMATIC 模式下，进程仍在但停止写入，可出现 Deadline 未满足而 Liveliness 仍存活。实测数据新鲜度、DDS 回调与网关连接状态需要分别观察。</p></div>
   </section>;
 }

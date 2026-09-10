@@ -4,10 +4,11 @@ import { RecordingPanel } from "./components/RecordingPanel";
 import { DefenseGuide } from "./components/DefenseGuide";
 import { PredictionPanel } from "./components/PredictionPanel";
 import { FormationPanel } from "./components/FormationPanel";
-import { formationView, isFormationScenario } from "./data/formation";
+import { formationView } from "./data/formation";
 import { DEFAULT_PREDICTION, predictTrajectory } from "./data/trajectoryPrediction";
 import { validatePredictionHistory } from "./data/predictionValidation";
 import { AlgorithmSimulationPanel } from "./components/AlgorithmSimulationPanel";
+import { PatrolControlPanel } from "./components/PatrolControlPanel";
 import { SIM_PLANNERS, SIM_SCENARIOS } from "./data/algorithmSimulation";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -45,7 +46,8 @@ import {
 } from "./data/demoScenario";
 import type { RiskLevel, SourceSelection } from "./types";
 import { SOURCE_LABELS, STREAM_LABELS, observedHealth } from "./data/sourceSession";
-import { displayedEnvironmentMap } from "./data/environmentMap";
+import { displayedEnvironmentMap, isSurveyedSandTableMap,
+  surveyedSandTableCooperativeGoal } from "./data/environmentMap";
 
 const RISK_LABEL: Record<RiskLevel, string> = {
   NONE: "正常",
@@ -58,13 +60,28 @@ function riskClass(risk: RiskLevel) {
   return `risk-${risk.toLowerCase()}`;
 }
 
+function loopbackGatewayAt(current: string, port: number) {
+  try {
+    const parsed = new URL(current);
+    parsed.protocol = parsed.protocol === "wss:" ? "wss:" : "ws:";
+    parsed.hostname = "127.0.0.1";
+    parsed.port = String(port);
+    parsed.pathname = "/ws";
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return `ws://127.0.0.1:${port}/ws`;
+  }
+}
+
 export default function App() {
   const stream = useVisualizationStream();
   const { snapshot } = stream;
   const historical = stream.fileReplay || stream.paused;
-  const [presentation, setPresentation] = useState(false);
   const [selectedUavId, setSelectedUavId] = useState<number | null>(null);
   const [view, setView] = useState<"AIRSPACE" | "DDS" | "PREDICTION" | "FORMATION">("PREDICTION");
+  const [showcaseMode, setShowcaseMode] = useState<"AVOIDANCE" | "FORMATION" | "PATROL">("AVOIDANCE");
   const [sceneLayers, setSceneLayers] = useState(DEFAULT_SCENE_LAYERS);
   const [showSlots, setShowSlots] = useState(true);
   const [predictionSettings, setPredictionSettings] = useState(DEFAULT_PREDICTION);
@@ -131,9 +148,31 @@ export default function App() {
     (uav) => uav.monitoring?.min_separation_m != null,
   )?.monitoring?.min_separation_m;
   const environmentMap = displayedEnvironmentMap(snapshot);
+  const surveyedSandTable = isSurveyedSandTableMap(environmentMap);
+  const patrolUavs = surveyedSandTable
+    ? snapshot.uavs.filter((uav) => uav.uav_id >= 7201 && uav.uav_id <= 7203)
+        .sort((lhs, rhs) => lhs.uav_id - rhs.uav_id) : [];
+  const patrolMovingCount = patrolUavs.filter((uav) => uav.status === "ONLINE" &&
+    speedMagnitude(uav.velocity_enu_mps) >= 0.05).length;
+  const patrolReachedCount = patrolUavs.filter((uav) => {
+    const goal = surveyedSandTableCooperativeGoal(uav.uav_id - 7201, uav.position_enu_m.up);
+    return uav.status === "ONLINE" && speedMagnitude(uav.velocity_enu_mps) < 0.05 &&
+      Math.hypot(uav.position_enu_m.east - goal.east,
+        uav.position_enu_m.north - goal.north) <= 0.08;
+  }).length;
+  const missionView = showcaseMode === "FORMATION" ? "FORMATION"
+    : showcaseMode === "AVOIDANCE" ? "PREDICTION" : "AIRSPACE";
+  const openShowcase = (mode: "AVOIDANCE" | "FORMATION" | "PATROL") => {
+    setShowcaseMode(mode);
+    const address = loopbackGatewayAt(stream.gatewayUrl, mode === "PATROL" ? 8766 : 8765);
+    setGatewayDraft(address);
+    stream.connectToGateway(address);
+    stream.setSourceSelection("SIMULATION");
+    setView(mode === "FORMATION" ? "FORMATION" : mode === "AVOIDANCE" ? "PREDICTION" : "AIRSPACE");
+  };
 
   return (
-    <main className={`dashboard-shell${stream.sourceSelection === "SIMULATION" ? " has-algorithm-lab" : ""}${presentation ? " presentation-mode" : ""}`}>
+    <main className={`dashboard-shell${stream.sourceSelection === "SIMULATION" ? " has-algorithm-lab" : ""}`}>
       <div className="ambient-grid" aria-hidden="true" />
 
       <header className="topbar">
@@ -193,30 +232,48 @@ export default function App() {
           <button type="submit">连接 / 重连</button>
         </form>}
         <div className="view-switch" role="group" aria-label="观测视图">
-          <button type="button" aria-pressed={view === "AIRSPACE"} onClick={() => setView("AIRSPACE")}>空域与轨迹</button>
-          <button type="button" aria-pressed={view === "PREDICTION"} onClick={() => setView("PREDICTION")}><Crosshair size={15} /> 预测与预警</button>
-          <button type="button" aria-pressed={view === "FORMATION"} onClick={() => setView("FORMATION")}><Waypoints size={15} /> DDS 编队</button>
-          <button type="button" aria-pressed={view === "DDS"} onClick={() => setView("DDS")}><Radio size={15} /> DDS 通信观测</button>
+          <button type="button" aria-pressed={view !== "DDS"} onClick={() => setView(missionView)}><Activity size={15} /> 任务态势</button>
+          <button type="button" aria-pressed={view === "DDS"} onClick={() => setView("DDS")}><Radio size={15} /> DDS 观测</button>
         </div>
         <p className="source-detail" role="status">{stream.connectionDetail}</p>
         <div className="source-provenance">
-          {stream.fileReplay ? "记录文件 → 本机历史分析（保留原始来源声明；不验证文件真实性）" : stream.sourceSelection === "REAL" ? "实机 ROS2 位姿 → UDP 状态桥 → ZRDDS → 网关 → 实测轨迹"
+          {stream.fileReplay ? "记录文件 → 本机历史分析" : stream.sourceSelection === "REAL" ? "实机 ROS2 位姿 → UDP 状态桥 → ZRDDS → 实测轨迹"
             : stream.sourceSelection === "SIMULATION" ? "C++ 仿真节点 / 通信样例 → ZRDDS Reader → 网关 → 接收轨迹"
               : stream.sourceSelection === "REPLAY" ? "监控 CSV → 网关 → 历史轨迹" : "本地场景演示 · 无需网关"}
-          {!isDemo && !stream.fileReplay && <span>来源由网关启动参数声明 · 遥测只读</span>}
         </div>
       </section>
 
-      <DefenseGuide view={view} onView={setView} presentation={presentation} onPresentation={() => setPresentation(v => !v)} />
-      <RecordingPanel frames={analysisFrames} fileReplay={stream.fileReplay} source={stream.recordingSource}
-        speed={stream.replaySpeed} prediction={predictionSettings} onSpeed={stream.setReplaySpeed} onLoad={recording => {
-          setPredictionSettings(recording.prediction); stream.loadRecording(recording);
-        }} />
+      <DefenseGuide onView={setView} />
 
-      {stream.sourceSelection === "SIMULATION" && <AlgorithmSimulationPanel key={stream.gatewayUrl}
-        gatewayUrl={stream.gatewayUrl} displayed={snapshot.simulation} paused={stream.paused} onRun={scenario => {
-          stream.jumpToLatest(); if (isFormationScenario(scenario)) setView("FORMATION");
-        }} />}
+      {(stream.sourceSelection === "DEMO" || stream.sourceSelection === "SIMULATION") &&
+        <section className="showcase-modes" aria-label="三大演示场景">
+          <div className="showcase-heading"><div><p className="eyebrow">MISSION SCENARIOS</p>
+            <h2>三大场景</h2></div></div>
+          <div className="showcase-grid">
+            <button type="button" className={showcaseMode === "AVOIDANCE" ? "active" : ""}
+              onClick={() => openShowcase("AVOIDANCE")}>
+              <strong>01 · 自由空域多机避障</strong><span>对头、交叉、追越、三机汇聚（同高度水平避让）</span>
+            </button>
+            <button type="button" className={showcaseMode === "FORMATION" ? "active" : ""}
+              onClick={() => openShowcase("FORMATION")}>
+              <strong>02 · DDS 编队避障</strong><span>三角/横队/纵队切换、穿越避让、自动归队</span>
+            </button>
+            <button type="button" className={showcaseMode === "PATROL" ? "active" : ""}
+              onClick={() => openShowcase("PATROL")}>
+              <strong>03 · 沙盘道路巡检</strong><span>三机协同、道路约束、油罐区巡检、终点驻留</span>
+            </button>
+          </div>
+        </section>}
+
+      {stream.sourceSelection === "SIMULATION" && (showcaseMode === "PATROL"
+        ? <PatrolControlPanel gatewayUrl={stream.gatewayUrl} uavs={patrolUavs}
+          movingCount={patrolMovingCount} reachedCount={patrolReachedCount}
+          onRestart={() => stream.jumpToLatest()} />
+        : <AlgorithmSimulationPanel key={`${stream.gatewayUrl}:${showcaseMode}`}
+          family={showcaseMode === "FORMATION" ? "FORMATION" : "AVOIDANCE"}
+          gatewayUrl={stream.gatewayUrl} displayed={snapshot.simulation} paused={stream.paused} onRun={() => {
+            stream.jumpToLatest(); setView(missionView);
+          }} />)}
 
       {view === "DDS" ? <DdsPanel snapshot={snapshot} frames={displayedFrames}
         streamState={stream.streamState} paused={historical} receivedAgeMs={stream.receivedAgeMs} /> :
@@ -282,13 +339,13 @@ export default function App() {
           <div className="scene-heading">
             <div>
               <p className="eyebrow">3D AIRSPACE SITUATION</p>
-              <h2>{isDemo ? `${scenario.label} · ${planner}` : stream.sourceSelection === "REAL" ? "实机轨迹 · ENU" : snapshot.simulation ? `${SIM_SCENARIOS[snapshot.simulation.scenario]} · ${planner}` : "局部空域态势"}</h2>
+              <h2>{surveyedSandTable ? "实测沙盘 · 三机道路巡检" : isDemo ? `${scenario.label} · ${planner}` : stream.sourceSelection === "REAL" ? "实机轨迹 · ENU" : snapshot.simulation ? `${SIM_SCENARIOS[snapshot.simulation.scenario]} · ${planner}` : "局部空域态势"}</h2>
             </div>
             <div className="scene-tools">
               {environmentMap && <span title={`地图来源 ${environmentMap.source_id}`}>
-                数字地图 {environmentMap.map_id} · R{environmentMap.revision} · {environmentMap.received_feature_count}/{environmentMap.feature_count}{environmentMap.complete ? " 完整" : " 接收中"}
+                {surveyedSandTable ? "实测沙盘" : "数字地图"} {environmentMap.map_id} · R{environmentMap.revision} · {environmentMap.received_feature_count}/{environmentMap.feature_count}{environmentMap.complete ? " 完整" : " 接收中"}
               </span>}
-              <span><LocateFixed size={14} /> E 东 / N 北 / U 上</span>
+              <span><LocateFixed size={14} /> {surveyedSandTable ? "沙盘 x 北 / y 东 / U 上" : "E 东 / N 北 / U 上"}</span>
               <button type="button" onClick={() => setResetToken((token) => token + 1)}>
                 <RotateCcw size={15} /> 重置视角
               </button>
@@ -355,7 +412,7 @@ export default function App() {
             showUncertainty={showUncertainty}
             formation={sceneFormation}
             resetToken={resetToken}
-            viewKey={`${stream.sourceSelection}:${isDemo ? stream.demoScenario : snapshot.source?.session_id ?? "waiting"}:${snapshot.simulation?.run_id ?? ""}`}
+            viewKey={`${stream.sourceSelection}:${isDemo ? stream.demoScenario : snapshot.source?.session_id ?? "waiting"}:${snapshot.simulation?.run_id ?? ""}:${environmentMap?.map_id ?? "no-map"}:${environmentMap?.revision ?? 0}`}
           />
 
           {!snapshot.uavs.length && <div className="scene-empty">
@@ -367,11 +424,11 @@ export default function App() {
             <div className="scene-status" role="status">{STREAM_LABELS[stream.streamState]} · {stream.paused ? "正在回看历史帧" : "最后记录"}</div>}
 
           <div className="scene-annotations">
-          <div className="axis-key" aria-label="ENU 坐标轴映射">
-            <span className="axis-east">E 东</span>
-            <span className="axis-north">N 北</span>
+          <div className="axis-key" aria-label={surveyedSandTable ? "沙盘物理坐标与 ENU 映射" : "ENU 坐标轴映射"}>
+            <span className={surveyedSandTable ? "axis-north" : "axis-east"}>{surveyedSandTable ? "x / N 北" : "E 东"}</span>
+            <span className={surveyedSandTable ? "axis-east" : "axis-north"}>{surveyedSandTable ? "y / E 东" : "N 北"}</span>
             <span className="axis-up">U 上</span>
-            <small>场景映射：X=E · −Z=N · Y=U</small>
+            <small>{surveyedSandTable ? "物理映射：north=x · east=y；渲染 X=E · −Z=N · Y=U" : "场景映射：X=E · −Z=N · Y=U"}</small>
           </div>
 
           {view === "PREDICTION" && showForecast && selectedPair && <div className="prediction-overlay"
@@ -474,6 +531,13 @@ export default function App() {
           </>}
         </aside>
       </section>}
+
+      <section className="secondary-tools" aria-label="实验记录">
+        <RecordingPanel frames={analysisFrames} fileReplay={stream.fileReplay} source={stream.recordingSource}
+          speed={stream.replaySpeed} prediction={predictionSettings} onSpeed={stream.setReplaySpeed} onLoad={recording => {
+            setPredictionSettings(recording.prediction); stream.loadRecording(recording);
+          }} />
+      </section>
 
       <footer className="timeline-panel">
         <div className="timeline-state">

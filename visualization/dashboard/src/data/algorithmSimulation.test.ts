@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fixture from "../../../tests/fixtures/algorithm-controller.json";
-import { comparableResults, isSimulationMetadata, isSimulationStatus, requestSimulation, simulationApiUrl, type SimulationMetadata } from "./algorithmSimulation";
+import { comparableResults, isSimulationMetadata, isSimulationStatus, requestSimulation, simulationApiUrl,
+  simulationScenariosFor, type SimulationMetadata } from "./algorithmSimulation";
 import { historyReducer, initialHistory, sourceStreamState } from "./sourceSession";
 import { isVisualizationSnapshot, makeDemoSnapshot } from "./snapshot";
 import type { VisualizationSnapshot } from "../types";
@@ -9,6 +10,17 @@ function frame(): VisualizationSnapshot { return { ...makeDemoSnapshot(0, 100000
 const status = () => ({ protocol: "algorithm-simulation/1", transport: "ZRDDS", domain_id: 84, phase: "COMPLETED", current: metadata(), results: [metadata()], error: null });
 afterEach(() => vi.unstubAllGlobals());
 describe("native algorithm experiment contract", () => {
+  it("keeps avoidance and formation scenario selectors disjoint", () => {
+    expect(simulationScenariosFor("AVOIDANCE")).toEqual([
+      "head-on", "crossing", "overtaking", "convergence",
+    ]);
+    expect(simulationScenariosFor("FORMATION")).toEqual([
+      "formation-switch", "formation-recovery",
+    ]);
+    expect(simulationScenariosFor("AVOIDANCE").filter(
+      scenario => simulationScenariosFor("FORMATION").includes(scenario),
+    )).toEqual([]);
+  });
   it("accepts C++ metadata only with native managed provenance", () => {
     expect(isSimulationMetadata(metadata())).toBe(true); expect(isSimulationStatus(status())).toBe(true);
     for (const patch of [{ transport: "MOCK" }, { domain_id: 80 }, { config_id: "tuned-for-orca" }, { planner: "toString" }, { run_id: "" }]) expect(isSimulationMetadata({ ...metadata(), ...patch })).toBe(false);
@@ -45,7 +57,7 @@ describe("native algorithm experiment contract", () => {
     const signal = new AbortController().signal;
     await requestSimulation("http://localhost/api/v1/simulation", signal, { action: "start", scenario: "head-on", planner: "none" });
     expect(fetcher).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ signal, method: "POST", body: '{"action":"start","scenario":"head-on","planner":"none"}' }));
-    fetcher.mockResolvedValue({ ok: false, status: 404 }); await expect(requestSimulation("url", signal)).rejects.toThrow("只读模式");
+    fetcher.mockResolvedValue({ ok: false, status: 404 }); await expect(requestSimulation("url", signal)).rejects.toThrow("不提供算法控制");
     fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ transport: "MOCK" }) }); await expect(requestSimulation("url", signal)).rejects.toThrow("ZRDDS");
   });
 });

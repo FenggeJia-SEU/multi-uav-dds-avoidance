@@ -1571,13 +1571,17 @@ namespace
 
 		if (!publisher.start() ||
 			!waitForHealthPublisherSamples(
-				observer, publisher, "initial"))
+				observer, publisher, "initial") ||
+			!waitForLivelinessTransition(
+				health_source, true, "initial-liveliness"))
 		{
 			observer.stop();
 			return false;
 		}
 
-		// Drain discovery deltas so the next observation belongs to the crash.
+		// The sample and initial-alive callbacks are asynchronous.  Establish
+		// both Topic baselines before draining so a late initial-alive delta
+		// cannot be mistaken for the transition caused by the forced stop.
 		health_source.takeCommunicationHealth();
 
 		if (!publisher.forceStop() ||

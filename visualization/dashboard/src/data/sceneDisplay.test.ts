@@ -8,6 +8,7 @@ import { addUavMarker, toThree } from "../components/scenePrimitives";
 import { DEFAULT_SCENE_LAYERS, horizontalHeading, type SceneLayers } from "./sceneDisplay";
 import { predictionFrame } from "./predictionTestFixtures";
 import { DEFAULT_PREDICTION, predictTrajectory } from "./trajectoryPrediction";
+import { defaultEnvironmentMaps } from "./environmentMap";
 
 function draw(frame = predictionFrame(), layers = DEFAULT_SCENE_LAYERS) {
   const group = new THREE.Group();
@@ -80,7 +81,7 @@ it("obeys layer visibility and never substitutes a safety sphere or invents an e
 
 it("draws roads, solid obstacles and inspection overlays from the versioned map", () => {
   const frame = predictionFrame();
-  frame.environment_maps = [{ source_id: 7001, map_id: 1, revision: 2,
+  frame.environment_maps = [{ source_id: 7001, map_id: 99, revision: 1,
     timestamp_ms: frame.timestamp_ms, feature_count: 3, received_feature_count: 3,
     complete: true, features: [
       { feature_id: 1, type: "ROAD_SEGMENT", center_enu_m: { east: 1, north: 2, up: 0 }, heading_rad: 0, length_m: 8, width_m: 2, height_m: 0.02 },
@@ -91,6 +92,52 @@ it("draws roads, solid obstacles and inspection overlays from the versioned map"
   expect(group.getObjectByName("environment-road_segment-1")).toBeDefined();
   expect(group.getObjectByName("environment-obstacle-2")!.position.y).toBeCloseTo(0.75);
   expect(group.getObjectByName("environment-inspection-outline-3")).toBeDefined();
+});
+
+it("draws three assigned R2 patrol routes through the shared central junction", () => {
+  const frame = predictionFrame();
+  const roads = [
+    [1, 0, -1.57, 0, 3.65, 0.505], [2, 1.825, 0, Math.PI / 2, 3.14, 0.555],
+    [3, 0, 1.57, 0, 3.65, 0.505], [4, -1.825, 0, Math.PI / 2, 3.14, 0.555],
+    [5, 0, 0, 0, 3.65, 0.26], [6, 0, 0, Math.PI / 2, 2.20, 0.26],
+  ].map(([feature_id, east, north, heading_rad, length_m, width_m]) => ({
+    feature_id, type: "ROAD_SEGMENT" as const,
+    center_enu_m: { east, north, up: 0 }, heading_rad, length_m, width_m, height_m: 0.02,
+  }));
+  frame.environment_maps = [{ source_id: 7001, map_id: 1, revision: 2,
+    timestamp_ms: frame.timestamp_ms, feature_count: roads.length,
+    received_feature_count: roads.length, complete: true, features: roads }];
+  const group = new THREE.Group(); addEnvironmentMap(group, frame);
+  const routes = [0, 1, 2].map(slot =>
+    group.getObjectByName(`surveyed-road-patrol-route-${slot}`) as THREE.Line);
+  expect(routes.every(Boolean)).toBe(true);
+  expect(routes.every(route => !(route instanceof THREE.LineLoop))).toBe(true);
+  expect(routes.map(route => route.geometry.getAttribute("position").count)).toEqual([5, 7, 5]);
+});
+
+it("renders the photographed sand table as industrial scenery instead of four boxes", () => {
+  const frame = predictionFrame();
+  frame.environment_maps = defaultEnvironmentMaps(frame.timestamp_ms);
+  const group = new THREE.Group(); addEnvironmentMap(group, frame);
+  const twin = group.getObjectByName("surveyed-sand-table-digital-twin")!;
+  expect(twin).toBeDefined();
+  expect(twin.getObjectByName("surveyed-tank-compound-1")).toBeDefined();
+  expect(twin.getObjectByName("oil-tank-a")).toBeDefined();
+  expect(twin.getObjectByName("service-building")).toBeDefined();
+  expect(twin.getObjectByName("west-building-0")).toBeDefined();
+  expect(twin.getObjectByName("surveyed-hazard-border-n-0")).toBeDefined();
+  expect(twin.getObjectByName("internal-road-closure-1.1-0")).toBeDefined();
+  expect(twin.getObjectByName("environment-obstacle-9")).toBeUndefined();
+});
+
+it("uses the measured 18 cm airframe footprint only in surveyed-map mode", () => {
+  const frame = predictionFrame();
+  const group = new THREE.Group();
+  addUavMarker(group, frame, 0, null, [], DEFAULT_SCENE_LAYERS, 0.18);
+  const airframe = group.getObjectByName("airframe")!;
+  expect(airframe.scale.x).toBeCloseTo(0.18 / 0.98);
+  expect(airframe.userData.physicalFootprintM).toBe(0.18);
+  expect(draw(frame).getObjectByName("airframe")!.scale.x).toBe(1.15);
 });
 
 it("keeps forecast/CPA legend separate when ordinary layers are hidden", () => {

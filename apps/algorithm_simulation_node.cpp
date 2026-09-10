@@ -35,7 +35,7 @@ int main(int argc, char** argv) {
         if (argc == 2 && std::string(argv[1]) == "--help") {
             std::cout << "C++ algorithm simulation. One DDS Participant per process.\n"
                 << "--role controller|uav --uav-id 64001|64002|64003|64004\n"
-                << "--scenario head-on|crossing|overtaking|convergence|recovery|formation-switch|formation-recovery\n"
+                << "--scenario head-on|crossing|overtaking|convergence|formation-switch|formation-recovery\n"
                 << "--planner none|apf|vo|rvo|orca|delay-aware-orca\n"
                 << "--fault none|state-delay|state-loss|state-outage (UAV 64002, 4..7 s)\n"
                 << "--domain-id 84|85 (84 demonstration; 85 test)\n"

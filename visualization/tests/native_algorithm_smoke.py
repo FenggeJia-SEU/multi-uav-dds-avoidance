@@ -20,6 +20,7 @@ class Run:
         self.processes = []
         self.readers = []
         self.messages = queue.Queue()
+        self.controller_completed = False
         self.logs = logs
         self.logs.mkdir(parents=True, exist_ok=True)
         common = ["--domain-id", "85", "--scenario", scenario, "--planner", planner,
@@ -62,7 +63,10 @@ class Run:
 
     def receive(self, timeout=1):
         for name, process, _, _ in self.processes:
-            if process.poll() is not None and not (name == "controller" and getattr(self, "controller_stopped", False)):
+            controller_exit = name == "controller" and (
+                getattr(self, "controller_stopped", False) or self.controller_completed)
+            completed_vehicle_exit = self.controller_completed and name.startswith("uav-")
+            if process.poll() is not None and not (controller_exit or completed_vehicle_exit):
                 raise AssertionError("{} exited: {}; inspect {}".format(name, process.returncode, self.logs))
         try: return self.messages.get(timeout=timeout)
         except queue.Empty: return None, None
@@ -94,6 +98,8 @@ def trial(node, feed, planner, logs, watchdog=False):
     seen_alert = False
     seen_status = False
     result = None
+    required_topics = {"UAV_STATE", "AVOIDANCE_COMMAND", "COLLISION_ALERT",
+                       "MISSION_COMMAND", "SYSTEM_STATUS"}
     stopped_at = None
     stopped_frames = 0
     try:
@@ -103,6 +109,7 @@ def trial(node, feed, planner, logs, watchdog=False):
                 if value.get("phase") == "FAILED": raise AssertionError("controller FAILED")
                 if value.get("phase") in ("COMPLETED", "TIMED_OUT"):
                     result = value
+                    run.controller_completed = True
             elif kind == "feed":
                 if value.get("dds", {}).get("domain_id") != 85: raise AssertionError("wrong DDS domain")
                 for topic in value["dds"].get("topics", []):
@@ -130,11 +137,21 @@ def trial(node, feed, planner, logs, watchdog=False):
                 assert metrics["commands_published"] > 0 and metrics["alerts_observed"] > 0
                 if planner == "none": assert metrics["collision_pairs"] > 0, "no-avoidance collision contrast missing"
                 else: assert metrics["collision_pairs"] == 0, "ORCA head-on collision"
-                assert moving == {64001, 64002} and commands == moving
-                assert seen_alert and seen_status
-                assert {"UAV_STATE", "AVOIDANCE_COMMAND", "COLLISION_ALERT", "MISSION_COMMAND", "SYSTEM_STATUS"} <= topics, "missing DDS Topic samples: "+str(topics)
-                return result
-        raise AssertionError("native DDS trial timed out")
+                # The terminal controller record and the feed are emitted by
+                # independent DDS processes.  Let the feed consume its queued
+                # samples after the controller exits.  An active alert may
+                # already have been cleared at mission completion, so validate
+                # the controller's alert metric plus the feed's monotonic Topic
+                # sample counter instead of requiring a transient alert in the
+                # final snapshot.
+                if (moving == {64001, 64002} and commands == moving and
+                        seen_status and required_topics <= topics):
+                    return result
+        raise AssertionError(
+            "native DDS trial timed out: result={}, moving={}, commands={}, "
+            "active_alert_seen={}, controller_status_seen={}, missing_topics={}".format(
+                bool(result), sorted(moving), sorted(commands), seen_alert,
+                seen_status, sorted(required_topics - topics)))
     finally: run.close()
 
 

@@ -2,8 +2,9 @@
 """Read-only HTTP/WebSocket gateway for multi-UAV visualization data.
 
 Only Python's standard library is used. Live/CSV/demo modes are read-only.
-The explicit algorithm mode can manage its own software simulation processes;
-it cannot control aircraft or select a DDS domain through HTTP.
+The explicit algorithm and patrol modes can manage only their own software
+simulation processes; neither can control aircraft or select a DDS domain
+through HTTP.
 """
 
 from __future__ import print_function
@@ -90,22 +91,30 @@ def safety_envelope(horizontal_m=None, vertical_m=None, source="NOT_CONFIGURED")
 
 
 def default_environment_maps(timestamp_ms):
-    """Return the same deterministic artificial map as the C++ publisher."""
+    """Return the same photographed R2 map as the C++ publisher."""
     half_pi = math.pi / 2.0
-    specifications = (
-        (1, "ROAD_SEGMENT", 0.0, 0.0, 0.0, 24.0, 3.0, 0.02),
-        (2, "ROAD_SEGMENT", -7.0, 0.0, half_pi, 14.0, 2.6, 0.02),
-        (3, "ROAD_SEGMENT", 7.0, 0.0, half_pi, 14.0, 2.6, 0.02),
-        (4, "ROAD_SEGMENT", 0.0, 5.0, 0.0, 16.5, 2.4, 0.02),
-        (5, "ROAD_SEGMENT", 0.0, -5.0, 0.0, 16.5, 2.4, 0.02),
-        (6, "OBSTACLE", -3.6, 2.6, 0.18, 2.8, 2.0, 1.4),
-        (7, "OBSTACLE", 3.4, 2.7, -0.12, 2.4, 2.2, 1.8),
-        (8, "OBSTACLE", -3.2, -2.7, -0.22, 2.2, 1.7, 1.2),
-        (9, "OBSTACLE", 3.8, -2.6, 0.26, 2.8, 1.8, 1.6),
-        (10, "INSPECTION_REGION", -7.0, 5.0, 0.0, 4.4, 2.0, 0.03),
-        (11, "INSPECTION_REGION", 7.0, -5.0, 0.0, 4.4, 2.0, 0.03),
-        (12, "INSPECTION_REGION", 7.0, 5.0, 0.0, 3.8, 1.8, 0.03),
+    half_east = 3.65 / 2.0
+    half_north = 3.14 / 2.0
+    tank_centres = (
+        (-0.685, 0.615), (0.685, 0.615),
+        (-0.685, -0.615), (0.685, -0.615),
     )
+    specifications = [
+        (1, "ROAD_SEGMENT", 0.0, -half_north, 0.0, 3.65, 0.505, 0.02),
+        (2, "ROAD_SEGMENT", half_east, 0.0, half_pi, 3.14, 0.555, 0.02),
+        (3, "ROAD_SEGMENT", 0.0, half_north, 0.0, 3.65, 0.505, 0.02),
+        (4, "ROAD_SEGMENT", -half_east, 0.0, half_pi, 3.14, 0.555, 0.02),
+        (5, "ROAD_SEGMENT", 0.0, 0.0, 0.0, 3.65, 0.26, 0.02),
+        (6, "ROAD_SEGMENT", 0.0, 0.0, half_pi, 2.20, 0.26, 0.02),
+        (7, "OBSTACLE", 0.0, 1.10, 0.0, 0.34, 0.08, 0.08),
+        (8, "OBSTACLE", 0.0, -1.10, 0.0, 0.34, 0.08, 0.08),
+    ]
+    specifications.extend((9 + index, "OBSTACLE", east, north, 0.0,
+                           1.11, 0.97, 0.18)
+                          for index, (east, north) in enumerate(tank_centres))
+    specifications.extend((13 + index, "INSPECTION_REGION", east, north, 0.0,
+                           1.19, 1.05, 0.03)
+                          for index, (east, north) in enumerate(tank_centres))
     features = [{
         "feature_id": feature_id,
         "type": feature_type,
@@ -119,7 +128,7 @@ def default_environment_maps(timestamp_ms):
     return [{
         "source_id": 7001,
         "map_id": 1,
-        "revision": 1,
+        "revision": 2,
         "timestamp_ms": timestamp_ms,
         "feature_count": len(features),
         "received_feature_count": len(features),
@@ -391,7 +400,6 @@ class DemoSource(SourceThread):
                 "max_compute_time_ms": 0.0,
             }],
             "safety_envelope": copy.deepcopy(self.envelope),
-            "environment_maps": default_environment_maps(timestamp),
         }
 
     def run(self):
@@ -593,40 +601,92 @@ class LiveFeedSource(SourceThread):
         SourceThread.__init__(self, hub, 100)
         self.command = command
         self.process = None
+        self._process_condition = threading.Condition()
+        self._launch_count = 0
+        self._restart_requested = False
 
     def stop(self):
         SourceThread.stop(self)
-        process = self.process
+        with self._process_condition:
+            process = self.process
         if process is not None and process.poll() is None:
             process.terminate()
 
+    def restart_process(self, timeout=8.0):
+        """Replace the native feed so its DDS sample/sequence cache is empty."""
+        deadline = time.monotonic() + timeout
+        with self._process_condition:
+            # A managed restart is only requested after a completed/failed
+            # patrol session; wait until the currently owned feed is known.
+            while self._launch_count == 0 and self.is_alive():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    raise OSError("DDS feed did not start")
+                self._process_condition.wait(remaining)
+            if self._launch_count == 0:
+                raise OSError("DDS feed is not running")
+            target_launch = self._launch_count + 1
+            self._restart_requested = True
+            process = self.process
+        if process is not None and process.poll() is None:
+            process.terminate()
+        with self._process_condition:
+            while self._launch_count < target_launch and self.is_alive():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    raise OSError("DDS feed restart timed out")
+                self._process_condition.wait(remaining)
+            if self._launch_count < target_launch:
+                raise OSError("DDS feed restart failed")
+
     def run(self):
         try:
-            self.process = subprocess.Popen(
-                self.command,
-                stdout=subprocess.PIPE,
-                stderr=None,
-                universal_newlines=True,
-                bufsize=1)
             while not self.stop_event.is_set():
-                line = self.process.stdout.readline()
-                if not line:
+                process = subprocess.Popen(
+                    self.command,
+                    stdout=subprocess.PIPE,
+                    stderr=None,
+                    universal_newlines=True,
+                    bufsize=1)
+                with self._process_condition:
+                    self.process = process
+                    self._launch_count += 1
+                    self._process_condition.notify_all()
+                while not self.stop_event.is_set():
+                    line = process.stdout.readline()
+                    if not line:
+                        break
+                    line = line.strip()
+                    if not line:
+                        continue
+                    # ZRDDS may print its runtime banner to stdout. Only JSON
+                    # objects belong to the feed protocol.
+                    if not line.startswith("{"):
+                        continue
+                    snapshot = json.loads(line)
+                    self.hub.publish(snapshot)
+                exit_code = process.wait()
+                if process.stdout is not None:
+                    process.stdout.close()
+                with self._process_condition:
+                    restarting = self._restart_requested
+                    self._restart_requested = False
+                    if self.process is process:
+                        self.process = None
+                    self._process_condition.notify_all()
+                if self.stop_event.is_set():
                     break
-                line = line.strip()
-                if not line:
+                if restarting:
                     continue
-                # ZRDDS may print its runtime banner to stdout. Only JSON
-                # objects belong to the feed protocol.
-                if not line.startswith("{"):
-                    continue
-                snapshot = json.loads(line)
-                self.hub.publish(snapshot)
-            exit_code = self.process.wait()
-            if not self.stop_event.is_set() and exit_code != 0:
-                self.hub.fail("DDS feed exited with code {}".format(exit_code))
+                if exit_code != 0:
+                    self.hub.fail("DDS feed exited with code {}".format(exit_code))
+                break
         except Exception as error:
             self.hub.fail(error)
         finally:
+            with self._process_condition:
+                self.process = None
+                self._process_condition.notify_all()
             self.hub.stop("DDS feed stopped")
 
 
@@ -666,6 +726,7 @@ def _websocket_text_frame(text):
 class GatewayRequestHandler(BaseHTTPRequestHandler):
     hub = None
     simulation_control = None
+    patrol_control = None
     server_version = "MultiUavVisualizationGateway/1.0"
 
     def log_message(self, fmt, *args):
@@ -676,7 +737,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
             self.headers.get("Origin")))
         self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods",
-                         "GET, POST, OPTIONS" if self.simulation_control is not None else "GET, OPTIONS")
+                         "GET, POST, OPTIONS" if self.simulation_control is not None or self.patrol_control is not None else "GET, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
     def _send_json(self, status, payload):
@@ -695,7 +756,9 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
-        if self.simulation_control is not None and self.path == "/api/v1/simulation":
+        control = (self.simulation_control if self.path == "/api/v1/simulation" else
+                   self.patrol_control if self.path == "/api/v1/patrol" else None)
+        if control is not None:
             origin = self.headers.get("Origin")
             # JSON-only + exact loopback Origin validation prevent an unrelated
             # web page from issuing cross-origin simulation commands.
@@ -717,7 +780,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 if len(body) != length:
                     raise ValueError("incomplete request body")
                 request = json.loads(body.decode("utf-8"))
-                result = self.simulation_control.command(request)
+                result = control.command(request)
             except (ValueError, UnicodeError) as error:
                 self._send_json(400, {"error": str(error)})
                 return
@@ -732,6 +795,33 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         self._reject_mutation()
 
     def _reject_mutation(self):
+        # Drain small rejected request bodies before replying.  On Windows an
+        # unread PUT/DELETE body can make the TCP stack reset the connection,
+        # hiding the intended HTTP 405 response from urllib clients.
+        transfer_encoding = self.headers.get("Transfer-Encoding")
+        raw_content_length = self.headers.get("Content-Length")
+        if transfer_encoding:
+            self.close_connection = True
+        elif raw_content_length is not None:
+            try:
+                content_length = int(raw_content_length)
+            except ValueError:
+                self.close_connection = True
+            else:
+                if content_length < 0 or content_length > 4096:
+                    self.close_connection = True
+                else:
+                    remaining = content_length
+                    try:
+                        self.connection.settimeout(3)
+                        while remaining > 0:
+                            chunk = self.rfile.read(min(remaining, 4096))
+                            if not chunk:
+                                self.close_connection = True
+                                break
+                            remaining -= len(chunk)
+                    except OSError:
+                        self.close_connection = True
         self._send_json(405, {
             "error": "read_only_gateway",
             "message": "control and mutation endpoints are not available",
@@ -752,6 +842,13 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
             else:
                 self._send_json(200, self.simulation_control.status())
             return
+        if path == "/api/v1/patrol" and self.patrol_control is not None:
+            origin = self.headers.get("Origin")
+            if origin is not None and not _local_origin(origin):
+                self._send_json(403, {"error": "local_origin_required"})
+            else:
+                self._send_json(200, self.patrol_control.status())
+            return
         if path == "/api/v1/snapshot":
             snapshot, _ = self.hub.snapshot()
             if snapshot is None:
@@ -764,7 +861,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/v1/healthz":
             health = self.hub.health()
-            health["read_only"] = self.simulation_control is None
+            health["read_only"] = self.simulation_control is None and self.patrol_control is None
             status = 200 if health["status"] == "HEALTHY" else 503
             self._send_json(status, health)
             return
@@ -775,10 +872,11 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, {
                 "service": "multi-uav-visualization-gateway",
                 "schema_version": SCHEMA_VERSION,
-                "read_only": self.simulation_control is None,
+                "read_only": self.simulation_control is None and self.patrol_control is None,
                 "snapshot": "/api/v1/snapshot",
                 "health": "/api/v1/healthz",
                 "websocket": "/ws",
+                "patrol": "/api/v1/patrol" if self.patrol_control is not None else None,
             })
             return
         self._send_json(404, {"error": "not_found"})
@@ -818,9 +916,10 @@ class GatewayHttpServer(socketserver.ThreadingMixIn, HTTPServer):
     allow_reuse_address = True
 
 
-def create_server(host, port, hub, simulation_control=None):
+def create_server(host, port, hub, simulation_control=None, patrol_control=None):
     handler = type("BoundGatewayRequestHandler", (GatewayRequestHandler,),
-                   {"hub": hub, "simulation_control": simulation_control})
+                   {"hub": hub, "simulation_control": simulation_control,
+                    "patrol_control": patrol_control})
     return GatewayHttpServer((host, port), handler)
 
 
@@ -866,11 +965,23 @@ def parse_args(argv):
     algorithm.add_argument("--log-dir", default=os.path.join(tempfile.gettempdir(), "multi-uav-algorithm-logs"))
     add_common_source_arguments(algorithm)
 
+    patrol = subparsers.add_parser("patrol", help="manage the surveyed three-UAV DDS road patrol")
+    patrol.add_argument("--feed-executable", required=True)
+    patrol.add_argument("--map-executable", required=True)
+    patrol.add_argument("--patrol-executable", required=True)
+    patrol.add_argument("--domain-id", type=int, default=93)
+    patrol.add_argument("--monitor-id", type=int, default=9301)
+    patrol.add_argument("--start-delay-ms", type=int, default=8000)
+    patrol.add_argument("--log-dir", help="run logs; defaults beside the patrol executable")
+    patrol.add_argument("--horizontal-safety-m", type=float, default=0.15)
+    patrol.add_argument("--vertical-safety-m", type=float, default=0.15)
+    patrol.add_argument("--interval-ms", type=int, default=100)
+
     args = parser.parse_args(argv)
     if args.mode is None:
-        parser.error("a data mode is required: demo, csv, live, or algorithm")
+        parser.error("a data mode is required: demo, csv, live, algorithm, or patrol")
     if args.host != "127.0.0.1" and args.host != "localhost":
-        parser.error("PR1 only permits loopback binding (127.0.0.1 or localhost)")
+        parser.error("the visualization gateway only permits loopback binding (127.0.0.1 or localhost)")
     if not (1 <= args.port <= 65535):
         parser.error("--port must be in [1, 65535]")
     if args.stale_after_ms <= 0:
@@ -888,6 +999,17 @@ def parse_args(argv):
         parser.error("--domain-id must be in [0, 230]")
     if args.mode == "algorithm" and (args.once or args.horizontal_safety_m is not None or args.interval_ms != 100):
         parser.error("algorithm uses its fixed comparison configuration; --once/custom safety/interval are unavailable")
+    if args.mode == "patrol":
+        if args.once:
+            parser.error("patrol does not support --once")
+        if not 0 <= args.domain_id <= 230:
+            parser.error("--domain-id must be in [0, 230]")
+        if args.monitor_id <= 0:
+            parser.error("--monitor-id must be positive")
+        if args.start_delay_ms < 5000:
+            parser.error("--start-delay-ms must be at least 5000")
+        if args.horizontal_safety_m <= 0 or args.vertical_safety_m <= 0:
+            parser.error("patrol safety distances must be positive")
     return args
 
 
@@ -901,6 +1023,27 @@ def make_source(args, hub):
         spec.loader.exec_module(module)
         return module.AlgorithmSimulationSource(hub, args.node_executable,
             args.feed_executable, args.log_dir, validate_snapshot)
+    if args.mode == "patrol":
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("managed_patrol_control",
+            os.path.join(os.path.dirname(__file__), "patrol_control.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        command = [os.path.abspath(args.feed_executable),
+                   "--monitor-id", str(args.monitor_id),
+                   "--domain-id", str(args.domain_id),
+                   "--interval-ms", str(args.interval_ms),
+                   "--stale-after-ms", str(args.stale_after_ms),
+                   "--horizontal-safety-m", str(args.horizontal_safety_m),
+                   "--vertical-safety-m", str(args.vertical_safety_m)]
+        source = LiveFeedSource(hub, command)
+        patrol_log_dir = args.log_dir or os.path.join(
+            os.path.dirname(os.path.abspath(args.patrol_executable)),
+            "sand-table-patrol-managed")
+        source.patrol_control = module.ManagedPatrolControl(
+            hub, args.map_executable, args.patrol_executable, args.domain_id,
+            patrol_log_dir, args.start_delay_ms, source.restart_process)
+        return source
     envelope = safety_envelope(
         args.horizontal_safety_m,
         args.vertical_safety_m,
@@ -929,7 +1072,7 @@ def make_source(args, hub):
 
 def main(argv=None):
     args = parse_args(argv)
-    source_kind = ("SIMULATION" if args.mode == "algorithm" else args.source_kind.upper() if args.mode == "live" else
+    source_kind = ("SIMULATION" if args.mode in ("algorithm", "patrol") else args.source_kind.upper() if args.mode == "live" else
                    "REPLAY" if args.mode == "csv" else "DEMO")
     hub = SnapshotHub(300 if args.mode == "algorithm" else args.stale_after_ms, source_kind,
                       max(3000, args.interval_ms * 3))
@@ -958,12 +1101,20 @@ def main(argv=None):
             return 2
 
     try:
-        server = create_server(args.host, args.port, hub, getattr(source, "simulation_control", None))
+        server = create_server(args.host, args.port, hub,
+            getattr(source, "simulation_control", None),
+            getattr(source, "patrol_control", None))
     except OSError as error:
         print("[gateway] cannot bind server: {}".format(error), file=sys.stderr)
         source.stop()
         return 2
     source.start()
+    patrol_control = getattr(source, "patrol_control", None)
+    if patrol_control is not None:
+        try:
+            patrol_control.start(auto_start=True)
+        except (OSError, RuntimeError, ValueError) as error:
+            print("[gateway] patrol auto-start failed: {}".format(error), file=sys.stderr)
     print("[gateway] {} mode on http://{}:{}".format(
         args.mode, args.host, args.port))
 
@@ -979,6 +1130,8 @@ def main(argv=None):
         server.serve_forever(poll_interval=0.2)
     finally:
         server.server_close()
+        if patrol_control is not None:
+            patrol_control.stop()
         source.stop()
         source.join(timeout=5.0)
     return 0

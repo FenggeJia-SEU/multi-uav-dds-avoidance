@@ -37,7 +37,7 @@ export function RecordingPanel({ frames, fileReplay, source, speed, prediction, 
     <button type="button" disabled={loading} onClick={() => input.current?.click()}><FolderOpen size={16} /> {loading ? "读取中…" : "打开记录文件"}</button>
     <input className="file-input" ref={input} type="file" accept=".json,application/json" aria-label="选择记录 JSON" onChange={e => void importFile(e.target.files?.[0])} />
     {fileReplay && <label>回放速度<select value={speed} onChange={e => onSpeed(Number(e.target.value))}><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option></select></label>}
-    <p className="recording-note">{fileReplay ? "离线只读 · 在线状态、QoS 和预测均对应历史帧；选择上方数据源可退出文件回放。" : "导出当前位置之前的帧，保留轨迹、DDS 诊断与实验指标。最多 900 帧 / 32 MiB；CSV 回放仍通过回放网关连接。打开文件只断开前端，后台仿真仍继续；如需停止，请先点“停止仿真”。"}</p>
+    <p className="recording-note">{fileReplay ? "当前显示记录文件；选择上方数据源可退出回放。" : "导出最多 900 帧，保留轨迹、DDS 诊断与实验指标。"}</p>
     {fileReplay && experiment && <div className="recording-summary"><strong>历史实验 · {SIM_SCENARIOS[experiment.scenario]} / {SIM_PLANNERS[experiment.planner]} / {SIM_FAULTS[experiment.fault?.profile ?? "none"]}</strong>
       <span>记录运行 {formatMetric(experiment.metrics.elapsed_ms/1000)} s · 状态不齐 {experiment.metrics.incomplete_state_ticks} 周期 · 采样最小间距 {formatMetric(experiment.metrics.minimum_separation_m,2)} m · 到达 {experiment.metrics.reached_uavs}/{experiment.vehicles.length}</span></div>}
     {message && <p className="recording-note" role="status">{message}</p>}
