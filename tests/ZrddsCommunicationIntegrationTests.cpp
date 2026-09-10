@@ -1506,6 +1506,8 @@ namespace
 	{
 		bool saw_uav_state = false;
 		bool saw_system_status = false;
+		bool saw_uav_state_change = false;
+		bool saw_system_status_change = false;
 
 		for (int attempt = 0; attempt < 100; ++attempt)
 		{
@@ -1514,20 +1516,23 @@ namespace
 
 			for (const auto& status : snapshot.liveliness_status)
 			{
-				if (status.alive != expected_alive ||
-					status.change_count == 0)
+				if (status.change_count == 0)
 				{
 					continue;
 				}
 
 				if (status.topic == CommunicationTopic::UAV_STATE)
 				{
-					saw_uav_state = true;
+					saw_uav_state_change = true;
+					saw_uav_state = saw_uav_state ||
+						status.alive == expected_alive;
 				}
 				else if (status.topic ==
 					CommunicationTopic::SYSTEM_STATUS)
 				{
-					saw_system_status = true;
+					saw_system_status_change = true;
+					saw_system_status = saw_system_status ||
+						status.alive == expected_alive;
 				}
 			}
 
@@ -1543,7 +1548,10 @@ namespace
 		std::cerr << "[ABN] " << phase
 			<< " liveliness timeout; expected_alive=" << expected_alive
 			<< ", UAV_STATE=" << saw_uav_state
-			<< ", SYSTEM_STATUS=" << saw_system_status << std::endl;
+			<< " (change=" << saw_uav_state_change << ")"
+			<< ", SYSTEM_STATUS=" << saw_system_status
+			<< " (change=" << saw_system_status_change << ")"
+			<< std::endl;
 		return false;
 	}
 
