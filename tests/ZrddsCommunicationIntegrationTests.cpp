@@ -1555,6 +1555,41 @@ namespace
 		return false;
 	}
 
+	bool waitForLivelinessCallbacksToSettle(
+		ICommunicationHealthSource& source,
+		const char* phase)
+	{
+		const int required_quiet_polls = 10;
+		const int max_attempts = 50;
+		int quiet_polls = 0;
+
+		for (int attempt = 0; attempt < max_attempts; ++attempt)
+		{
+			const CommunicationHealthSnapshot snapshot =
+				source.takeCommunicationHealth();
+			bool liveliness_changed = false;
+
+			for (const auto& status : snapshot.liveliness_status)
+			{
+				liveliness_changed = liveliness_changed ||
+					status.change_count != 0;
+			}
+
+			quiet_polls = liveliness_changed ? 0 : quiet_polls + 1;
+			if (quiet_polls >= required_quiet_polls)
+			{
+				return true;
+			}
+
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(100));
+		}
+
+		std::cerr << "[ABN] " << phase
+			<< " liveliness callbacks did not settle" << std::endl;
+		return false;
+	}
+
 	bool forcedPublisherLossAndRecoveryIsReported()
 	{
 		ZrddsCommunication observer;
@@ -1573,16 +1608,17 @@ namespace
 			!waitForHealthPublisherSamples(
 				observer, publisher, "initial") ||
 			!waitForLivelinessTransition(
-				health_source, true, "initial-liveliness"))
+				health_source, true, "initial-liveliness") ||
+			!waitForLivelinessCallbacksToSettle(
+				health_source, "initial-liveliness"))
 		{
 			observer.stop();
 			return false;
 		}
 
-		// The sample and initial-alive callbacks are asynchronous.  Establish
-		// both Topic baselines before draining so a late initial-alive delta
-		// cannot be mistaken for the transition caused by the forced stop.
-		health_source.takeCommunicationHealth();
+		// The sample and initial-alive callbacks are asynchronous.  Requiring a
+		// quiet interval above ensures that a late initial-alive delta cannot be
+		// mistaken for the transition caused by the forced stop.
 
 		if (!publisher.forceStop() ||
 			!waitForLivelinessTransition(

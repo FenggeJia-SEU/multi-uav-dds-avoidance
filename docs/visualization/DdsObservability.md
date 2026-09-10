@@ -8,7 +8,7 @@
 
 | 展示项 | 来源与含义 | 不应据此推断 |
 | --- | --- | --- |
-| 七类 Topic 有效样本累计 | 本地 Reader 的 `valid_data=true` 样本，在目标过滤和业务有效性校验之前计数 | 网络收发包数、业务接受数、丢包率 |
+| 八类 Topic 有效样本累计 | 本地 Reader 的 `valid_data=true` 样本，在目标过滤和业务有效性校验之前计数 | 网络收发包数、业务接受数、丢包率 |
 | 接收速率 | 样本累计差 / 观测进程单调运行时间差，约 2 秒窗口 | WebSocket 帧率、发送速率、网络吞吐上限 |
 | 距上次接收 | 本地 Reader 最近接收的单调时钟年龄，附加网关缓存和浏览器等待时间 | 单向网络延迟；不要求无人机与监控机时钟同步 |
 | Reader / Writer QoS | 创建本地 DDS 实体时使用的实际参数 | 远端 Writer 配置、QoS 协商结果、端点匹配成功 |
@@ -16,7 +16,7 @@
 | Liveliness 状态 / 变化 | DDS 回调与现有健康源相同的失联 / 恢复判定 | 只看 alive_count > 0 就认为所有发布者健康 |
 | 存活 / 非存活 Writer 数 | DDS 回调的聚合计数，可能包含监控进程实体 | 在线 / 离线无人机数量 |
 
-- 观测全部七类 Topic：`UAV_STATE`、`COLLISION_ALERT`、`AVOIDANCE_COMMAND`、`MISSION_COMMAND`、`SYSTEM_STATUS`、`FORMATION_COMMAND`、`ENVIRONMENT_MAP`。
+- 观测全部八类 Topic：`UAV_STATE`、`COLLISION_ALERT`、`AVOIDANCE_COMMAND`、`MISSION_COMMAND`、`SYSTEM_STATUS`、`FORMATION_COMMAND`、`ENVIRONMENT_MAP`、`OBJECT_DETECTION`。
 - 本项目目前仅在 `UAV_STATE`、`SYSTEM_STATUS` 上注册 Deadline / Liveliness 回调。其余五类显示“未采集”，协议用 `null` 表示，不以 `0` 冒充已观测。
 - `MISSION_COMMAND` 即使发给其他 UAV，也计入 Reader 样本数；原有目标过滤和命令消费逻辑保持有效。
 - 诊断接口 `ICommunicationDiagnosticsSource::getCommunicationDiagnostics()` 返回副本，不消耗原有 `ICommunicationHealthSource` 的增量和业务接收队列。
@@ -30,7 +30,7 @@
 ## 协议增量
 
 `schema_version` 保持 `1.0`，新增可选根字段 `dds`。旧数据不含此字段仍可显示轨迹。
-`available=true` 时当前 feed 提供七类不同名称的 Topic；前端也接受历史五类和六类录制。事件按 ID 升序，最多 64 条。
+`available=true` 时当前 feed 提供八类不同名称的 Topic；前端也接受历史五、六、七类录制。事件按 ID 升序，最多 64 条。
 
 ```text
 dds
@@ -140,6 +140,6 @@ Stop-Process -Id $ddsDemo.Id -Force
 ## 回归与暂缓验收
 
 SDK 无关单元测试覆盖并发计数、非消费读取、保留上限、重置、时钟回退及序列化。
-Windows 原生集成测试现覆盖七类样本、目标过滤保持、原有消息与健康增量不被消费、实际本地 QoS、Domain 82 / 83 隔离及真实 Deadline 回调；已有 ZRDDS 集成测试继续负责进程失联场景回归。
+Windows 原生集成测试现覆盖八类样本、目标过滤保持、原有消息与健康增量不被消费、实际本地 QoS、Domain 82 / 83 隔离及真实 Deadline 回调；已有 ZRDDS 集成测试继续负责进程失联场景回归。
 
 本次无实机时可完成上述软件验收。实机阶段另记录：Domain 80 真机状态经现有桥接到达、不同飞机身份与轨迹正确、停发 / 断链 / 恢复时的新鲜度和 DDS 事件正确、只读观测未影响原有控制链路。出现问题后另提 PR，不把尚未执行的步骤标成通过。

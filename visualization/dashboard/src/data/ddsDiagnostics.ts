@@ -1,6 +1,6 @@
 import type { StreamState, VisualizationSnapshot } from "../types";
 
-export const DDS_TOPICS = ["UAV_STATE", "COLLISION_ALERT", "AVOIDANCE_COMMAND", "MISSION_COMMAND", "SYSTEM_STATUS", "FORMATION_COMMAND", "ENVIRONMENT_MAP"] as const;
+export const DDS_TOPICS = ["UAV_STATE", "COLLISION_ALERT", "AVOIDANCE_COMMAND", "MISSION_COMMAND", "SYSTEM_STATUS", "FORMATION_COMMAND", "ENVIRONMENT_MAP", "OBJECT_DETECTION"] as const;
 export type DdsTopicName = typeof DDS_TOPICS[number];
 export const TOPIC_GUIDE: Record<DdsTopicName, { label: string; purpose: string; key: string }> = {
   UAV_STATE: { label: "飞行状态", purpose: "位置与速度，供邻机感知和冲突预测使用。", key: "uav_id" },
@@ -9,6 +9,7 @@ export const TOPIC_GUIDE: Record<DdsTopicName, { label: string; purpose: string;
   MISSION_COMMAND: { label: "任务指令", purpose: "任务启动、暂停、恢复等生命周期控制。", key: "target_uav_id" },
   FORMATION_COMMAND: { label: "编队指令", purpose: "领机向指定跟随机发布队形偏移与有效期。", key: "target_uav_id" },
   ENVIRONMENT_MAP: { label: "环境地图", purpose: "地图节点广播道路、障碍物和巡检区域的版本化数字模型。", key: "source_id + map_id + feature_id" },
+  OBJECT_DETECTION: { label: "目标识别", purpose: "视觉节点发布一帧内归一化目标框、类别、置信度和可选测距。", key: "source_id + detection_index" },
   SYSTEM_STATUS: { label: "系统状态", purpose: "监控节点发布的健康与运行状态汇总。", key: "reporter_id" },
 };
 export interface EndpointQos {
@@ -95,9 +96,9 @@ export function isDdsDiagnostics(value: unknown): value is DdsDiagnostics {
     || !count(value.observed_at_ms) || !count(value.observer_uptime_ms)
     || !Array.isArray(value.topics) || !Array.isArray(value.events)) return false;
   const topics = value.topics;
-  // Keep old five/six-topic recordings readable while accepting the current
-  // seven-topic live feed with ENVIRONMENT_MAP.
-  if ((value.available ? ![5, 6, 7].includes(value.topics.length) : value.topics.length !== 0)
+  // Keep old five/six/seven-topic recordings readable while accepting the
+  // current eight-topic live feed with OBJECT_DETECTION.
+  if ((value.available ? ![5, 6, 7, 8].includes(value.topics.length) : value.topics.length !== 0)
     || value.events.length > 64) return false;
   if (value.available && !DDS_TOPICS.slice(0, 5).every(name => topics.some(t => record(t) && t.name === name))) return false;
   if (!value.topics.every(topic) || new Set(value.topics.map(t => t.name)).size !== value.topics.length

@@ -10,7 +10,8 @@ namespace comm = multi_uav::communication;
 
 enum Operation : std::uint32_t { Start = 1, Stop, PublishFormation, TakeFormation,
     PublishState, TakeStates, Diagnostics, PublishEnvironmentMap,
-    TakeEnvironmentMap, EnvironmentMapDiagnostics, PublishAvoidance,
+    TakeEnvironmentMap, EnvironmentMapDiagnostics, PublishObjectDetection,
+    TakeObjectDetections, ObjectDetectionDiagnostics, PublishAvoidance,
     TakeAvoidance, Exit, ProcessBoundaryExit };
 
 inline void putFormation(Bytes& b, const core::FormationCommand& c) {
@@ -82,6 +83,32 @@ inline core::EnvironmentMapFeature getEnvironmentMap(Bytes& bytes) {
     return feature;
 }
 
+inline void putObjectDetection(Bytes& bytes, const core::ObjectDetection& value) {
+    bytes.put(value.source_id); bytes.put(value.detection_index);
+    bytes.put(value.frame_id); bytes.put(value.detection_count);
+    bytes.put(value.capture_timestamp_ms); bytes.put(value.valid_until_ms);
+    bytes.put(value.class_id); bytes.put(value.confidence);
+    bytes.put(value.center_x_norm); bytes.put(value.center_y_norm);
+    bytes.put(value.width_norm); bytes.put(value.height_norm); bytes.put(value.range_m);
+}
+inline core::ObjectDetection getObjectDetection(Bytes& bytes) {
+    core::ObjectDetection value;
+    value.source_id = bytes.get<core::UavId>();
+    value.detection_index = bytes.get<std::uint32_t>();
+    value.frame_id = bytes.get<std::uint64_t>();
+    value.detection_count = bytes.get<std::uint32_t>();
+    value.capture_timestamp_ms = bytes.get<core::TimestampMs>();
+    value.valid_until_ms = bytes.get<core::TimestampMs>();
+    value.class_id = bytes.get<std::uint32_t>();
+    value.confidence = bytes.get<double>();
+    value.center_x_norm = bytes.get<double>();
+    value.center_y_norm = bytes.get<double>();
+    value.width_norm = bytes.get<double>();
+    value.height_norm = bytes.get<double>();
+    value.range_m = bytes.get<double>();
+    return value;
+}
+
 // Only the actual diagnostic fields asserted by this integration test are projected.
 struct FormationDiagnostic {
     bool found = false;
@@ -94,6 +121,7 @@ struct FormationDiagnostic {
     bool qos_events_supported = false;
 };
 using EnvironmentMapDiagnostic = FormationDiagnostic;
+using ObjectDetectionDiagnostic = FormationDiagnostic;
 
 inline bool workerMode(int argc, char** argv) {
     return argc == 5 && std::string(argv[1]) == "--formation-worker";
@@ -196,6 +224,38 @@ inline int serveWorker(comm::ICommunication& endpoint, char** argv) {
             reply.put(d.reliable); reply.put(d.volatile_durability); reply.put(d.history_depth);
             reply.put(d.lifespan_ms); reply.put(d.qos_events_supported); break;
         }
+        case PublishObjectDetection: {
+            const auto value = getObjectDetection(request); request.end();
+            reply.put(endpoint.publishObjectDetection(value)); break;
+        }
+        case TakeObjectDetections: {
+            request.end();
+            const auto values = endpoint.takeObjectDetections();
+            require(values.size() <= core::kMaxObjectDetectionsPerFrame * 16u,
+                "unexpected object-detection test sample count");
+            reply.put(static_cast<std::uint32_t>(values.size()));
+            for (const auto& value : values) putObjectDetection(reply, value);
+            break;
+        }
+        case ObjectDetectionDiagnostics: {
+            request.end();
+            const auto* source = dynamic_cast<const comm::ICommunicationDiagnosticsSource*>(&endpoint);
+            require(source != nullptr, "worker has no native diagnostics source");
+            ObjectDetectionDiagnostic d;
+            for (const auto& topic : source->getCommunicationDiagnostics().topics) {
+                if (topic.topic != comm::CommunicationTopic::OBJECT_DETECTION) continue;
+                d.found = true; d.samples_total = topic.samples_total;
+                d.qos_configured = topic.qos_configured;
+                d.reliable = topic.reader_qos.reliability == "RELIABLE";
+                d.volatile_durability = topic.reader_qos.durability == "VOLATILE";
+                d.history_depth = topic.reader_qos.history_depth;
+                d.lifespan_ms = topic.writer_qos.lifespan_ms;
+                d.qos_events_supported = topic.qos_events_supported;
+            }
+            reply.put(d.found); reply.put(d.samples_total); reply.put(d.qos_configured);
+            reply.put(d.reliable); reply.put(d.volatile_durability); reply.put(d.history_depth);
+            reply.put(d.lifespan_ms); reply.put(d.qos_events_supported); break;
+        }
         case PublishAvoidance: {
             const auto command = getAvoidance(request); request.end();
             reply.put(endpoint.publishAvoidanceCommand(command)); break;
@@ -285,6 +345,21 @@ public:
         }
         reply.end(); return result;
     }
+    bool publishObjectDetection(const core::ObjectDetection& value) override {
+        Bytes request; putObjectDetection(request, value);
+        return booleanCall(PublishObjectDetection, request);
+    }
+    std::vector<core::ObjectDetection> takeObjectDetections() override {
+        auto reply = call(TakeObjectDetections);
+        const auto count = reply.get<std::uint32_t>();
+        require(count <= core::kMaxObjectDetectionsPerFrame * 16u,
+            "invalid worker object-detection count");
+        std::vector<core::ObjectDetection> result;
+        result.reserve(count);
+        for (std::uint32_t index = 0; index < count; ++index)
+            result.push_back(getObjectDetection(reply));
+        reply.end(); return result;
+    }
     bool publishState(const core::UavState& state) override {
         Bytes request; putState(request, state); return booleanCall(PublishState, request);
     }
@@ -308,6 +383,15 @@ public:
     EnvironmentMapDiagnostic environmentMapDiagnostics() const {
         auto reply = call(EnvironmentMapDiagnostics);
         EnvironmentMapDiagnostic d;
+        d.found = reply.get<bool>(); d.samples_total = reply.get<std::uint64_t>();
+        d.qos_configured = reply.get<bool>(); d.reliable = reply.get<bool>();
+        d.volatile_durability = reply.get<bool>(); d.history_depth = reply.get<int>();
+        d.lifespan_ms = reply.get<std::int64_t>(); d.qos_events_supported = reply.get<bool>();
+        reply.end(); return d;
+    }
+    ObjectDetectionDiagnostic objectDetectionDiagnostics() const {
+        auto reply = call(ObjectDetectionDiagnostics);
+        ObjectDetectionDiagnostic d;
         d.found = reply.get<bool>(); d.samples_total = reply.get<std::uint64_t>();
         d.qos_configured = reply.get<bool>(); d.reliable = reply.get<bool>();
         d.volatile_durability = reply.get<bool>(); d.history_depth = reply.get<int>();
