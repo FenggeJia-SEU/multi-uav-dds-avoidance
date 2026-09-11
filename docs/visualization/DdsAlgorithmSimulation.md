@@ -10,7 +10,7 @@ PR5 新增的两种编队场景、自动队形切换及归队指标见 [DDS 编�
 | --- | --- |
 | UAV 64001、64002（汇聚增加 64003） | 每机一个独立进程、一个 DDS Participant，复用 SimulationUavNode 与指令看门狗 |
 | UAV_STATE | UAV 发布实际运动学状态；控制器、其他 UAV 和观测端订阅 |
-| 控制器 64000 | 汇集新鲜状态，执行现有检测器与 APF / VO / RVO / ORCA / Delay-aware ORCA；无避障仍走同一指令链路 |
+| 控制器 64000 | 汇集新鲜状态，执行现有检测器与 APF / VO / RVO / ORCA / Delay-aware ORCA；自由空域还可显式选择预测辅助 ORCA；无避障仍走同一指令链路 |
 | AVOIDANCE_COMMAND | 控制器发布各机速度，UAV 经原有 Adapter 校验和执行；active=false 仍执行 desired_velocity |
 | COLLISION_ALERT | 每架 UAV 用本机观测和 DDS 邻机状态检测并发布；self_id 必须等于本机 Participant ID |
 | MISSION_COMMAND | 控制器发布 START / PAUSE；任务状态机控制仿真积分，停止后仍短暂发布状态心跳 |
@@ -45,6 +45,9 @@ PR5 新增的两种编队场景、自动队形切换及归队指标见 [DDS 编�
 | 最大控制耗时 | 控制器运行周期内缓存、检测、规划、发布操作的最大实测耗时；不含 sleep，不是端到端网络时延 |
 
 前端只在相同 config_id 内展示对照，停止/超时记录保留明确标签，不生成“算法必胜”的分数。
+自由空域可依次运行 ORCA 和预测辅助 ORCA；后者额外显示世界模型就绪、预测冲突、提前
+干预及最大提前量。最终命令仍由 ORCA 约束求解，详细边界见
+[预测辅助提前避障](../prediction/PredictionAssistedAvoidance.md)。编队场景不会提供该选项。
 
 ## Windows 启动
 
@@ -64,13 +67,15 @@ python visualization/gateway.py --host 127.0.0.1 --port 8765 algorithm --node-ex
 
 1. 启动两端并选择 DDS 仿真。未开始时显示等待和空场景，无伪造 UAV。
 2. 选“迎面对遇”，运行无避障。观察两机相遇、活动告警、碰撞机对 > 0、最终到达；本轮轨迹保留。
-3. 运行 ORCA。观察绕行、恢复、目标到达；结果表并列显示同一配置的两次实测记录。检查“碰撞”为 0，安全距离侵入单独解释。
+3. 运行 ORCA。观察绕行、恢复、目标到达；再运行“预测辅助 ORCA”，确认世界模型就绪、
+   提前干预和最大提前量出现。结果表并列显示同一配置的三次实测记录。检查“碰撞”为 0，
+   安全距离侵入单独解释；不得把采样指标称为连续时间安全证明。
 4. 切到 DDS 通信页，展示五类 Topic 的样本计数以及 Deadline / Liveliness 观测。观测器创建的端点也在统计中，不能将其数值直接称为无人机数量。
 5. 选 APF，允许运行到超时：显示算法局部停滞的限制，不以动画强行引导它通过。
 6. 运行中暂停时间轴、拖动、继续；显示暂停不应暂停实际仿真。停止并重启实验，应有新会话且无跨轮连线。
 7. 停掉网关，应显示断连且不回退到合成 DEMO。重新启动后可以恢复服务。
 
-自动验证入口：`algorithm_simulation_tests`；Python `test_simulation_control.py`；Vitest `algorithmSimulation.test.ts`；原生 `algorithm_simulation_native_dds`。最后一项在独立 Domain 85 启动真实 DDS 多进程，验证无避障/ORCA 两轮、五类 Topic、轨迹/指令/告警/SYSTEM_STATUS，并终止控制器检查两机看门狗停稳。它不需要无人机硬件，但需要 Windows ZRDDS；无 SDK 的 Linux 测试不得替代这项验收。
+自动验证入口：`algorithm_simulation_tests`；Python `test_simulation_control.py`；Vitest `algorithmSimulation.test.ts`；原生 `algorithm_simulation_native_dds`。最后一项在独立 Domain 85 启动真实 DDS 多进程，验证无避障、ORCA、预测辅助 ORCA、五类 Topic、轨迹/指令/告警/SYSTEM_STATUS 和预测决策证据，并终止控制器检查两机看门狗停稳。它不需要无人机硬件，但需要 Windows ZRDDS；无 SDK 的 Linux 测试不得替代这项验收。
 
 ## 待实机验收记录
 

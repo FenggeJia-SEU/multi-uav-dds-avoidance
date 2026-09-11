@@ -6,6 +6,7 @@
 #include "multi_uav/application/UavStateIngestionService.hpp"
 #include "multi_uav/avoidance/AvoidanceService.hpp"
 #include "multi_uav/avoidance/DelayAwareOrcaPlanner.hpp"
+#include "multi_uav/avoidance/PredictionAssistedAvoidancePlanner.hpp"
 #include "multi_uav/communication/CommunicationHealth.hpp"
 #include "multi_uav/detection/ConflictDetectionService.hpp"
 #include "multi_uav/detection/UavStateCache.hpp"
@@ -40,6 +41,9 @@ namespace multi_uav
 			double maximum_planning_distance_m = 12.0;
 			double max_horizontal_speed_mps = 8.0;
 			bool enable_perception_avoidance = true;
+			// Disabled until explicitly selected for a reviewed real-aircraft run.
+			// The existing Delay-aware ORCA remains the default and safety floor.
+			bool enable_trajectory_prediction = false;
 			perception::NadirCameraProjectionConfig camera_projection;
 			double perception_clearance_m = 1.0;
 			double perception_prediction_horizon_s = 2.0;
@@ -57,6 +61,10 @@ namespace multi_uav
 			bool planning_succeeded = false;
 			bool conservative_stop_published = false;
 			bool command_published = false;
+			bool trajectory_prediction_ready = false;
+			bool trajectory_prediction_intervention = false;
+			std::size_t trajectory_predicted_conflicts = 0;
+			core::TimestampMs trajectory_prediction_lead_ms = 0;
 			std::vector<perception::PerceptionFusionUpdate> perception_updates;
 			std::size_t perception_obstacle_count = 0;
 			std::size_t recognized_landmark_count = 0;
@@ -107,6 +115,9 @@ namespace multi_uav
 			static perception::PerceptionObstacleAvoidanceConfig
 				makePerceptionAvoidanceConfig(
 					const RealUavAvoidanceNodeConfig& config);
+			static avoidance::PredictionAssistedAvoidanceConfig
+				makePredictionAssistanceConfig(
+					const RealUavAvoidanceNodeConfig& config);
 
 			RealUavAvoidanceNodeConfig config_;
 			communication::ICommunication& communication_;
@@ -116,6 +127,8 @@ namespace multi_uav
 			UavStateIngestionService ingestion_service_;
 			detection::ConflictDetectionService detection_service_;
 			avoidance::DelayAwareOrcaPlanner planner_;
+			avoidance::PredictionAssistedAvoidancePlanner
+				prediction_planner_;
 			avoidance::AvoidanceService avoidance_service_;
 			perception::PerceptionObstacleFusion perception_fusion_;
 			perception::PerceptionObstacleAvoidance perception_avoidance_;

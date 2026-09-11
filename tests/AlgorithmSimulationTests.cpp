@@ -136,6 +136,32 @@ int main() {
         require(repeated.elapsed_ms == orca.elapsed_ms && repeated.path_length_m == orca.path_length_m &&
                 repeated.minimum_separation_m == orca.minimum_separation_m, "run is not reproducible");
 
+        const auto predictive = run("head-on", "prediction-assisted-orca", phase);
+        require(phase == "COMPLETED" && predictive.reached_uavs == 2,
+            "prediction-assisted ORCA did not reach goals");
+        require(predictive.collision_pairs == 0 &&
+                predictive.minimum_separation_m >= 1.0,
+            "prediction-assisted ORCA collision");
+        require(predictive.prediction_model_ready_plans > 0 &&
+                predictive.predicted_conflict_plans > 0 &&
+                predictive.prediction_evaluated_peer_tracks > 0,
+            "trajectory world model did not reach the decision path");
+        require(predictive.prediction_interventions > 0 &&
+                predictive.has_prediction_intervention &&
+                predictive.maximum_prediction_lead_ms >= 500,
+            "prediction assistance did not provide measurable early intervention");
+        std::string predictive_phase;
+        const auto predictive_repeat = run(
+            "head-on", "prediction-assisted-orca", predictive_phase);
+        require(predictive_phase == phase &&
+                predictive_repeat.elapsed_ms == predictive.elapsed_ms &&
+                predictive_repeat.path_length_m == predictive.path_length_m &&
+                predictive_repeat.minimum_separation_m ==
+                    predictive.minimum_separation_m &&
+                predictive_repeat.prediction_interventions ==
+                    predictive.prediction_interventions,
+            "prediction-assisted run is not reproducible");
+
         // All existing planner implementations must be callable; do not assert
         // that every planner wins or completes (e.g. APF can reach a local minimum).
         for (const std::string planner : {"apf", "vo", "rvo", "delay-aware-orca"}) {
@@ -172,6 +198,16 @@ int main() {
             bool rejected = false;
             try { sim::makeAlgorithmScenario(c, 0); } catch (const std::invalid_argument&) { rejected = true; }
             require(rejected, "invalid planner accepted");
+        }
+        {
+            sim::AlgorithmSimulationConfig invalid;
+            invalid.scenario = "formation-switch";
+            invalid.planner = "prediction-assisted-orca";
+            bool rejected = false;
+            try { sim::makeAlgorithmScenario(invalid, 0); }
+            catch (const std::invalid_argument&) { rejected = true; }
+            require(rejected,
+                "prediction assistance was enabled for formation without review");
         }
         for (const std::string invalid : {"recovery", "vertical-crossing", "unknown", "vertical;shutdown"}) {
             sim::AlgorithmSimulationConfig c; c.scenario = invalid;

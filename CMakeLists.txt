@@ -103,12 +103,19 @@ add_library(
     src/avoidance/VelocityObstaclePlanner.cpp
     src/avoidance/OrcaPlanner.cpp
     src/avoidance/DelayAwareOrcaPlanner.cpp
+    src/avoidance/PredictionAssistedAvoidancePlanner.cpp
 )
 
 target_include_directories(
     multi_uav_avoidance
     PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(
+    multi_uav_avoidance
+    PUBLIC
+    multi_uav_prediction
 )
 
 # Transport-neutral application orchestration layer.
@@ -1040,6 +1047,13 @@ if(BUILD_TESTING)
         multi_uav_prediction)
     add_test(NAME trajectory_world_model_tests
         COMMAND trajectory_world_model_tests)
+
+    add_executable(prediction_assisted_avoidance_tests
+        tests/PredictionAssistedAvoidanceTests.cpp)
+    target_link_libraries(prediction_assisted_avoidance_tests PRIVATE
+        multi_uav_avoidance)
+    add_test(NAME prediction_assisted_avoidance_tests
+        COMMAND prediction_assisted_avoidance_tests)
     add_executable(sand_table_road_patrol_tests
         tests/SandTableRoadPatrolTests.cpp)
     target_link_libraries(sand_table_road_patrol_tests PRIVATE
@@ -1178,7 +1192,9 @@ if(BUILD_TESTING)
                     --node "$<TARGET_FILE:algorithm_simulation_node>"
                     --feed "$<TARGET_FILE:visualization_dds_feed>"
                     --log-dir "${CMAKE_CURRENT_BINARY_DIR}/algorithm-native-evidence")
-            set_tests_properties(algorithm_simulation_native_dds PROPERTIES TIMEOUT 200 RUN_SERIAL TRUE)
+            # Four isolated native-DDS rounds: no avoidance, ORCA,
+            # prediction-assisted ORCA, and controller-loss watchdog.
+            set_tests_properties(algorithm_simulation_native_dds PROPERTIES TIMEOUT 280 RUN_SERIAL TRUE)
             add_test(NAME state_fault_native_dds
                 COMMAND "${PYTHON_EXECUTABLE}"
                     "${CMAKE_CURRENT_SOURCE_DIR}/visualization/tests/native_fault_smoke.py"

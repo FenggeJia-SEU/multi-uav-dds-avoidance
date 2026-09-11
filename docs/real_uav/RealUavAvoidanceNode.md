@@ -16,6 +16,14 @@ socket, ROS 2 publisher, flight-controller API, arming logic or mode switch.
 Real UDP egress remains PR9, and Raspberry Pi flight-control adaptation remains
 PR10.
 
+The later trajectory-prediction extension is deliberately opt-in. The default
+`--trajectory-prediction off` preserves this PR8 path exactly. With
+`--trajectory-prediction on`, a bounded recent-motion model may propose an
+earlier horizontal preference, but the existing Delay-aware ORCA still solves
+the final command and all stale-state, communication-health, perception and
+fire-abort gates remain in force. See
+[`../prediction/PredictionAssistedAvoidance.md`](../prediction/PredictionAssistedAvoidance.md).
+
 The target UAV's latest ENU velocity is used as the preferred velocity for the
 current cycle. This prevents PR8 from inventing a mission-level velocity. A
 future mission-velocity integration must be reviewed as a separate change.
@@ -51,8 +59,10 @@ that profile through the shared configuration factories, then adds its runtime
 timing and speed limits. Existing experiment defaults are not changed.
 
 At startup the executable prints every effective safety value, the ENU unit
-contract and the DDS-only output boundary. Save this output with the PR8 test
-evidence.
+contract, prediction-assistance state and the DDS-only output boundary. Save
+this output with the test evidence. Prediction is disabled unless the operator
+explicitly selects `--trajectory-prediction on`; do not enable it on a real
+aircraft solely because the software tests pass.
 
 ## VS2017 / v140 / ZRDDS build
 
@@ -93,7 +103,8 @@ distance below 1.0 m fail before ZRDDS starts.
 
 The Mock test covers the exact 1.5 m CPA boundary, the 1.0 m floor, unsafe
 configuration rejection, self-state expiration, stale-peer conservative stop,
-Deadline/Liveliness expansion and `AVOIDANCE_COMMAND` publication.
+Deadline/Liveliness expansion, default-off compatibility, opt-in prediction
+history and `AVOIDANCE_COMMAND` publication.
 
 The ZRDDS integration test uses production readers and writers for the complete
 state-to-command path:

@@ -219,6 +219,52 @@ namespace
 		return ok;
 	}
 
+	bool testTrajectoryPredictionIsExplicitAndUsesFreshHistory()
+	{
+		bool ok = true;
+		{
+			Fixture defaults;
+			ok = check(defaults.start(), "start default prediction fixture") && ok;
+			ok = check(defaults.publishPair(25000, 0.0),
+				"publish default prediction states") && ok;
+			const application::RealUavAvoidanceStepReport default_report =
+				defaults.node.step(25000);
+			ok = check(!defaults.node.config().enable_trajectory_prediction &&
+				!default_report.trajectory_prediction_ready &&
+				!default_report.trajectory_prediction_intervention,
+				"real-UAV prediction changed the default planner path") && ok;
+		}
+
+		communication::MockCommunication self;
+		communication::MockCommunication peer;
+		communication::MockCommunication controller;
+		application::RealUavAvoidanceNodeConfig config;
+		config.target_uav_id = kSelfId;
+		config.enable_trajectory_prediction = true;
+		application::RealUavAvoidanceNode node(config, controller, controller);
+		ok = check(self.start(kSelfId) && peer.start(kPeerId) &&
+			controller.start(kControllerId),
+			"start opt-in prediction fixture") && ok;
+		application::RealUavAvoidanceStepReport report;
+		for (core::TimestampMs now = 26000; now <= 26200; now += 100)
+		{
+			const double elapsed = static_cast<double>(now - 26000) / 1000.0;
+			ok = check(self.publishState(makeState(
+				kSelfId, now, -4.0 + elapsed, 0.0, 1.0)) &&
+				peer.publishState(makeState(
+					kPeerId, now, 4.0 - elapsed, 0.0, -1.0)),
+				"publish opt-in prediction history") && ok;
+			report = node.step(now);
+		}
+		ok = check(node.config().enable_trajectory_prediction &&
+			report.trajectory_prediction_ready &&
+			report.trajectory_predicted_conflicts > 0 &&
+			report.trajectory_prediction_lead_ms >= 500 &&
+			report.command_published && report.planning_succeeded,
+			"fresh history did not reach the opt-in real-UAV prediction path") && ok;
+		return ok;
+	}
+
 	bool testFreshnessAndCommunicationExpansion()
 	{
 		Fixture fixture;
@@ -442,6 +488,7 @@ int main()
 	ok = testRealUavDefaultsDoNotChangeAlgorithmDefaults() && ok;
 	ok = testUnsafeConfigurationRejected() && ok;
 	ok = testCpaWarningBoundaryAndDdsCommand() && ok;
+	ok = testTrajectoryPredictionIsExplicitAndUsesFreshHistory() && ok;
 	ok = testFreshnessAndCommunicationExpansion() && ok;
 	ok = testExpiredSelfSuppressesCommand() && ok;
 	ok = testExpiredPeerPublishesConservativeStop() && ok;

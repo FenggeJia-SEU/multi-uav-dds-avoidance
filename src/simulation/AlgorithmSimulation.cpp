@@ -11,6 +11,7 @@
 #include "multi_uav/avoidance/VelocityObstaclePlanner.hpp"
 #include "multi_uav/avoidance/OrcaPlanner.hpp"
 #include "multi_uav/avoidance/DelayAwareOrcaPlanner.hpp"
+#include "multi_uav/avoidance/PredictionAssistedAvoidancePlanner.hpp"
 #include "multi_uav/detection/ConflictDetectionService.hpp"
 #include "multi_uav/formation/FormationAvoidanceCoordinator.hpp"
 
@@ -23,6 +24,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace multi_uav { namespace simulation {
 namespace {
@@ -71,6 +73,13 @@ std::unique_ptr<avoidance::IAvoidancePlanner> makePlanner(const std::string& nam
     if (name == "none") return std::unique_ptr<avoidance::IAvoidancePlanner>(new NoAvoidancePlanner());
     if (name == "apf") return std::unique_ptr<avoidance::IAvoidancePlanner>(new avoidance::ApfPlanner());
     if (name == "orca") return std::unique_ptr<avoidance::IAvoidancePlanner>(new avoidance::OrcaPlanner());
+    if (name == "prediction-assisted-orca") {
+        std::unique_ptr<avoidance::IAvoidancePlanner> baseline(
+            new avoidance::OrcaPlanner());
+        return std::unique_ptr<avoidance::IAvoidancePlanner>(
+            new avoidance::PredictionAssistedAvoidancePlanner(
+                std::move(baseline)));
+    }
     if (name == "delay-aware-orca") return std::unique_ptr<avoidance::IAvoidancePlanner>(new avoidance::DelayAwareOrcaPlanner());
     if (name == "vo" || name == "rvo") {
         avoidance::VelocityObstacleConfig config;
@@ -102,6 +111,10 @@ std::vector<AlgorithmVehicle> makeAlgorithmScenario(
     makePlanner(config.planner); // Validate the same allowlist at every entry.
     if (config.duration_ms < 1000 || config.duration_ms > 120000)
         throw std::invalid_argument("experiment duration must be in [1000, 120000] ms");
+    if (isFormationScenario(config.scenario) &&
+        config.planner == "prediction-assisted-orca")
+        throw std::invalid_argument(
+            "prediction-assisted ORCA is restricted to avoidance scenarios");
     std::vector<core::UavId> ids = {64001, 64002};
     if (config.scenario == "convergence") ids.push_back(64003);
     std::vector<AlgorithmVehicle> result;
@@ -366,6 +379,32 @@ struct AlgorithmSimulationController::Impl {
                         const auto preferred = guidance(states[i],vehicles[i]);
                         planned = service.tryPlan(report,preferred,command)
                             == avoidance::AvoidanceServicePlanStatus::Success;
+                        if (planned) {
+                            avoidance::PredictionAssistedAvoidancePlanner*
+                                predictive = dynamic_cast<
+                                    avoidance::PredictionAssistedAvoidancePlanner*>(
+                                        planners[i].get());
+                            if (predictive) {
+                                const auto& evidence = predictive->lastReport();
+                                if (evidence.model_ready)
+                                    ++metrics.prediction_model_ready_plans;
+                                if (evidence.predicted_conflict)
+                                    ++metrics.predicted_conflict_plans;
+                                metrics.prediction_evaluated_peer_tracks +=
+                                    evidence.evaluated_peer_tracks;
+                                if (evidence.intervention) {
+                                    ++metrics.prediction_interventions;
+                                    if (!metrics.has_prediction_intervention) {
+                                        metrics.has_prediction_intervention = true;
+                                        metrics.first_prediction_intervention_ms =
+                                            metrics.elapsed_ms;
+                                    }
+                                    metrics.maximum_prediction_lead_ms = std::max(
+                                        metrics.maximum_prediction_lead_ms,
+                                        evidence.earliest_conflict_offset_ms);
+                                }
+                            }
+                        }
                     }
                     if (planned) {
                         const bool published = communication.publishAvoidanceCommand(command);
@@ -454,6 +493,22 @@ std::string AlgorithmSimulationController::metadataJson(core::TimestampMs now) c
     out << ']';
     if (p.config.fault != "none") out << ",\"fault\":{\"version\":1,\"profile\":\"" << p.config.fault
         << "\",\"target_uav_id\":64002,\"start_ms\":4000,\"end_ms\":7000,\"scope\":\"PRE_DDS_STATE_WRITER\"}";
+    if (p.config.planner == "prediction-assisted-orca") {
+        out << ",\"prediction_assistance\":{\"version\":1"
+            << ",\"source\":\"CPP_TRAJECTORY_WORLD_MODEL\""
+            << ",\"baseline_planner\":\"ORCA\""
+            << ",\"model_ready_plans\":" << m.prediction_model_ready_plans
+            << ",\"evaluated_peer_tracks\":" << m.prediction_evaluated_peer_tracks
+            << ",\"predicted_conflict_plans\":" << m.predicted_conflict_plans
+            << ",\"interventions\":" << m.prediction_interventions
+            << ",\"first_intervention_ms\":";
+        if (m.has_prediction_intervention)
+            out << m.first_prediction_intervention_ms;
+        else
+            out << "null";
+        out << ",\"maximum_lead_time_ms\":" << m.maximum_prediction_lead_ms
+            << '}';
+    }
     if (p.formation_enabled) out << ",\"formation\":" << p.formation_observer.json(
         p.formation,p.formation_time,p.formation_fusion_results);
     out << '}';

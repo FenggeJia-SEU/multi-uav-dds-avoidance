@@ -52,6 +52,7 @@ namespace
 			<< "  --camera-yaw-deg <deg>               default: 0\n"
 			<< "  --camera-ground-up-m <m>             default: 0\n"
 			<< "  --perception-confidence <0..1>       default: 0.5\n"
+			<< "  --trajectory-prediction <on|off>     default: off\n"
 			<< "  --loop-period-ms <ms>                default: 50\n"
 			<< "  --duration-ms <ms>                   default: run until Ctrl+C\n"
 			<< "\nDDS AVOIDANCE_COMMAND output only; no UDP, ROS 2 or flight control."
@@ -120,6 +121,21 @@ namespace
 		}
 		value = argv[++index];
 		return true;
+	}
+
+	bool parseOnOff(const std::string& text, bool& value)
+	{
+		if (text == "on")
+		{
+			value = true;
+			return true;
+		}
+		if (text == "off")
+		{
+			value = false;
+			return true;
+		}
+		return false;
 	}
 
 	double degreesToRadians(double degrees)
@@ -220,6 +236,11 @@ namespace
 				if (!parseDouble(value,
 					config.node.camera_projection.minimum_confidence)) return false;
 			}
+			else if (argument == "--trajectory-prediction")
+			{
+				if (!parseOnOff(
+						value, config.node.enable_trajectory_prediction)) return false;
+			}
 			else if (argument == "--max-state-age-ms")
 			{
 				std::uint64_t parsed = 0;
@@ -277,6 +298,8 @@ namespace
 			<< planner.max_speed_mps << '\n'
 			<< "[SAFETY] object_detection_avoidance="
 			<< (config.enable_perception_avoidance ? "enabled" : "disabled") << '\n'
+			<< "[SAFETY] trajectory_prediction_assistance="
+			<< (config.enable_trajectory_prediction ? "enabled" : "disabled") << '\n'
 			<< "[SAFETY] perception_clearance_m="
 			<< config.perception_clearance_m << '\n'
 			<< "[SAFETY] camera_fov_rad="
@@ -377,6 +400,16 @@ int main(int argc, char** argv)
 					<< " detection_index="
 					<< report.perception_avoidance.detection_index
 					<< " final_command_constrained=1" << std::endl;
+			}
+			if (report.trajectory_prediction_ready)
+			{
+				std::cout << "[PREDICTION] source=CPP_TRAJECTORY_WORLD_MODEL"
+					<< " predicted_conflicts="
+					<< report.trajectory_predicted_conflicts
+					<< " lead_ms=" << report.trajectory_prediction_lead_ms
+					<< " intervention="
+					<< (report.trajectory_prediction_intervention ? 1 : 0)
+					<< std::endl;
 			}
 			if (report.recognized_landmark_count != 0)
 			{
