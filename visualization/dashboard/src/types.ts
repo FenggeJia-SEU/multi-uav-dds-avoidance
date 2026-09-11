@@ -118,6 +118,32 @@ export interface PerceptionObstacleSnapshot {
   radius_m: number;
 }
 
+export interface TrajectoryWorldModelPointSnapshot {
+  offset_ms: number;
+  position_enu_m: EnuVector;
+}
+
+export interface TrajectoryWorldModelTrackSnapshot {
+  uav_id: number;
+  source_timestamp_ms: number;
+  history_sample_count: number;
+  history_span_ms: number;
+  estimated_velocity_enu_mps: EnuVector;
+  estimated_acceleration_enu_mps2: EnuVector;
+  fit_rmse_m: number;
+  points: TrajectoryWorldModelPointSnapshot[];
+}
+
+export interface TrajectoryWorldModelSnapshot {
+  version: 1;
+  model: "RECENT_MOTION_TREND_CA_V1";
+  generated_at_ms: number;
+  history_window_ms: number;
+  horizon_ms: number;
+  step_ms: number;
+  tracks: TrajectoryWorldModelTrackSnapshot[];
+}
+
 export interface VisualizationSnapshot {
   schema_version: "1.0";
   timestamp_ms: number;
@@ -128,6 +154,7 @@ export interface VisualizationSnapshot {
   safety_envelope: SafetyEnvelopeSnapshot;
   environment_maps?: EnvironmentMapSnapshot[];
   perception_obstacles?: PerceptionObstacleSnapshot[];
+  trajectory_world_model?: TrajectoryWorldModelSnapshot;
   source?: SourceMetadata;
   dds?: DdsDiagnostics;
   simulation?: SimulationMetadata;

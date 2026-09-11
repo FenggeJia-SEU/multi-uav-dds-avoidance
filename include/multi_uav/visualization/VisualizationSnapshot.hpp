@@ -12,6 +12,7 @@
 #include "multi_uav/core/EnvironmentMap.hpp"
 #include "multi_uav/communication/CommunicationDiagnostics.hpp"
 #include "multi_uav/perception/PerceptionObstacleFusion.hpp"
+#include "multi_uav/prediction/TrajectoryWorldModel.hpp"
 
 namespace multi_uav
 {
@@ -50,6 +51,8 @@ public:
         const std::vector<core::EnvironmentMapFeature>& features);
     void setPerceptionObstacles(
         const std::vector<perception::PerceptionObstacle>& obstacles);
+    void setTrajectoryWorldModel(
+        const prediction::TrajectoryWorldModelSnapshot& world_model);
 
     void setCommunicationDiagnostics(const communication::CommunicationDiagnosticsSnapshot& diagnostics);
 
@@ -82,6 +85,8 @@ private:
     std::map<EnvironmentMapKey, EnvironmentMapState> environment_maps_;
     std::map<std::pair<core::UavId, std::uint32_t>,
         perception::PerceptionObstacle> perception_obstacles_;
+    bool has_trajectory_world_model_ = false;
+    prediction::TrajectoryWorldModelSnapshot trajectory_world_model_;
     SafetyEnvelope safety_envelope_;
     bool has_diagnostics_ = false;
     communication::CommunicationDiagnosticsSnapshot diagnostics_;
