@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -40,6 +41,11 @@ struct AppConfig
 	std::string source_address;
 	multi_uav::core::TimestampMs max_age_ms = 1000;
 	multi_uav::core::TimestampMs max_future_ms = 1000;
+	double max_horizontal_position_m = 0.0;
+	double min_up_m = 0.0;
+	double max_up_m = 0.0;
+	double max_horizontal_speed_mps = 0.0;
+	double max_vertical_speed_mps = 0.0;
 };
 
 void printUsage()
@@ -52,6 +58,11 @@ void printUsage()
 		<< "  --source-address <IPv4>  Required Raspberry Pi source address\n"
 		<< "  --max-age-ms <ms>        Old-state limit (default 1000)\n"
 		<< "  --max-future-ms <ms>     Future-clock limit (default 1000)\n"
+		<< "  --max-horizontal-position-m <m>  Required ENU radius limit\n"
+		<< "  --min-up-m <m>           Required minimum ENU altitude\n"
+		<< "  --max-up-m <m>           Required maximum ENU altitude\n"
+		<< "  --max-horizontal-speed-mps <m/s> Required horizontal speed limit\n"
+		<< "  --max-vertical-speed-mps <m/s>   Required vertical speed limit\n"
 		<< "  --help                   Show this message\n";
 }
 
@@ -71,6 +82,24 @@ bool parseUnsigned(const char* text, std::uint64_t& output)
 	}
 
 	output = static_cast<std::uint64_t>(value);
+	return true;
+}
+
+bool parseFiniteDouble(const char* text, double& output)
+{
+	if (text == nullptr || *text == '\0')
+	{
+		return false;
+	}
+	errno = 0;
+	char* end = nullptr;
+	const double value = std::strtod(text, &end);
+	if (errno == ERANGE || end == text || end == nullptr || *end != '\0' ||
+		!std::isfinite(value))
+	{
+		return false;
+	}
+	output = value;
 	return true;
 }
 
@@ -146,6 +175,46 @@ ArgumentParseResult parseArguments(int argc, char** argv, AppConfig& config)
 			}
 			config.max_future_ms = parsed;
 		}
+		else if (argument == "--max-horizontal-position-m")
+		{
+			if (!parseFiniteDouble(value, config.max_horizontal_position_m))
+			{
+				std::cerr << "Invalid horizontal position limit" << std::endl;
+				return ArgumentParseResult::Error;
+			}
+		}
+		else if (argument == "--min-up-m")
+		{
+			if (!parseFiniteDouble(value, config.min_up_m))
+			{
+				std::cerr << "Invalid minimum altitude" << std::endl;
+				return ArgumentParseResult::Error;
+			}
+		}
+		else if (argument == "--max-up-m")
+		{
+			if (!parseFiniteDouble(value, config.max_up_m))
+			{
+				std::cerr << "Invalid maximum altitude" << std::endl;
+				return ArgumentParseResult::Error;
+			}
+		}
+		else if (argument == "--max-horizontal-speed-mps")
+		{
+			if (!parseFiniteDouble(value, config.max_horizontal_speed_mps))
+			{
+				std::cerr << "Invalid horizontal speed limit" << std::endl;
+				return ArgumentParseResult::Error;
+			}
+		}
+		else if (argument == "--max-vertical-speed-mps")
+		{
+			if (!parseFiniteDouble(value, config.max_vertical_speed_mps))
+			{
+				std::cerr << "Invalid vertical speed limit" << std::endl;
+				return ArgumentParseResult::Error;
+			}
+		}
 		else
 		{
 			std::cerr << "Unknown option: " << argument << std::endl;
@@ -161,6 +230,15 @@ ArgumentParseResult parseArguments(int argc, char** argv, AppConfig& config)
 	if (config.source_address.empty())
 	{
 		std::cerr << "--source-address is required" << std::endl;
+		return ArgumentParseResult::Error;
+	}
+	if (config.max_horizontal_position_m <= 0.0 ||
+		config.max_up_m <= config.min_up_m ||
+		config.max_horizontal_speed_mps <= 0.0 ||
+		config.max_vertical_speed_mps <= 0.0)
+	{
+		std::cerr << "Explicit physical state-envelope limits are required"
+			<< std::endl;
 		return ArgumentParseResult::Error;
 	}
 	return ArgumentParseResult::Ok;
@@ -258,6 +336,13 @@ int main(int argc, char** argv)
 	ingress_config.expected_uav_id = config.uav_id;
 	ingress_config.max_state_age_ms = config.max_age_ms;
 	ingress_config.max_future_skew_ms = config.max_future_ms;
+	ingress_config.max_horizontal_position_m =
+		config.max_horizontal_position_m;
+	ingress_config.min_up_m = config.min_up_m;
+	ingress_config.max_up_m = config.max_up_m;
+	ingress_config.max_horizontal_speed_mps =
+		config.max_horizontal_speed_mps;
+	ingress_config.max_vertical_speed_mps = config.max_vertical_speed_mps;
 	multi_uav::platform::RealUavUdpStateIngress ingress(
 		ingress_config,
 		communication);
