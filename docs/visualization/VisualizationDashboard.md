@@ -18,6 +18,8 @@ dashboard has no DDS writer, command endpoint, or flight-control action.
 
 - Three-dimensional ENU airspace view with orbit, zoom and camera reset.
 - UAV position, velocity direction, target marker and recent trajectory.
+- Expiring `OBJECT_DETECTION` ground footprints and source-UAV sightlines when
+  the native feed can match a detection source to a fresh UAV pose.
 - Active pair-conflict links with TCPA/DCPA alert cards.
 - Fleet freshness, system health, communication state and recent timing trends.
 - A bounded browser history with pause, seek and return-to-live: 900 frames for

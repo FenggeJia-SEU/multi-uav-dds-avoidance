@@ -11,6 +11,7 @@ export interface PatrolStatus {
   fleet_size: 3;
   map_ready: boolean;
   online_uav_ids: number[];
+  incident_seed?: number | null;
   error: string | null;
 }
 
@@ -31,6 +32,9 @@ export function isPatrolStatus(value: unknown): value is PatrolStatus {
     && Array.isArray(item.online_uav_ids)
     && item.online_uav_ids.every((id) => [7201, 7202, 7203].includes(Number(id)))
     && new Set(item.online_uav_ids).size === item.online_uav_ids.length
+    && (item.incident_seed === undefined || item.incident_seed === null ||
+      (typeof item.incident_seed === "number" && Number.isSafeInteger(item.incident_seed)
+        && item.incident_seed > 0))
     && (item.error === null || typeof item.error === "string");
 }
 

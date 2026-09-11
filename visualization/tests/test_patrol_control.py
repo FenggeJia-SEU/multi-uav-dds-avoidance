@@ -82,6 +82,14 @@ class ManagedPatrolControlTests(unittest.TestCase):
         self.assertEqual(["7201", "7202", "7203"],
                          [command[command.index("--uav-id") + 1]
                           for command in commands[1:]])
+        self.assertTrue(all("--synthetic-perception" in command
+                            for command in commands[1:]))
+        seeds = [command[command.index("--incident-seed") + 1]
+                 for command in commands[1:]]
+        self.assertEqual(1, len(set(seeds)))
+        self.assertEqual(int(first["run_id"][:13], 16), int(seeds[0]))
+        self.assertEqual(seeds[0], commands[0][commands[0].index(
+            "--incident-seed") + 1])
         self.assertEqual(1, self.hub.resets)
         self.assertEqual(0, self.feed_restarts)
         self.assertEqual(["hub-reset"], self.hub.events)

@@ -1,4 +1,4 @@
-"""Manage only the software map publisher and three road-patrol DDS nodes.
+"""Manage only the software map publisher and three area-inspection DDS nodes.
 
 Executable paths and the DDS domain are fixed by the gateway command line.  The
 HTTP API can only start/restart or stop those pre-authorized local processes;
@@ -56,6 +56,7 @@ class ManagedPatrolControl(object):
         self._map_ready = False
         self._online_uav_ids = []
         self._feed_has_session = False
+        self._incident_seed = None
 
     def status(self):
         with self._lock:
@@ -70,6 +71,7 @@ class ManagedPatrolControl(object):
                 "fleet_size": 3,
                 "map_ready": self._map_ready,
                 "online_uav_ids": list(self._online_uav_ids),
+                "incident_seed": self._incident_seed,
                 "error": self._error,
             }
 
@@ -107,12 +109,15 @@ class ManagedPatrolControl(object):
         os.makedirs(run_dir)
         stop_file = os.path.join(run_dir, "stop.requested")
         motion_start_at_ms = int(time.time() * 1000) + self.start_delay_ms
+        # Keep the seed exactly representable in the browser's JSON number.
+        incident_seed = int(run_id[:13], 16) or 1
         with self._lock:
             self._run_id = run_id
             self._run_dir = run_dir
             self._stop_file = stop_file
             self._started_at_ms = int(time.time() * 1000)
             self._motion_start_at_ms = motion_start_at_ms
+            self._incident_seed = incident_seed
             self._ready_deadline = time.monotonic() + 35.0
             self._phase = "STARTING"
             self._map_ready = False
@@ -128,6 +133,7 @@ class ManagedPatrolControl(object):
             self.hub.reset_session()
             self._spawn("environment-map", [self.map_executable,
                         "--domain-id", str(self.domain_id),
+                        "--incident-seed", str(incident_seed),
                         "--stop-file", stop_file], run_dir,
                         "[ENVIRONMENT-MAP] source=")
             time.sleep(1.2)
@@ -138,8 +144,10 @@ class ManagedPatrolControl(object):
                             "--uav-id", str(uav_id),
                             "--slot-index", str(slot),
                             "--start-at-ms", str(motion_start_at_ms),
+                            "--incident-seed", str(incident_seed),
+                            "--synthetic-perception",
                             "--stop-file", stop_file], run_dir,
-                            "map complete; one-shot route ready")
+                            "map complete; whole-table coverage route ready")
                 if slot < 2:
                     time.sleep(0.6)
         except Exception as error:
@@ -303,6 +311,7 @@ class ManagedPatrolControl(object):
                 self._run_id = None
                 self._started_at_ms = None
                 self._motion_start_at_ms = None
+                self._incident_seed = None
 
     def stop(self):
         self._stop_event.set()

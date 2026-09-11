@@ -48,6 +48,8 @@ import type { RiskLevel, SourceSelection } from "./types";
 import { SOURCE_LABELS, STREAM_LABELS, observedHealth } from "./data/sourceSession";
 import { displayedEnvironmentMap, isSurveyedSandTableMap,
   surveyedSandTableCooperativeGoal } from "./data/environmentMap";
+import { INSPECTION_CLASS_LABELS,
+  inspectionClassesForSource } from "./data/inspectionDetection";
 
 const RISK_LABEL: Record<RiskLevel, string> = {
   NONE: "正常",
@@ -260,7 +262,7 @@ export default function App() {
             </button>
             <button type="button" className={showcaseMode === "PATROL" ? "active" : ""}
               onClick={() => openShowcase("PATROL")}>
-              <strong>03 · 沙盘道路巡检</strong><span>三机协同、道路约束、油罐区巡检、终点驻留</span>
+              <strong>03 · 沙盘全域巡检</strong><span>三机分区面覆盖、地物识别、随机火情告警、协同停航</span>
             </button>
           </div>
         </section>}
@@ -268,6 +270,7 @@ export default function App() {
       {stream.sourceSelection === "SIMULATION" && (showcaseMode === "PATROL"
         ? <PatrolControlPanel gatewayUrl={stream.gatewayUrl} uavs={patrolUavs}
           movingCount={patrolMovingCount} reachedCount={patrolReachedCount}
+          perceptionObstacles={snapshot.perception_obstacles ?? []}
           onRestart={() => stream.jumpToLatest()} />
         : <AlgorithmSimulationPanel key={`${stream.gatewayUrl}:${showcaseMode}`}
           family={showcaseMode === "FORMATION" ? "FORMATION" : "AVOIDANCE"}
@@ -292,6 +295,10 @@ export default function App() {
             {snapshot.uavs.map((uav, index) => {
               const risk = uav.status === "STALE" ? "UNKNOWN" : riskForUav(uav, snapshot.alerts);
               const selected = uav.uav_id === selectedUavId;
+              const recognizedLabels = [...inspectionClassesForSource(
+                snapshot.perception_obstacles ?? [], uav.uav_id)]
+                .map(classId => INSPECTION_CLASS_LABELS[classId])
+                .filter((label): label is string => !!label);
               return (
                 <button
                   className={`uav-card ${selected ? "selected" : ""}`}
@@ -318,6 +325,12 @@ export default function App() {
                     <span><Gauge size={14} /> {formatMetric(speedMagnitude(uav.velocity_enu_mps), 2)} m/s</span>
                     <span className={riskClass(risk)}>{RISK_LABEL[risk]}</span>
                   </div>
+                  {showcaseMode === "PATROL" && surveyedSandTable &&
+                    <div className={`uav-recognition${recognizedLabels.includes("火情") ? " fire" : ""}`}>
+                      <span>视觉识别</span>
+                      <strong>{recognizedLabels.length
+                        ? `识别到：${recognizedLabels.join("、")}` : "扫描中"}</strong>
+                    </div>}
                   <div className="uav-age">状态年龄 {Math.round(uav.state_age_ms)} ms</div>
                   <div className="age-track" aria-label={`状态年龄 ${Math.round(uav.state_age_ms)} 毫秒`}>
                     <span style={{ width: `${Math.min(100, uav.state_age_ms / 10)}%` }} />
@@ -339,7 +352,7 @@ export default function App() {
           <div className="scene-heading">
             <div>
               <p className="eyebrow">3D AIRSPACE SITUATION</p>
-              <h2>{surveyedSandTable ? "实测沙盘 · 三机道路巡检" : isDemo ? `${scenario.label} · ${planner}` : stream.sourceSelection === "REAL" ? "实机轨迹 · ENU" : snapshot.simulation ? `${SIM_SCENARIOS[snapshot.simulation.scenario]} · ${planner}` : "局部空域态势"}</h2>
+              <h2>{surveyedSandTable ? "实测沙盘 · 三机全域巡检" : isDemo ? `${scenario.label} · ${planner}` : stream.sourceSelection === "REAL" ? "实机轨迹 · ENU" : snapshot.simulation ? `${SIM_SCENARIOS[snapshot.simulation.scenario]} · ${planner}` : "局部空域态势"}</h2>
             </div>
             <div className="scene-tools">
               {environmentMap && <span title={`地图来源 ${environmentMap.source_id}`}>

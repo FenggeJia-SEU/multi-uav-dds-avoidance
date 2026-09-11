@@ -355,6 +355,28 @@ void VisualizationSnapshotStore::updateEnvironmentMapFeatures(
     }
 }
 
+void VisualizationSnapshotStore::setPerceptionObstacles(
+    const std::vector<perception::PerceptionObstacle>& obstacles)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    perception_obstacles_.clear();
+    for (const auto& obstacle : obstacles)
+    {
+        const bool finite = std::isfinite(obstacle.confidence) &&
+            std::isfinite(obstacle.center_enu_m.east_m) &&
+            std::isfinite(obstacle.center_enu_m.north_m) &&
+            std::isfinite(obstacle.center_enu_m.up_m) &&
+            std::isfinite(obstacle.radius_m);
+        if (!finite || obstacle.source_id == 0 || obstacle.frame_id == 0 ||
+            obstacle.valid_until_ms <= obstacle.capture_timestamp_ms ||
+            obstacle.confidence < 0.0 || obstacle.confidence > 1.0 ||
+            obstacle.radius_m <= 0.0)
+            continue;
+        perception_obstacles_[std::make_pair(
+            obstacle.source_id, obstacle.detection_index)] = obstacle;
+    }
+}
+
 void VisualizationSnapshotStore::setSafetyEnvelope(
     const SafetyEnvelope& envelope)
 {
@@ -526,6 +548,35 @@ std::string VisualizationSnapshotStore::toJson(
             output << '}';
         }
         output << "]}";
+    }
+
+    output << "],\"perception_obstacles\":[";
+    first = true;
+    for (const auto& entry : perception_obstacles_)
+    {
+        const perception::PerceptionObstacle& obstacle = entry.second;
+        if (!perception::freshPerceptionObstacle(obstacle, now_ms)) continue;
+        if (!first) output << ',';
+        first = false;
+        output << "{\"source_id\":" << obstacle.source_id
+               << ",\"detection_index\":" << obstacle.detection_index
+               << ",\"frame_id\":" << obstacle.frame_id
+               << ",\"capture_timestamp_ms\":"
+               << obstacle.capture_timestamp_ms
+               << ",\"valid_until_ms\":" << obstacle.valid_until_ms
+               << ",\"class_id\":" << obstacle.class_id
+               << ",\"confidence\":";
+        writeNumber(output, obstacle.confidence);
+        output << ",\"center_enu_m\":{"
+               << "\"east\":";
+        writeNumber(output, obstacle.center_enu_m.east_m);
+        output << ",\"north\":";
+        writeNumber(output, obstacle.center_enu_m.north_m);
+        output << ",\"up\":";
+        writeNumber(output, obstacle.center_enu_m.up_m);
+        output << "},\"radius_m\":";
+        writeNumber(output, obstacle.radius_m);
+        output << '}';
     }
 
     output << "],\"safety_envelope\":{\"configured\":"

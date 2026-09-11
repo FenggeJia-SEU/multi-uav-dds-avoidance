@@ -11,6 +11,7 @@
 #include "multi_uav/core/Types.hpp"
 #include "multi_uav/core/EnvironmentMap.hpp"
 #include "multi_uav/communication/CommunicationDiagnostics.hpp"
+#include "multi_uav/perception/PerceptionObstacleFusion.hpp"
 
 namespace multi_uav
 {
@@ -47,6 +48,8 @@ public:
     void updateSystemStatuses(const std::vector<core::SystemStatus>& statuses);
     void updateEnvironmentMapFeatures(
         const std::vector<core::EnvironmentMapFeature>& features);
+    void setPerceptionObstacles(
+        const std::vector<perception::PerceptionObstacle>& obstacles);
 
     void setCommunicationDiagnostics(const communication::CommunicationDiagnosticsSnapshot& diagnostics);
 
@@ -77,6 +80,8 @@ private:
     std::map<core::UavId, core::AvoidanceCommand> commands_;
     std::map<std::uint32_t, core::SystemStatus> system_statuses_;
     std::map<EnvironmentMapKey, EnvironmentMapState> environment_maps_;
+    std::map<std::pair<core::UavId, std::uint32_t>,
+        perception::PerceptionObstacle> perception_obstacles_;
     SafetyEnvelope safety_envelope_;
     bool has_diagnostics_ = false;
     communication::CommunicationDiagnosticsSnapshot diagnostics_;

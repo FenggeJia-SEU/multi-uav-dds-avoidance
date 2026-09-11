@@ -207,6 +207,11 @@ h2 { font-size: 1rem; font-weight: 650; letter-spacing: 0.05em; }
 .uav-position span { padding: 6px 3px; background: rgba(3, 8, 12, 0.45); text-align: center; }
 .uav-card-bottom { color: var(--muted); font-size: 0.74rem; }
 .uav-card-bottom span:first-child { display: flex; align-items: center; gap: 5px; }
+.uav-recognition { display: grid; gap: 3px; margin-top: 9px; padding: 7px 8px; border-left: 2px solid #ff80dd; background: rgba(75, 30, 70, .28); }
+.uav-recognition span { color: #b993b7; font-size: .65rem; letter-spacing: .08em; }
+.uav-recognition strong { color: #f0c8e8; font-size: .72rem; line-height: 1.35; }
+.uav-recognition.fire { border-left-color: var(--red); background: rgba(112, 30, 39, .3); }
+.uav-recognition.fire strong { color: #ff9bad; }
 .age-track { height: 2px; margin-top: 10px; overflow: hidden; background: rgba(120, 146, 162, 0.14); }
 .age-track span { display: block; height: 100%; background: var(--cyan); }
 .fleet-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; padding-top: 10px; border-top: 1px solid var(--line); }
@@ -571,6 +576,9 @@ h2 { font-size: 1rem; font-weight: 650; letter-spacing: 0.05em; }
 .patrol-position { display: grid; gap: 3px; min-width: 0; margin: 0; padding: 9px 11px; border: 1px solid #28505a; background: #0b2229; color: #75e9d0; font: 12px/1.55 Consolas, monospace; }
 .patrol-position b { color: #d8edf1; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; }
 .patrol-position span { overflow-wrap: anywhere; }
+.patrol-position em { color: #8db2c1; font: normal 11px/1.45 "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+.patrol-perception-status { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 10px; padding: 8px 11px; border-left: 3px solid #ff5fd2; background: #24182b; color: #e8bde0; font-size: 12px; }
+.patrol-perception-status b { color: #ff80dd; }
 .patrol-actions { display: flex; align-items: center; gap: 9px; }
 .patrol-actions button { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border: 1px solid #2dbabc; border-radius: 7px; color: #e0f7f4; background: #116f70; cursor: pointer; }
 .patrol-actions button:disabled { opacity: .5; cursor: not-allowed; }

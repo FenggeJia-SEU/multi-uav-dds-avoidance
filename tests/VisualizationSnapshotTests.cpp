@@ -83,6 +83,19 @@ int main()
     map_feature.height_m = 0.02;
     store.updateEnvironmentMapFeatures({map_feature});
 
+    perception::PerceptionObstacle perception_obstacle;
+    perception_obstacle.source_id = 3;
+    perception_obstacle.detection_index = 0;
+    perception_obstacle.frame_id = 9;
+    perception_obstacle.capture_timestamp_ms = 1100;
+    perception_obstacle.valid_until_ms = 1600;
+    perception_obstacle.class_id = 1;
+    perception_obstacle.confidence = 0.96;
+    perception_obstacle.center_enu_m.east_m = 1.8;
+    perception_obstacle.center_enu_m.north_m = -1.2;
+    perception_obstacle.radius_m = 0.06;
+    store.setPerceptionObstacles({perception_obstacle});
+
     const std::string fresh = store.toJson(
         1200,
         visualization::VisualizationDataMode::LIVE,
@@ -106,6 +119,10 @@ int main()
             contains(fresh, "\"complete\":true") &&
             contains(fresh, "\"type\":\"ROAD_SEGMENT\""),
         "complete environment map is missing");
+    require(contains(fresh, "\"perception_obstacles\":[{\"source_id\":3") &&
+            contains(fresh, "\"frame_id\":9") &&
+            contains(fresh, "\"radius_m\":0.06"),
+        "projected perception obstacle is missing");
     require(contains(fresh,
         "\"safety_envelope\":{\"configured\":false,\"horizontal_m\":null"),
         "unconfigured safety envelope must not invent a distance");
@@ -118,6 +135,12 @@ int main()
         "state age is incorrect");
     require(contains(stale, "\"status\":\"STALE\""),
         "expired UAV was not marked stale");
+    const std::string expired_perception = store.toJson(
+        1600,
+        visualization::VisualizationDataMode::LIVE,
+        300);
+    require(contains(expired_perception, "\"perception_obstacles\":[]"),
+        "expired perception obstacle remained in a later snapshot");
 
     core::CollisionAlert clear = alert;
     clear.sequence_number = 8;

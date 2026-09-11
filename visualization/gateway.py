@@ -162,6 +162,39 @@ def _validate_environment_maps(maps):
             feature_ids.add(feature_id)
 
 
+def _validate_perception_obstacles(obstacles):
+    if not isinstance(obstacles, list):
+        raise ValueError("perception_obstacles must be an array")
+    keys = set()
+    for obstacle in obstacles:
+        if not isinstance(obstacle, dict):
+            raise ValueError("invalid perception obstacle")
+        source_id = _integer(obstacle.get("source_id"), "perception source_id")
+        detection_index = _integer(
+            obstacle.get("detection_index"), "perception detection_index")
+        frame_id = _integer(obstacle.get("frame_id"), "perception frame_id")
+        capture = _integer(
+            obstacle.get("capture_timestamp_ms"), "perception capture timestamp")
+        valid_until = _integer(
+            obstacle.get("valid_until_ms"), "perception valid-until timestamp")
+        class_id = _integer(obstacle.get("class_id"), "perception class_id")
+        confidence = _finite_float(
+            obstacle.get("confidence"), "perception confidence")
+        radius = _finite_float(obstacle.get("radius_m"), "perception radius")
+        center = obstacle.get("center_enu_m")
+        if (source_id <= 0 or detection_index < 0 or frame_id <= 0 or
+                capture <= 0 or valid_until <= capture or class_id < 0 or
+                not 0.0 <= confidence <= 1.0 or radius <= 0.0 or
+                not isinstance(center, dict)):
+            raise ValueError("invalid perception obstacle")
+        for axis in ("east", "north", "up"):
+            _finite_float(center.get(axis), "perception center {}".format(axis))
+        key = (source_id, detection_index)
+        if key in keys:
+            raise ValueError("duplicate perception obstacle")
+        keys.add(key)
+
+
 def validate_snapshot(snapshot):
     if not isinstance(snapshot, dict):
         raise ValueError("snapshot must be a JSON object")
@@ -184,6 +217,8 @@ def validate_snapshot(snapshot):
         raise ValueError("invalid safety_envelope")
     if "environment_maps" in snapshot:
         _validate_environment_maps(snapshot["environment_maps"])
+    if "perception_obstacles" in snapshot:
+        _validate_perception_obstacles(snapshot["perception_obstacles"])
 
 
 def refresh_live_staleness(snapshot, current_ms, stale_after_ms):
@@ -196,6 +231,12 @@ def refresh_live_staleness(snapshot, current_ms, stale_after_ms):
         age = max(0, current_ms - timestamp)
         uav["state_age_ms"] = age
         uav["status"] = "STALE" if timestamp > current_ms or age > stale_after_ms else "ONLINE"
+    if "perception_obstacles" in result:
+        result["perception_obstacles"] = [
+            obstacle for obstacle in result["perception_obstacles"]
+            if obstacle.get("capture_timestamp_ms", current_ms + 1) <= current_ms <
+               obstacle.get("valid_until_ms", 0)
+        ]
     result["timestamp_ms"] = current_ms
     return result
 
@@ -965,7 +1006,7 @@ def parse_args(argv):
     algorithm.add_argument("--log-dir", default=os.path.join(tempfile.gettempdir(), "multi-uav-algorithm-logs"))
     add_common_source_arguments(algorithm)
 
-    patrol = subparsers.add_parser("patrol", help="manage the surveyed three-UAV DDS road patrol")
+    patrol = subparsers.add_parser("patrol", help="manage surveyed three-UAV whole-table inspection")
     patrol.add_argument("--feed-executable", required=True)
     patrol.add_argument("--map-executable", required=True)
     patrol.add_argument("--patrol-executable", required=True)

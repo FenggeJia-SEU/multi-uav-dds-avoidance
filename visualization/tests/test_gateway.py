@@ -180,6 +180,20 @@ class VisualizationGatewayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             gateway.validate_snapshot(snapshot)
 
+    def test_perception_obstacle_contract_is_optional_and_strict(self):
+        snapshot = self.make_demo()
+        snapshot["perception_obstacles"] = [{
+            "source_id": 1, "detection_index": 0, "frame_id": 4,
+            "capture_timestamp_ms": 1000, "valid_until_ms": 1600,
+            "class_id": 1, "confidence": 0.9,
+            "center_enu_m": {"east": 1.0, "north": 2.0, "up": 0.0},
+            "radius_m": 0.06,
+        }]
+        gateway.validate_snapshot(snapshot)
+        snapshot["perception_obstacles"][0]["radius_m"] = 0.0
+        with self.assertRaisesRegex(ValueError, "invalid perception obstacle"):
+            gateway.validate_snapshot(snapshot)
+
     def test_demo_positions_remain_bounded_and_repeat(self):
         hub = gateway.SnapshotHub(stale_after_ms=300)
         source = gateway.DemoSource(
@@ -210,6 +224,21 @@ class VisualizationGatewayTests(unittest.TestCase):
         self.assertEqual("STALE", refreshed["uavs"][0]["status"])
         self.assertEqual(301, refreshed["uavs"][0]["state_age_ms"])
         self.assertEqual("ONLINE", snapshot["uavs"][0]["status"])
+
+    def test_live_refresh_removes_expired_perception_obstacles(self):
+        snapshot = self.make_demo()
+        snapshot["data_mode"] = "LIVE"
+        snapshot["perception_obstacles"] = [{
+            "source_id": 1, "detection_index": 0, "frame_id": 4,
+            "capture_timestamp_ms": 1000, "valid_until_ms": 1300,
+            "class_id": 1, "confidence": 0.9,
+            "center_enu_m": {"east": 1.0, "north": 2.0, "up": 0.0},
+            "radius_m": 0.06,
+        }]
+        self.assertEqual(1, len(gateway.refresh_live_staleness(
+            snapshot, 1299, 300)["perception_obstacles"]))
+        self.assertEqual([], gateway.refresh_live_staleness(
+            snapshot, 1300, 300)["perception_obstacles"])
 
     def test_csv_requires_the_monitoring_contract_and_preserves_unknowns(self):
         row = {column: "0" for column in gateway.CSV_REQUIRED_COLUMNS}

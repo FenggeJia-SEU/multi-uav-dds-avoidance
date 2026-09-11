@@ -173,6 +173,22 @@ function isEnvironmentMap(value: unknown): boolean {
   return new Set(ids).size === ids.length;
 }
 
+function isPerceptionObstacle(value: unknown): boolean {
+  return isRecord(value) && isFiniteNumber(value.source_id) &&
+    Number.isInteger(value.source_id) && value.source_id > 0 &&
+    isFiniteNumber(value.detection_index) && Number.isInteger(value.detection_index) &&
+    value.detection_index >= 0 && isFiniteNumber(value.frame_id) &&
+    Number.isInteger(value.frame_id) && value.frame_id > 0 &&
+    isFiniteNumber(value.capture_timestamp_ms) && value.capture_timestamp_ms > 0 &&
+    isFiniteNumber(value.valid_until_ms) &&
+    value.valid_until_ms > value.capture_timestamp_ms &&
+    isFiniteNumber(value.class_id) && Number.isInteger(value.class_id) &&
+    value.class_id >= 0 && isFiniteNumber(value.confidence) &&
+    value.confidence >= 0 && value.confidence <= 1 &&
+    isEnuVector(value.center_enu_m) && isFiniteNumber(value.radius_m) &&
+    value.radius_m > 0;
+}
+
 export function isVisualizationSnapshot(
   value: unknown,
 ): value is VisualizationSnapshot {
@@ -184,6 +200,9 @@ export function isVisualizationSnapshot(
   if (!isFiniteNumber(value.timestamp_ms)) return false;
   if (value.environment_maps !== undefined &&
     (!Array.isArray(value.environment_maps) || !value.environment_maps.every(isEnvironmentMap))) return false;
+  if (value.perception_obstacles !== undefined &&
+    (!Array.isArray(value.perception_obstacles) ||
+      !value.perception_obstacles.every(isPerceptionObstacle))) return false;
   if (value.source !== undefined) {
     const source = value.source;
     if (!isRecord(source)
