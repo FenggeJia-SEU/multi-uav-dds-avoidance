@@ -26,6 +26,7 @@ struct Options
     std::uint32_t map_id = 1;
     std::uint32_t revision = multi_uav::environment::kSurveyedSandTableRevision;
     std::uint64_t interval_ms = 2000;
+    std::uint64_t incident_seed = 0;
     bool once = false;
     std::string stop_file;
 };
@@ -68,6 +69,7 @@ void printUsage()
         << "  --map-id <uint32>          map identity (default: 1)\n"
         << "  --revision <uint32>        immutable revision (default: 2)\n"
         << "  --interval-ms <500..60000> full-map repeat interval (default: 2000)\n"
+        << "  --incident-seed <uint64>   add observer-only seeded fire ground truth\n"
         << "  --once                     publish one full revision and exit\n"
         << "  --stop-file <path>          optional managed graceful-stop marker\n"
         << "  --help                     show this help\n";
@@ -120,6 +122,11 @@ Options parseOptions(int argc, char** argv)
                 throw std::runtime_error("--interval-ms must be in [500, 60000]");
             options.interval_ms = parsed;
         }
+        else if (argument == "--incident-seed")
+        {
+            if (parsed == 0) throw std::runtime_error("--incident-seed must be non-zero");
+            options.incident_seed = parsed;
+        }
         else throw std::runtime_error("unknown option: " + argument);
     }
     return options;
@@ -144,9 +151,14 @@ int main(int argc, char** argv)
 
         // Give discovery a bounded warm-up. Repetition still handles late join.
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
-        const auto features = multi_uav::environment::makeSurveyedSandTableMap(
-            options.source_id, options.map_id, options.revision,
-            multi_uav::communication::diagnosticsWallClockMs());
+        const auto timestamp =
+            multi_uav::communication::diagnosticsWallClockMs();
+        const auto features = options.incident_seed == 0
+            ? multi_uav::environment::makeSurveyedSandTableMap(
+                options.source_id, options.map_id, options.revision, timestamp)
+            : multi_uav::environment::makeSurveyedSandTableMapWithFireIncident(
+                options.source_id, options.map_id, options.revision, timestamp,
+                options.incident_seed);
 
         do
         {
@@ -163,7 +175,8 @@ int main(int argc, char** argv)
             std::cout << "[ENVIRONMENT-MAP] source=" << options.source_id
                       << " map=" << options.map_id
                       << " revision=" << options.revision
-                      << " features=" << features.size() << std::endl;
+                      << " features=" << features.size()
+                      << " incident_seed=" << options.incident_seed << std::endl;
             if (!options.once && !stopRequested(options))
                 waitUntilNextPublish(options);
         }

@@ -313,6 +313,127 @@ namespace
 			"stale peer produces an explicit DDS zero-velocity command") && ok;
 		return ok;
 	}
+
+	bool testObjectDetectionConstrainsRealCommand()
+	{
+		Fixture fixture;
+		bool ok = check(fixture.start(), "start real perception fixture");
+		ok = check(fixture.self.publishState(makeState(
+			kSelfId, 60000, -5.0, 0.0, 1.0)), "publish perception self state") && ok;
+		core::ObjectDetection detection;
+		detection.source_id = kSelfId;
+		detection.frame_id = 1;
+		detection.detection_count = 1;
+		detection.capture_timestamp_ms = 60000;
+		detection.valid_until_ms = 60600;
+		detection.class_id = 1;
+		detection.confidence = 0.95;
+		detection.center_x_norm = 0.63;
+		detection.center_y_norm = 0.5;
+		detection.width_norm = 0.02;
+		detection.height_norm = 0.02;
+		detection.range_m = -1.0;
+		ok = check(fixture.self.publishObjectDetection(detection),
+			"publish real perception sample") && ok;
+		const application::RealUavAvoidanceStepReport report =
+			fixture.node.step(60000);
+		ok = check(report.perception_updates.size() == 1 &&
+			report.perception_obstacle_count == 1 &&
+			report.perception_avoidance.active &&
+			report.planning_succeeded && report.command_published &&
+			report.command.active &&
+			std::fabs(report.command.desired_velocity.north_mps) > 1.0e-6,
+			"OBJECT_DETECTION changes the final real-UAV command") && ok;
+		return ok;
+	}
+
+	bool testInspectionLandmarkDoesNotConstrainRealCommand()
+	{
+		Fixture fixture;
+		bool ok = check(fixture.start(), "start inspection landmark fixture");
+		ok = check(fixture.self.publishState(makeState(
+			kSelfId, 61000, -5.0, 0.0, 1.0)), "publish landmark self state") && ok;
+		core::ObjectDetection detection;
+		detection.source_id = kSelfId;
+		detection.frame_id = 1;
+		detection.detection_count = 1;
+		detection.capture_timestamp_ms = 61000;
+		detection.valid_until_ms = 61600;
+		detection.class_id = core::kObjectDetectionClassOilTank;
+		detection.confidence = 0.95;
+		detection.center_x_norm = 0.63;
+		detection.center_y_norm = 0.5;
+		detection.width_norm = 0.02;
+		detection.height_norm = 0.02;
+		ok = check(fixture.self.publishObjectDetection(detection),
+			"publish oil-tank recognition") && ok;
+		const auto report = fixture.node.step(61000);
+		ok = check(report.recognized_landmark_count == 1 &&
+			report.perception_obstacle_count == 0 &&
+			!report.perception_avoidance.active && report.command_published &&
+			nearlyEqual(report.command.desired_velocity.east_mps, 1.0) &&
+			nearlyEqual(report.command.desired_velocity.north_mps, 0.0),
+			"ground landmark incorrectly constrained real-UAV motion") && ok;
+		return ok;
+	}
+
+	bool testFireDetectionBroadcastsAbortAndStopsRealUav()
+	{
+		Fixture fixture;
+		bool ok = check(fixture.start(), "start real fire fixture");
+		ok = check(fixture.self.publishState(makeState(
+			kSelfId, 62000, -5.0, 0.0, 1.0)), "publish fire self state") && ok;
+		core::ObjectDetection detection;
+		detection.source_id = kSelfId;
+		detection.frame_id = 1;
+		detection.detection_count = 1;
+		detection.capture_timestamp_ms = 62000;
+		detection.valid_until_ms = 62600;
+		detection.class_id = core::kObjectDetectionClassFire;
+		detection.confidence = 0.99;
+		detection.center_x_norm = 0.5;
+		detection.center_y_norm = 0.5;
+		detection.width_norm = 0.05;
+		detection.height_norm = 0.05;
+		ok = check(fixture.self.publishObjectDetection(detection),
+			"publish real fire recognition") && ok;
+		const auto report = fixture.node.step(62000);
+		core::MissionCommand abort;
+		ok = check(report.fire_alarm_active && report.fire_abort_published &&
+			report.fire_source_id == kSelfId && report.command_published &&
+			report.command.active &&
+			nearlyEqual(report.command.desired_velocity.east_mps, 0.0) &&
+			nearlyEqual(report.command.desired_velocity.north_mps, 0.0) &&
+			fixture.peer.takeLatestMissionCommand(62000, abort) &&
+			abort.target_uav_id == 0 &&
+			abort.command_type == core::MissionCommandType::ABORT,
+			"fire did not broadcast fleet abort and zero the real-UAV command") && ok;
+		return ok;
+	}
+
+	bool testBroadcastFireAbortStopsAnotherRealUav()
+	{
+		Fixture fixture;
+		bool ok = check(fixture.start(), "start remote fire-abort fixture");
+		ok = check(fixture.self.publishState(makeState(
+			kSelfId, 63000, -5.0, 0.0, 1.0)), "publish remote-abort self state") && ok;
+		core::MissionCommand abort;
+		abort.target_uav_id = 0;
+		abort.mission_id = 77;
+		abort.sequence_number = 63000;
+		abort.timestamp_ms = 63000;
+		abort.valid_until_ms = 68000;
+		abort.command_type = core::MissionCommandType::ABORT;
+		ok = check(fixture.peer.publishMissionCommand(abort),
+			"publish remote fleet fire abort") && ok;
+		const auto report = fixture.node.step(63000);
+		ok = check(report.fire_alarm_active && !report.fire_abort_published &&
+			report.command_published && report.command.active &&
+			nearlyEqual(report.command.desired_velocity.east_mps, 0.0) &&
+			nearlyEqual(report.command.desired_velocity.north_mps, 0.0),
+			"broadcast fire abort did not stop another real UAV") && ok;
+		return ok;
+	}
 }
 
 int main()
@@ -324,6 +445,10 @@ int main()
 	ok = testFreshnessAndCommunicationExpansion() && ok;
 	ok = testExpiredSelfSuppressesCommand() && ok;
 	ok = testExpiredPeerPublishesConservativeStop() && ok;
+	ok = testObjectDetectionConstrainsRealCommand() && ok;
+	ok = testInspectionLandmarkDoesNotConstrainRealCommand() && ok;
+	ok = testFireDetectionBroadcastsAbortAndStopsRealUav() && ok;
+	ok = testBroadcastFireAbortStopsAnotherRealUav() && ok;
 	if (!ok)
 	{
 		return EXIT_FAILURE;

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstddef>
+#include <vector>
+
 #include "multi_uav/application/UavStateIngestionService.hpp"
 #include "multi_uav/avoidance/AvoidanceService.hpp"
 #include "multi_uav/avoidance/DelayAwareOrcaPlanner.hpp"
@@ -7,6 +10,8 @@
 #include "multi_uav/detection/ConflictDetectionService.hpp"
 #include "multi_uav/detection/UavStateCache.hpp"
 #include "multi_uav/monitoring/SystemStatusDataCollector.hpp"
+#include "multi_uav/perception/PerceptionObstacleAvoidance.hpp"
+#include "multi_uav/perception/PerceptionObstacleFusion.hpp"
 #include "multi_uav/safety/RealUavSafetyProfile.hpp"
 
 namespace multi_uav
@@ -34,6 +39,12 @@ namespace multi_uav
 			double cpa_lookahead_time_s = 30.0;
 			double maximum_planning_distance_m = 12.0;
 			double max_horizontal_speed_mps = 8.0;
+			bool enable_perception_avoidance = true;
+			perception::NadirCameraProjectionConfig camera_projection;
+			double perception_clearance_m = 1.0;
+			double perception_prediction_horizon_s = 2.0;
+			std::uint64_t fire_mission_id = 1;
+			core::TimestampMs fire_command_lifetime_ms = 5000;
 		};
 
 		struct RealUavAvoidanceStepReport
@@ -46,12 +57,20 @@ namespace multi_uav
 			bool planning_succeeded = false;
 			bool conservative_stop_published = false;
 			bool command_published = false;
+			std::vector<perception::PerceptionFusionUpdate> perception_updates;
+			std::size_t perception_obstacle_count = 0;
+			std::size_t recognized_landmark_count = 0;
+			bool fire_alarm_active = false;
+			bool fire_abort_published = false;
+			core::UavId fire_source_id = 0;
+			std::uint32_t fire_detection_index = 0;
+			perception::PerceptionObstacleAvoidanceResult perception_avoidance;
 			core::AvoidanceCommand command;
 			double largest_effective_planning_distance_m = 0.0;
 		};
 
 		/**
-		 * @brief One Windows UAV_STATE -> CPA -> Delay-aware ORCA -> DDS cycle.
+		 * @brief One Windows UAV_STATE + OBJECT_DETECTION -> safe DDS cycle.
 		 *
 		 * The communication object is started and stopped by the executable. This
 		 * class owns no socket and has no ROS 2 or flight-controller output.
@@ -85,6 +104,9 @@ namespace multi_uav
 				const RealUavAvoidanceNodeConfig& config);
 			static avoidance::DelayAwareOrcaConfig makePlannerConfig(
 				const RealUavAvoidanceNodeConfig& config);
+			static perception::PerceptionObstacleAvoidanceConfig
+				makePerceptionAvoidanceConfig(
+					const RealUavAvoidanceNodeConfig& config);
 
 			RealUavAvoidanceNodeConfig config_;
 			communication::ICommunication& communication_;
@@ -95,9 +117,16 @@ namespace multi_uav
 			detection::ConflictDetectionService detection_service_;
 			avoidance::DelayAwareOrcaPlanner planner_;
 			avoidance::AvoidanceService avoidance_service_;
+			perception::PerceptionObstacleFusion perception_fusion_;
+			perception::PerceptionObstacleAvoidance perception_avoidance_;
 			bool state_deadline_degraded_;
 			bool state_liveliness_lost_;
 			bool state_liveliness_recovery_pending_;
+			bool fire_alarm_latched_;
+			bool fire_abort_published_;
+			core::UavId fire_source_id_;
+			std::uint32_t fire_detection_index_;
+			std::uint64_t mission_sequence_;
 		};
 
 	} // namespace application

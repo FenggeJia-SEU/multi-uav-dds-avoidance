@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultEnvironmentMaps, displayedEnvironmentMap, isSurveyedSandTableMap,
-  surveyedSandTableCooperativePatrolRoutes } from "./environmentMap";
+  surveyedSandTableCooperativePatrolRoutes,
+  surveyedSandTableFireIncident } from "./environmentMap";
 import { makeDemoSnapshot } from "./snapshot";
 
 describe("surveyed sand-table map", () => {
@@ -27,14 +28,20 @@ describe("surveyed sand-table map", () => {
       ?.center_enu_m.north).sort()).toEqual([-1.10, 1.10]);
     expect(isSurveyedSandTableMap(map)).toBe(true);
     const routes = surveyedSandTableCooperativePatrolRoutes();
-    expect(routes.map(route => route.length)).toEqual([5, 7, 5]);
-    expect(routes[0][0].east).toBeCloseTo(-0.98);
-    expect(routes[0][0].north).toBe(0);
-    expect(routes[1][0].east).toBe(0);
-    expect(routes[1][0].north).toBeCloseTo(-0.98);
-    expect(routes[2][0].east).toBeCloseTo(0.98);
-    expect(routes[2][0].north).toBe(0);
-    expect(routes.every(route => route[1].east === 0 && route[1].north === 0)).toBe(true);
+    expect(routes.map(route => route.length)).toEqual([18, 18, 21]);
+    expect(routes[0][0]).toEqual({ east: -2.42, north: 0, up: 0.05 });
+    expect(routes[1][0]).toEqual({ east: 0, north: -2.05, up: 0.05 });
+    expect(routes[2][0]).toEqual({ east: 2.42, north: 1.92, up: 0.05 });
+    expect(routes.map(route => route[1])).toEqual([
+      { east: 2.42, north: 0, up: 0.05 },
+      { east: 0, north: 2.05, up: 0.05 },
+      { east: -2.42, north: -1.92, up: 0.05 },
+    ]);
+    expect(routes.map(route => route[route.length - 1])).toEqual([
+      { east: 2.42, north: 1.92, up: 0.05 },
+      { east: -2.42, north: 2.05, up: 0.05 },
+      { east: 0, north: 2.20, up: 0.05 },
+    ]);
   });
 
   it("selects the newest complete map revision", () => {
@@ -42,5 +49,14 @@ describe("surveyed sand-table map", () => {
     const revision3 = { ...defaultEnvironmentMaps(124)[0], revision: 3 };
     snapshot.environment_maps = [defaultEnvironmentMaps(123)[0], revision3];
     expect(displayedEnvironmentMap(snapshot)?.revision).toBe(3);
+  });
+
+  it("finds only the reserved observer fire feature", () => {
+    const map = defaultEnvironmentMaps(123)[0];
+    expect(surveyedSandTableFireIncident(map)).toBeUndefined();
+    map.features.push({ feature_id: 17, type: "INSPECTION_REGION",
+      center_enu_m: { east: 0, north: 1.82, up: 0 }, heading_rad: 0,
+      length_m: 0.14, width_m: 0.14, height_m: 0.02 });
+    expect(surveyedSandTableFireIncident(map)?.center_enu_m.north).toBe(1.82);
   });
 });

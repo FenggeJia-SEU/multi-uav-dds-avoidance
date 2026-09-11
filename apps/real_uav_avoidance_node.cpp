@@ -45,6 +45,13 @@ namespace
 			<< "  --max-horizontal-speed-mps <m/s>     default: 8.0\n"
 			<< "  --max-state-age-ms <ms>              default: 300\n"
 			<< "  --lookahead-s <seconds>              default: 30.0\n"
+			<< "  --perception-clearance-m <m>         default/minimum: 1.0\n"
+			<< "  --perception-horizon-s <seconds>     default: 2.0\n"
+			<< "  --camera-horizontal-fov-deg <deg>    default: 60\n"
+			<< "  --camera-vertical-fov-deg <deg>      default: 45\n"
+			<< "  --camera-yaw-deg <deg>               default: 0\n"
+			<< "  --camera-ground-up-m <m>             default: 0\n"
+			<< "  --perception-confidence <0..1>       default: 0.5\n"
 			<< "  --loop-period-ms <ms>                default: 50\n"
 			<< "  --duration-ms <ms>                   default: run until Ctrl+C\n"
 			<< "\nDDS AVOIDANCE_COMMAND output only; no UDP, ROS 2 or flight control."
@@ -115,6 +122,11 @@ namespace
 		return true;
 	}
 
+	double degreesToRadians(double degrees)
+	{
+		return degrees * 3.14159265358979323846 / 180.0;
+	}
+
 	bool parseArguments(int argc, char** argv, RuntimeConfig& config)
 	{
 		for (int index = 1; index < argc; ++index)
@@ -167,6 +179,46 @@ namespace
 			else if (argument == "--lookahead-s")
 			{
 				if (!parseDouble(value, config.node.cpa_lookahead_time_s)) return false;
+			}
+			else if (argument == "--perception-clearance-m")
+			{
+				if (!parseDouble(value, config.node.perception_clearance_m)) return false;
+			}
+			else if (argument == "--perception-horizon-s")
+			{
+				if (!parseDouble(value,
+					config.node.perception_prediction_horizon_s)) return false;
+			}
+			else if (argument == "--camera-horizontal-fov-deg")
+			{
+				double degrees = 0.0;
+				if (!parseDouble(value, degrees)) return false;
+				config.node.camera_projection.horizontal_fov_rad =
+					degreesToRadians(degrees);
+			}
+			else if (argument == "--camera-vertical-fov-deg")
+			{
+				double degrees = 0.0;
+				if (!parseDouble(value, degrees)) return false;
+				config.node.camera_projection.vertical_fov_rad =
+					degreesToRadians(degrees);
+			}
+			else if (argument == "--camera-yaw-deg")
+			{
+				double degrees = 0.0;
+				if (!parseDouble(value, degrees)) return false;
+				config.node.camera_projection.camera_yaw_rad =
+					degreesToRadians(degrees);
+			}
+			else if (argument == "--camera-ground-up-m")
+			{
+				if (!parseDouble(value,
+					config.node.camera_projection.ground_up_m)) return false;
+			}
+			else if (argument == "--perception-confidence")
+			{
+				if (!parseDouble(value,
+					config.node.camera_projection.minimum_confidence)) return false;
 			}
 			else if (argument == "--max-state-age-ms")
 			{
@@ -223,6 +275,19 @@ namespace
 			<< "[SAFETY] state_age_limit_ms=" << config.max_state_age_ms << '\n'
 			<< "[SAFETY] max_horizontal_speed_mps="
 			<< planner.max_speed_mps << '\n'
+			<< "[SAFETY] object_detection_avoidance="
+			<< (config.enable_perception_avoidance ? "enabled" : "disabled") << '\n'
+			<< "[SAFETY] perception_clearance_m="
+			<< config.perception_clearance_m << '\n'
+			<< "[SAFETY] camera_fov_rad="
+			<< config.camera_projection.horizontal_fov_rad << ','
+			<< config.camera_projection.vertical_fov_rad << '\n'
+			<< "[SAFETY] camera_yaw_rad="
+			<< config.camera_projection.camera_yaw_rad << '\n'
+			<< "[SAFETY] camera_ground_up_m="
+			<< config.camera_projection.ground_up_m << '\n'
+			<< "[SAFETY] perception_confidence="
+			<< config.camera_projection.minimum_confidence << '\n'
 			<< "[SAFETY] coordinate_frame=ENU units=m,mps\n"
 			<< "[SAFETY] output=DDS_AVOIDANCE_COMMAND_ONLY"
 			<< std::endl;
@@ -303,6 +368,29 @@ int main(int argc, char** argv)
 					<< " active=0 velocity_enu_mps=(0,0,0)"
 					<< " reason=unusable_peer_state"
 					<< std::endl;
+			}
+			if (report.perception_avoidance.active)
+			{
+				std::cout << "[PERCEPTION] OBJECT_DETECTION obstacle_count="
+					<< report.perception_obstacle_count
+					<< " source=" << report.perception_avoidance.source_id
+					<< " detection_index="
+					<< report.perception_avoidance.detection_index
+					<< " final_command_constrained=1" << std::endl;
+			}
+			if (report.recognized_landmark_count != 0)
+			{
+				std::cout << "[PERCEPTION] inspection_landmarks="
+					<< report.recognized_landmark_count
+					<< " avoidance_constraint=0" << std::endl;
+			}
+			if (report.fire_alarm_active)
+			{
+				std::cout << "[FIRE-ALERT] source=" << report.fire_source_id
+					<< " detection_index=" << report.fire_detection_index
+					<< " mission_abort_published="
+					<< (report.fire_abort_published ? 1 : 0)
+					<< " velocity_enu_mps=(0,0,0)" << std::endl;
 			}
 
 			const std::chrono::milliseconds elapsed =

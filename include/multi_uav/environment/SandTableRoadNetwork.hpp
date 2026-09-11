@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "multi_uav/core/EnvironmentMap.hpp"
+#include "multi_uav/core/ObjectDetection.hpp"
 #include "multi_uav/core/Types.hpp"
 
 namespace multi_uav
@@ -36,10 +37,17 @@ constexpr double kTankCompoundCenterEastM =
 constexpr double kTankCompoundCenterNorthM =
     (kTankCompoundNorthSouthLengthM + kSandTableInternalRoadWidthM) / 2.0;
 constexpr std::size_t kSandTableCooperativeFleetSize = 3;
-constexpr double kSandTableCooperativeHorizontalConflictM = 0.32;
+constexpr double kSandTableCooperativeHorizontalConflictM = 0.25;
+constexpr double kSandTableOuterRoadLaneOffsetM = 0.13;
+constexpr double kSandTableCooperativeBackoffScale = -0.5;
 constexpr double kSandTableCooperativePredictionHorizonS = 3.0;
 constexpr core::TimestampMs kSandTableCooperativeYieldHoldMs = 400;
 constexpr std::uint32_t kSurveyedSandTableRevision = 2;
+constexpr double kSandTableCoverageHalfEastM = 2.42;
+constexpr double kSandTableCoverageHalfNorthM = 1.92;
+constexpr double kSandTableCoverageRowSpacingM = 0.54;
+constexpr double kSandTablePhysicalBaseEastWestM = 5.15;
+constexpr double kSandTablePhysicalBaseNorthSouthM = 4.35;
 
 constexpr std::uint32_t kSouthMainRoadFeatureId = 1;
 constexpr std::uint32_t kEastMainRoadFeatureId = 2;
@@ -49,6 +57,10 @@ constexpr std::uint32_t kInternalEastWestRoadFeatureId = 5;
 constexpr std::uint32_t kInternalNorthSouthRoadFeatureId = 6;
 constexpr std::uint32_t kNorthInternalRoadClosureFeatureId = 7;
 constexpr std::uint32_t kSouthInternalRoadClosureFeatureId = 8;
+// Observer-only simulation ground truth. Patrol nodes do not use this map
+// feature to trigger a fire response; only camera OBJECT_DETECTION class 5
+// may stop the mission.
+constexpr std::uint32_t kSandTableFireIncidentFeatureId = 17;
 
 struct RoadCenterlineSegment
 {
@@ -65,6 +77,22 @@ struct SandTableRoadNetwork
     std::vector<core::Position3D> patrol_waypoints;
 };
 
+struct SandTableInspectionTarget
+{
+    std::uint32_t target_id = 0;
+    std::uint32_t class_id = 0;
+    core::Position3D center;
+    double diameter_m = 0.0;
+    bool fire_candidate = false;
+};
+
+/** Returns all eight photographed oil tanks plus representative trees/buildings. */
+std::vector<SandTableInspectionTarget>
+makeSurveyedSandTableInspectionTargets();
+
+/** Selects one of the late-route fire candidates reproducibly for one run. */
+std::uint32_t selectSurveyedSandTableFireTarget(std::uint64_t incident_seed);
+
 /**
  * Builds the explicit road topology used by the surveyed sand-table map.
  *
@@ -75,19 +103,31 @@ struct SandTableRoadNetwork
 SandTableRoadNetwork makeSurveyedSandTableRoadNetwork(double altitude_m = 0.8);
 
 /**
- * Returns one member's assigned route for the three-aircraft cooperative
- * patrol. The west, south and east approaches intentionally meet at the tank
- * area's central junction so peer-state collision avoidance is observable.
+ * Returns one member's assigned route for three-aircraft whole-table coverage.
+ * East-west, south-north and NE-SW scan families each cross the complete
+ * photographed base. Their opening legs meet at a timed centre rendezvous so
+ * aircraft-to-aircraft avoidance is observable. Ground objects and roads are
+ * inspection content, not flight constraints.
  */
 SandTableRoadNetwork makeSurveyedSandTableCooperativeRoadNetwork(
     std::size_t slot_index,
     double altitude_m = 0.8);
+
+/**
+ * Scales the operator's nominal patrol speed per assignment. The default
+ * profile creates one observable crossing encounter near the centre so the
+ * DDS peer right-of-way behavior is exercised during area coverage.
+ */
+double cooperativePatrolSpeedMps(
+    std::size_t slot_index,
+    double nominal_speed_mps);
 
 struct CooperativePatrolAvoidanceGuidance
 {
     double speed_scale = 1.0;
     core::UavId priority_peer_id = 0;
     bool active = false;
+    bool backing_off = false;
 };
 
 /** Stateful planar CPA right-of-way driven only by received peer UAV_STATE data. */

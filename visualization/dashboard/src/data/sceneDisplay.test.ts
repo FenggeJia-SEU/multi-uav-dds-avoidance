@@ -2,7 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { addEnvironmentMap, AirspaceLegend } from "../components/AirspaceScene";
+import { addEnvironmentMap, addPerceptionObstacles, AirspaceLegend } from "../components/AirspaceScene";
+import { animateSurveyedSandTableIncident } from "../components/surveyedSandTableScene";
 import { SceneLayerControls } from "../components/SceneLayerControls";
 import { addUavMarker, toThree } from "../components/scenePrimitives";
 import { DEFAULT_SCENE_LAYERS, horizontalHeading, type SceneLayers } from "./sceneDisplay";
@@ -15,7 +16,7 @@ function draw(frame = predictionFrame(), layers = DEFAULT_SCENE_LAYERS) {
   addUavMarker(group, frame, 0, 1, [], layers);
   return group;
 }
-const hidden: SceneLayers = { environment: false, trails: false, safety: false, velocity: false, projection: false };
+const hidden: SceneLayers = { environment: false, perception: false, trails: false, safety: false, velocity: false, projection: false };
 
 it("keeps ENU right handed and maps height to Three Y", () => {
   const east = toThree({ east: 1, north: 0, up: 0 });
@@ -94,7 +95,26 @@ it("draws roads, solid obstacles and inspection overlays from the versioned map"
   expect(group.getObjectByName("environment-inspection-outline-3")).toBeDefined();
 });
 
-it("draws three assigned R2 patrol routes through the shared central junction", () => {
+it("draws projected OBJECT_DETECTION results as semantic bounding boxes", () => {
+  const frame = predictionFrame();
+  frame.perception_obstacles = [{ source_id: 1, detection_index: 0, frame_id: 7,
+    capture_timestamp_ms: frame.timestamp_ms, valid_until_ms: frame.timestamp_ms + 500,
+    class_id: 1, confidence: 0.96, center_enu_m: { east: 2, north: 3, up: 0 },
+    radius_m: 0.06 }];
+  const group = new THREE.Group(); addPerceptionObstacles(group, frame);
+  const box = group.getObjectByName("perception-obstacle-1-0") as THREE.LineSegments;
+  expect(box).toBeInstanceOf(THREE.LineSegments);
+  expect(box.geometry).toBeInstanceOf(THREE.EdgesGeometry);
+  expect(box.userData.semanticClassId).toBe(1);
+  expect(group.getObjectByName("perception-footprint-1-0")).toBeUndefined();
+  expect(group.getObjectByName("perception-sightline-1-0")).toBeUndefined();
+  const html = renderToStaticMarkup(createElement(AirspaceLegend, {
+    snapshot: frame, selectedUavId: 1, selectedPair: null, showUncertainty: false,
+  }));
+  expect(html).toContain("视觉识别目标（当前 1 个）");
+});
+
+it("keeps planned coverage routes off the presentation map", () => {
   const frame = predictionFrame();
   const roads = [
     [1, 0, -1.57, 0, 3.65, 0.505], [2, 1.825, 0, Math.PI / 2, 3.14, 0.555],
@@ -108,11 +128,25 @@ it("draws three assigned R2 patrol routes through the shared central junction", 
     timestamp_ms: frame.timestamp_ms, feature_count: roads.length,
     received_feature_count: roads.length, complete: true, features: roads }];
   const group = new THREE.Group(); addEnvironmentMap(group, frame);
-  const routes = [0, 1, 2].map(slot =>
-    group.getObjectByName(`surveyed-road-patrol-route-${slot}`) as THREE.Line);
-  expect(routes.every(Boolean)).toBe(true);
-  expect(routes.every(route => !(route instanceof THREE.LineLoop))).toBe(true);
-  expect(routes.map(route => route.geometry.getAttribute("position").count)).toEqual([5, 7, 5]);
+  for (const slot of [0, 1, 2])
+    expect(group.getObjectByName(`surveyed-road-patrol-route-${slot}`)).toBeUndefined();
+});
+
+it("uses distinct inspection colours and a red fire alarm marker", () => {
+  const frame = predictionFrame();
+  frame.perception_obstacles = [2, 3, 4, 5].map((class_id, index) => ({
+    source_id: 7201, detection_index: index, frame_id: 7,
+    capture_timestamp_ms: frame.timestamp_ms,
+    valid_until_ms: frame.timestamp_ms + 500, class_id, confidence: 0.96,
+    center_enu_m: { east: index, north: 0, up: 0 }, radius_m: 0.06,
+  }));
+  const group = new THREE.Group(); addPerceptionObstacles(group, frame);
+  const materials = frame.perception_obstacles.map(item =>
+    (group.getObjectByName(`perception-obstacle-7201-${item.detection_index}`) as THREE.LineSegments)
+      .material as THREE.LineBasicMaterial);
+  expect(materials.map(material => material.color.getHex())).toEqual([
+    0xf3b85c, 0x58e7a0, 0x48c8ef, 0xff3b30,
+  ]);
 });
 
 it("renders the photographed sand table as industrial scenery instead of four boxes", () => {
@@ -128,6 +162,30 @@ it("renders the photographed sand table as industrial scenery instead of four bo
   expect(twin.getObjectByName("surveyed-hazard-border-n-0")).toBeDefined();
   expect(twin.getObjectByName("internal-road-closure-1.1-0")).toBeDefined();
   expect(twin.getObjectByName("environment-obstacle-9")).toBeUndefined();
+});
+
+it("shows the seeded fire ground truth before an aircraft detects it", () => {
+  const frame = predictionFrame();
+  const map = defaultEnvironmentMaps(frame.timestamp_ms)[0];
+  map.features.push({ feature_id: 17, type: "INSPECTION_REGION",
+    center_enu_m: { east: -0.85, north: -1.95, up: 0 }, heading_rad: 0,
+    length_m: 0.28, width_m: 0.28, height_m: 0.02 });
+  map.feature_count = map.features.length;
+  map.received_feature_count = map.features.length;
+  frame.environment_maps = [map];
+  frame.perception_obstacles = [];
+  const group = new THREE.Group(); addEnvironmentMap(group, frame);
+  const marker = group.getObjectByName("surveyed-fire-incident")!;
+  expect(marker).toBeDefined();
+  expect(marker.getObjectByName("surveyed-fire-ground-truth-box")).toBeDefined();
+  expect(marker.getObjectByName("surveyed-fire-flame")).toBeDefined();
+  expect(marker.getObjectByName("surveyed-fire-glow")).toBeDefined();
+  const smoke = marker.getObjectByName("surveyed-fire-smoke-0")!;
+  animateSurveyedSandTableIncident(group, 0);
+  const initialSmokeHeight = smoke.position.y;
+  animateSurveyedSandTableIncident(group, 900);
+  expect(smoke.position.y).not.toBe(initialSmokeHeight);
+  expect(marker.getObjectByName("surveyed-fire-light")).toBeDefined();
 });
 
 it("uses the measured 18 cm airframe footprint only in surveyed-map mode", () => {
@@ -158,7 +216,7 @@ it("labels projection and inferred direction honestly, including negative relati
   }));
   expect(html).toContain("U=-2.00 m"); expect(html).toContain("非地形或离地高度");
   expect(html).toContain("非实机姿态"); expect(html).toContain("恢复默认图层");
-  expect((html.match(/type="checkbox"/g) ?? []).length).toBe(5);
+  expect((html.match(/type="checkbox"/g) ?? []).length).toBe(6);
 });
 
 it("does not label another aircraft's velocity arrow with the stale selection's colour", () => {

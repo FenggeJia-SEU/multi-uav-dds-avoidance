@@ -6,8 +6,9 @@ import { trajectorySegments } from "../data/sourceSession";
 import type { PairPrediction, PredictionResult, VehiclePrediction } from "../data/trajectoryPrediction";
 import type { FormationMetadata } from "../data/formation";
 import { displayedEnvironmentMap, isSurveyedSandTableMap,
-  SURVEYED_SAND_TABLE_UAV_FOOTPRINT_M } from "../data/environmentMap";
-import { addSurveyedSandTableDigitalTwin } from "./surveyedSandTableScene";
+  surveyedSandTableFireIncident, SURVEYED_SAND_TABLE_UAV_FOOTPRINT_M } from "../data/environmentMap";
+import { addSurveyedSandTableDigitalTwin,
+  animateSurveyedSandTableIncident } from "./surveyedSandTableScene";
 
 import { addUavMarker, toThree, UAV_COLORS } from "./scenePrimitives";
 import { DEFAULT_SCENE_LAYERS, hasDisplayVelocity, type SceneLayers } from "../data/sceneDisplay";
@@ -21,7 +22,7 @@ function uncertaintyPoints(vehicle: VehiclePrediction) {
   return [...indices].map(index => vehicle.points[index]);
 }
 
-type LegendSymbol = "uav" | "trail" | "velocity" | "target" | "cylinder" | "forecast" | "sphere" | "cpa" | "alert" | "reference" | "slot" | "offset" | "projection" | "road" | "obstacle" | "region";
+type LegendSymbol = "uav" | "trail" | "velocity" | "target" | "cylinder" | "forecast" | "sphere" | "cpa" | "alert" | "reference" | "slot" | "offset" | "projection" | "road" | "obstacle" | "region" | "detection";
 
 function LegendItem({ symbol, color, children }: { symbol: LegendSymbol; color: string; children: ReactNode }) {
   return <span className="legend-item"><svg data-symbol={symbol} width="30" height="22" viewBox="0 0 30 22"
@@ -31,6 +32,7 @@ function LegendItem({ symbol, color, children }: { symbol: LegendSymbol; color: 
     {symbol === "road" && <path d="M2 7 H28 V15 H2 Z" fill={color} fillOpacity="0.3" />}
     {symbol === "obstacle" && <><path d="M6 7 L15 2 L24 7 L15 12 Z" /><path d="M6 7 V16 L15 21 L24 16 V7 M15 12 V21" /></>}
     {symbol === "region" && <path d="M3 5 H27 V17 H3 Z" strokeDasharray="4 2" />}
+    {symbol === "detection" && <><circle cx="15" cy="11" r="5" fill={color} fillOpacity="0.3" /><circle cx="15" cy="11" r="9" strokeDasharray="2 2" /><path d="M15 0 V4 M15 18 V22 M4 11 H0 M26 11 H30" /></>}
     {symbol === "trail" && <path d="M2 11 H28" />}
     {symbol === "velocity" && <path d="M2 11 H27 M21 6 L27 11 L21 16" />}
     {symbol === "target" && <ellipse cx="15" cy="11" rx="8" ry="4" strokeWidth="2" />}
@@ -63,12 +65,17 @@ export function AirspaceLegend({ snapshot, prediction, selectedUavId, selectedPa
     && snapshot.uavs.some(u => u.uav_id === a.peer_id));
   const environmentMap = displayedEnvironmentMap(snapshot);
   const surveyedPatrol = isSurveyedSandTableMap(environmentMap);
+  const fireIncident = surveyedSandTableFireIncident(environmentMap);
   return <div className="scene-legend" aria-label="三维场景图例">
     <p className="legend-caption">颜色对应左侧机号{example && <>，机号图形以 <b style={{ color }}>UAV-{example.uav_id}</b> 为例</>}。CPA 红 / 橙分别表示已侵入 / 预计侵入，其余状态用紫色。</p>
     <div className="legend-items">
       <LegendItem symbol="uav" color={color}>机体</LegendItem>
-      {layers.environment && environmentMap && <><LegendItem symbol="road" color="#55747f">道路</LegendItem><LegendItem symbol="obstacle" color="#d7a455">沙盘实体 / 封闭</LegendItem><LegendItem symbol="region" color="#58e7a0">巡检区域</LegendItem>{surveyedPatrol && <LegendItem symbol="trail" color="#f3b85c">道路巡检规划线</LegendItem>}</>}
-      {layers.trails && <LegendItem symbol="trail" color={color}>历史轨迹</LegendItem>}
+      {layers.environment && environmentMap && <><LegendItem symbol="road" color="#55747f">道路</LegendItem><LegendItem symbol="obstacle" color="#d7a455">沙盘地物</LegendItem><LegendItem symbol="region" color="#58e7a0">巡检区域</LegendItem>{fireIncident && <LegendItem symbol="alert" color="#ff3b30">火情位置（待识别）</LegendItem>}</>}
+      {layers.perception && (surveyedPatrol || (snapshot.perception_obstacles?.length ?? 0) > 0) && <LegendItem symbol="detection" color="#ff5fd2">
+        视觉识别目标{(snapshot.perception_obstacles?.length ?? 0) > 0
+          ? `（当前 ${snapshot.perception_obstacles!.length} 个）` : "（扫描中）"}
+      </LegendItem>}
+      {layers.trails && <LegendItem symbol="trail" color={color}>{surveyedPatrol ? "实际巡检轨迹" : "历史轨迹"}</LegendItem>}
       {layers.velocity && velocityExample && <LegendItem symbol="velocity" color={velocityColor}>速度箭头{velocityExample.uav_id !== example?.uav_id && `（UAV-${velocityExample.uav_id}）`}</LegendItem>}
       {layers.projection && snapshot.uavs.length > 0 && <LegendItem symbol="projection" color={color}>参考平面投影</LegendItem>}
       {snapshot.uavs.some(u => u.target_position_enu_m && !snapshot.simulation?.formation?.slots.some(s => s.uav_id === u.uav_id)) && <LegendItem symbol="target" color={color}>目标圆环</LegendItem>}
@@ -236,6 +243,27 @@ export function addEnvironmentMap(group: THREE.Group, snapshot: VisualizationSna
   }
 }
 
+export function addPerceptionObstacles(group: THREE.Group, snapshot: VisualizationSnapshot) {
+  for (const obstacle of snapshot.perception_obstacles ?? []) {
+    const color = obstacle.class_id === 2 ? 0xf3b85c
+      : obstacle.class_id === 3 ? 0x58e7a0
+        : obstacle.class_id === 4 ? 0x48c8ef
+          : obstacle.class_id === 5 ? 0xff3b30 : 0xff5fd2;
+    const height = Math.max(0.12, obstacle.radius_m * 2.0);
+    const width = Math.max(0.14, obstacle.radius_m * 2.4);
+    const marker = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(width, height, width)),
+      new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.98 }),
+    );
+    marker.name = `perception-obstacle-${obstacle.source_id}-${obstacle.detection_index}`;
+    marker.userData.semanticClassId = obstacle.class_id;
+    marker.userData.confidence = obstacle.confidence;
+    marker.position.copy(toThree({ ...obstacle.center_enu_m,
+      up: obstacle.center_enu_m.up + height / 2 }));
+    group.add(marker);
+  }
+}
+
 function fitSnapshot(
   state: SceneState,
   snapshot: VisualizationSnapshot,
@@ -260,6 +288,12 @@ function fitSnapshot(
     points.push(toThree({ ...feature.center_enu_m, east: feature.center_enu_m.east - radius }));
     points.push(toThree({ ...feature.center_enu_m, east: feature.center_enu_m.east + radius,
       up: feature.center_enu_m.up + feature.height_m }));
+  });
+  snapshot.perception_obstacles?.forEach(obstacle => {
+    points.push(toThree({ ...obstacle.center_enu_m,
+      east: obstacle.center_enu_m.east - obstacle.radius_m }));
+    points.push(toThree({ ...obstacle.center_enu_m,
+      east: obstacle.center_enu_m.east + obstacle.radius_m }));
   });
   const surveyed = isSurveyedSandTableMap(environmentMap);
   if (surveyed) {
@@ -373,6 +407,7 @@ export function AirspaceScene({
       sceneState.pulseMaterials.forEach((material) => {
         material.opacity = pulse;
       });
+      animateSurveyedSandTableIncident(sceneState.dataGroup, time);
       renderer.render(scene, camera);
     };
     animate(0);
@@ -399,6 +434,7 @@ export function AirspaceScene({
     state.scene.add(dataGroup);
 
     if (layers.environment) addEnvironmentMap(dataGroup, snapshot);
+    if (layers.perception) addPerceptionObstacles(dataGroup, snapshot);
     snapshot.uavs.forEach((uav, index) => {
       if (layers.trails) addTrajectory(dataGroup, frames, uav.uav_id, UAV_COLORS[index % UAV_COLORS.length]);
       addUavMarker(dataGroup, snapshot, index, selectedUavId, state.pulseMaterials, layers,

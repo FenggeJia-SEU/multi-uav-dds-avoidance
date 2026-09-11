@@ -106,6 +106,18 @@ export interface EnvironmentMapSnapshot {
   features: EnvironmentMapFeatureSnapshot[];
 }
 
+export interface PerceptionObstacleSnapshot {
+  source_id: number;
+  detection_index: number;
+  frame_id: number;
+  capture_timestamp_ms: number;
+  valid_until_ms: number;
+  class_id: number;
+  confidence: number;
+  center_enu_m: EnuVector;
+  radius_m: number;
+}
+
 export interface VisualizationSnapshot {
   schema_version: "1.0";
   timestamp_ms: number;
@@ -115,6 +127,7 @@ export interface VisualizationSnapshot {
   system_status: SystemStatusSnapshot[];
   safety_envelope: SafetyEnvelopeSnapshot;
   environment_maps?: EnvironmentMapSnapshot[];
+  perception_obstacles?: PerceptionObstacleSnapshot[];
   source?: SourceMetadata;
   dds?: DdsDiagnostics;
   simulation?: SimulationMetadata;

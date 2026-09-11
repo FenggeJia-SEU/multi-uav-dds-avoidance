@@ -14,9 +14,11 @@ SPEC.loader.exec_module(LAUNCHER)
 
 class SandTablePatrolLauncherTests(unittest.TestCase):
     def test_builds_one_map_and_three_unique_patrol_processes(self):
-        specs = LAUNCHER.build_child_specs("map.exe", "patrol.exe", 93, 123456)
+        specs = LAUNCHER.build_child_specs("map.exe", "patrol.exe", 93, 123456, 77)
         self.assertEqual(4, len(specs))
         self.assertEqual("environment-map", specs[0].name)
+        self.assertEqual("77", specs[0].command[
+            specs[0].command.index("--incident-seed") + 1])
         self.assertEqual(["uav-7201", "uav-7202", "uav-7203"],
                          [spec.name for spec in specs[1:]])
         for slot, spec in enumerate(specs[1:]):
@@ -28,15 +30,18 @@ class SandTablePatrolLauncherTests(unittest.TestCase):
                              spec.command[spec.command.index("--start-at-ms") + 1])
             self.assertEqual("93",
                              spec.command[spec.command.index("--domain-id") + 1])
+            self.assertIn("--synthetic-perception", spec.command)
+            self.assertEqual("77",
+                             spec.command[spec.command.index("--incident-seed") + 1])
 
     def test_log_marker_and_tail_are_diagnostic(self):
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "uav.log")
             with open(path, "w", encoding="utf-8") as stream:
-                stream.write("one\nmap complete; one-shot route ready\nthree\n")
+                stream.write("one\nmap complete; whole-table coverage route ready\nthree\n")
             self.assertTrue(LAUNCHER.log_contains(
-                path, "map complete; one-shot route ready"))
+                path, "map complete; whole-table coverage route ready"))
             self.assertIn("three", LAUNCHER.tail(path, 1))
 
     def test_extracts_only_online_patrol_identities(self):

@@ -16,6 +16,7 @@
 #include "multi_uav/communication/CommunicationDiagnostics.hpp"
 #include "multi_uav/communication/ZrddsCommunication.hpp"
 #include "multi_uav/environment/SandTableRoadNetwork.hpp"
+#include "multi_uav/perception/PerceptionObstacleFusion.hpp"
 
 namespace
 {
@@ -40,6 +41,8 @@ struct Options
     std::uint32_t slot_index = 0;
     double altitude_m = 0.8;
     double speed_mps = 0.35;
+    std::uint64_t incident_seed = 1;
+    bool synthetic_perception = false;
     std::string stop_file;
 };
 
@@ -77,8 +80,8 @@ double parsePositiveDouble(const std::string& text, const char* option)
 void printUsage()
 {
     std::cout
-        << "Software-only road-patrol simulation for the surveyed sand table.\n"
-        << "It consumes ENVIRONMENT_MAP and publishes UAV_STATE; it never emits flight commands.\n\n"
+        << "Software-only whole-table inspection for the surveyed sand table.\n"
+        << "It publishes UAV_STATE/OBJECT_DETECTION; fire emits mission ABORT, never velocity commands.\n\n"
         << "Options:\n"
         << "  --domain-id <0..230>       DDS domain (default: 93)\n"
         << "  --uav-id <uint32>          simulated UAV identity (default: 7201)\n"
@@ -87,9 +90,11 @@ void printUsage()
         << "  --revision <uint32>        expected surveyed revision (default: 2)\n"
         << "  --duration-ms <0|1000..3600000> runtime; 0 waits for Ctrl+C (default)\n"
         << "  --start-at-ms <unix-ms>     shared future start for synchronized nodes\n"
-        << "  --slot-index <0..2>         cooperative route: west, south, east\n"
+        << "  --slot-index <0..2>         cooperative coverage strip: north, centre, south\n"
         << "  --altitude-m <0.1..10>     display altitude (default: 0.8)\n"
         << "  --speed-mps <0.05..2>      simulated cruise speed (default: 0.35)\n"
+        << "  --incident-seed <uint64>   reproducible random fire location (default: 1)\n"
+        << "  --synthetic-perception     publish oil-tank/tree/building/fire detections\n"
         << "  --stop-file <path>          optional managed graceful-stop marker\n"
         << "  --describe                 print capabilities without starting DDS\n"
         << "  --help                     show this help\n";
@@ -102,14 +107,24 @@ Options parseOptions(int argc, char** argv)
     {
         const std::string argument(argv[index]);
         if (argument == "--help") { printUsage(); std::exit(0); }
+        if (argument == "--synthetic-perception")
+        {
+            options.synthetic_perception = true;
+            continue;
+        }
         if (argument == "--describe")
         {
             std::cout << "{\"protocol\":\"sand-table-road-patrol/1\","
                          "\"transport\":\"ZRDDS\",\"map_revision\":2,"
                          "\"fleet_size\":3,\"one_shot\":true,"
+                         "\"coverage\":\"WHOLE_TABLE_THREE_STRIP\","
                          "\"cooperative_avoidance\":\"DDS_PEER_CPA_PLANAR_PRIORITY\","
+                         "\"recognized_classes\":[\"OIL_TANK\",\"TREE\",\"BUILDING\",\"FIRE\"],"
+                         "\"ground_object_avoidance\":false,"
+                         "\"fire_response\":\"BROADCAST_MISSION_ABORT\","
                          "\"fixed_altitude\":true,"
-                         "\"command_output\":false}\n";
+                         "\"mission_abort_output\":true,"
+                         "\"velocity_command_output\":false}\n";
             std::exit(0);
         }
         if (index + 1 >= argc) throw std::runtime_error("missing value for " + argument);
@@ -175,6 +190,11 @@ Options parseOptions(int argc, char** argv)
         {
             options.start_at_ms = parsed;
         }
+        else if (argument == "--incident-seed")
+        {
+            if (parsed == 0) throw std::runtime_error("--incident-seed must be non-zero");
+            options.incident_seed = parsed;
+        }
         else if (argument == "--slot-index")
         {
             if (parsed > 2) throw std::runtime_error("--slot-index must be in [0, 2]");
@@ -230,6 +250,81 @@ void updatePeerStates(
         else
             ++found;
     }
+}
+
+std::vector<core::ObjectDetection> syntheticInspectionDetections(
+    const core::UavState& observer,
+    const multi_uav::perception::NadirCameraProjectionConfig& camera,
+    const std::vector<environment::SandTableInspectionTarget>& targets,
+    std::uint32_t fire_target_id,
+    std::uint64_t frame_id,
+    core::TimestampMs now)
+{
+    const double height = observer.position.up_m - camera.ground_up_m;
+    const double horizontal_span =
+        2.0 * height * std::tan(camera.horizontal_fov_rad * 0.5);
+    const double vertical_span =
+        2.0 * height * std::tan(camera.vertical_fov_rad * 0.5);
+
+    std::vector<core::ObjectDetection> detections;
+    for (const auto& target : targets)
+    {
+        const double east = target.center.east_m - observer.position.east_m;
+        const double north = target.center.north_m - observer.position.north_m;
+        const double center_x = 0.5 + east / horizontal_span;
+        const double center_y = 0.5 - north / vertical_span;
+        const double width = target.diameter_m / horizontal_span;
+        const double image_height = target.diameter_m / vertical_span;
+        if (center_x - width * 0.5 < 0.0 || center_x + width * 0.5 > 1.0 ||
+            center_y - image_height * 0.5 < 0.0 ||
+            center_y + image_height * 0.5 > 1.0)
+            continue;
+        core::ObjectDetection detection;
+        detection.source_id = observer.uav_id;
+        detection.frame_id = frame_id;
+        detection.capture_timestamp_ms = now;
+        detection.valid_until_ms = now + 600;
+        detection.class_id = target.class_id;
+        detection.confidence = 0.96;
+        detection.center_x_norm = center_x;
+        detection.center_y_norm = center_y;
+        detection.width_norm = width;
+        detection.height_norm = image_height;
+        detection.range_m = std::sqrt(height * height + east * east + north * north);
+        detections.push_back(detection);
+        if (target.target_id == fire_target_id)
+        {
+            detection.class_id = core::kObjectDetectionClassFire;
+            detection.confidence = 0.99;
+            detections.push_back(detection);
+        }
+    }
+    if (detections.empty())
+    {
+        core::ObjectDetection empty;
+        empty.source_id = observer.uav_id;
+        empty.frame_id = frame_id;
+        empty.capture_timestamp_ms = now;
+        empty.valid_until_ms = now + 600;
+        detections.push_back(empty);
+        return detections;
+    }
+    for (std::size_t index = 0; index < detections.size(); ++index)
+    {
+        detections[index].detection_index = static_cast<std::uint32_t>(index);
+        detections[index].detection_count =
+            static_cast<std::uint32_t>(detections.size());
+    }
+    return detections;
+}
+
+const char* inspectionClassName(std::uint32_t class_id)
+{
+    if (class_id == core::kObjectDetectionClassOilTank) return "OIL_TANK";
+    if (class_id == core::kObjectDetectionClassTree) return "TREE";
+    if (class_id == core::kObjectDetectionClassBuilding) return "BUILDING";
+    if (class_id == core::kObjectDetectionClassFire) return "FIRE";
+    return "UNKNOWN";
 }
 
 } // namespace
@@ -288,17 +383,33 @@ int main(int argc, char** argv)
 
         auto network = environment::makeSurveyedSandTableCooperativeRoadNetwork(
             options.slot_index, options.altitude_m);
-        environment::RoadPatrolPlanner planner(network, options.speed_mps, 0.05);
+        const double assigned_speed_mps = environment::cooperativePatrolSpeedMps(
+            options.slot_index, options.speed_mps);
+        environment::RoadPatrolPlanner planner(network, assigned_speed_mps, 0.05);
         environment::CooperativePatrolAvoidance cooperative_avoidance(
             options.slot_index);
+        multi_uav::perception::NadirCameraProjectionConfig camera_config;
+        camera_config.minimum_confidence = 0.7;
+        camera_config.minimum_radius_m = 0.05;
+        camera_config.maximum_radius_m = 0.20;
+        const auto inspection_targets =
+            environment::makeSurveyedSandTableInspectionTargets();
+        const std::uint32_t fire_target_id =
+            environment::selectSurveyedSandTableFireTarget(
+                options.incident_seed);
         core::UavState state;
         state.uav_id = options.uav_id;
         state.position = network.patrol_waypoints.front();
         state.timestamp_ms = communication::diagnosticsWallClockMs();
-        std::cout << "[SAND-TABLE-PATROL] map complete; one-shot route ready"
+        std::cout << "[SAND-TABLE-PATROL] map complete; whole-table coverage route ready"
                   << " waypoints=" << network.patrol_waypoints.size()
-                  << " speed_mps=" << options.speed_mps
+                  << " nominal_speed_mps=" << options.speed_mps
+                  << " assigned_speed_mps=" << assigned_speed_mps
                   << " altitude_m=" << options.altitude_m
+                  << " synthetic_perception="
+                  << (options.synthetic_perception ? 1 : 0)
+                  << " incident_seed=" << options.incident_seed
+                  << " fire_target_id=" << fire_target_id
                   << " start_at_ms=" << options.start_at_ms << std::endl;
 
         while (!stopRequested(options) && options.start_at_ms != 0 &&
@@ -316,6 +427,11 @@ int main(int argc, char** argv)
         std::uint64_t logged_laps = 0;
         bool logged_complete = false;
         bool avoidance_logged = false;
+        bool mission_aborted = false;
+        bool local_fire_detected = false;
+        bool fire_abort_published = false;
+        bool recognized_classes[6] = {false, false, false, false, false, false};
+        std::uint64_t perception_frame_id = 0;
         std::map<core::UavId, core::UavState> peers;
         core::TimestampMs last_position_log_ms = 0;
         bool publish_failed = false;
@@ -330,21 +446,84 @@ int main(int argc, char** argv)
                 std::chrono::duration<double>(began - previous).count()));
             previous = began;
             const auto guidance = planner.update(state.position);
-            state.velocity = guidance.desired_velocity;
+            state.velocity = mission_aborted
+                ? core::Velocity3D() : guidance.desired_velocity;
             const core::TimestampMs now = communication::diagnosticsWallClockMs();
+            state.timestamp_ms = now;
+            if (options.synthetic_perception)
+            {
+                const std::vector<core::ObjectDetection> detections =
+                    syntheticInspectionDetections(
+                        state, camera_config, inspection_targets, fire_target_id,
+                        ++perception_frame_id, now);
+                for (const auto& detection : detections)
+                {
+                    if (!endpoint.publishObjectDetection(detection))
+                        throw std::runtime_error(
+                            "synthetic OBJECT_DETECTION publication failed");
+                    if (core::isInspectionObjectDetectionClass(
+                            detection.class_id) &&
+                        detection.class_id < 6 &&
+                        !recognized_classes[detection.class_id])
+                    {
+                        recognized_classes[detection.class_id] = true;
+                        std::cout << "[SAND-TABLE-PATROL] recognized="
+                                  << inspectionClassName(detection.class_id)
+                                  << " source=" << options.uav_id << std::endl;
+                    }
+                    if (core::isFireObjectDetectionClass(detection.class_id))
+                    {
+                        local_fire_detected = true;
+                        mission_aborted = true;
+                    }
+                }
+            }
+            // Drain the local DDS inbox. A node only treats detections produced
+            // by its own camera as discoveries; peers stop on MISSION_COMMAND.
+            endpoint.takeObjectDetections();
+            core::MissionCommand received_mission;
+            if (endpoint.takeLatestMissionCommand(now, received_mission) &&
+                received_mission.command_type == core::MissionCommandType::ABORT)
+            {
+                if (!mission_aborted)
+                    std::cout << "[FIRE-ALERT] remote fleet abort received"
+                              << std::endl;
+                mission_aborted = true;
+            }
+            if (local_fire_detected && !fire_abort_published)
+            {
+                core::MissionCommand abort;
+                abort.target_uav_id = 0;
+                abort.mission_id = options.incident_seed;
+                abort.sequence_number = now;
+                abort.timestamp_ms = now;
+                abort.valid_until_ms = now + 5000;
+                abort.command_type = core::MissionCommandType::ABORT;
+                if (!endpoint.publishMissionCommand(abort))
+                    throw std::runtime_error("fire MISSION_COMMAND/ABORT publication failed");
+                fire_abort_published = true;
+                state.velocity = core::Velocity3D();
+                std::cout << "[FIRE-ALERT] FIRE detected; broadcast "
+                             "MISSION_COMMAND/ABORT; patrol holding uav="
+                          << options.uav_id << std::endl;
+            }
             updatePeerStates(endpoint, options.uav_id, now, peers);
             std::vector<core::UavState> peer_states;
             peer_states.reserve(peers.size());
             for (const auto& peer : peers) peer_states.push_back(peer.second);
-            const auto avoidance = cooperative_avoidance.update(
-                state, peer_states, now);
-            state.velocity.east_mps *= avoidance.speed_scale;
-            state.velocity.north_mps *= avoidance.speed_scale;
+            environment::CooperativePatrolAvoidanceGuidance avoidance;
+            if (!mission_aborted)
+            {
+                avoidance = cooperative_avoidance.update(
+                    state, peer_states, now);
+                state.velocity.east_mps *= avoidance.speed_scale;
+                state.velocity.north_mps *= avoidance.speed_scale;
+            }
+            else state.velocity = core::Velocity3D();
             state.velocity.up_mps = 0.0;
             state.position.east_m += state.velocity.east_mps * elapsed_s;
             state.position.north_m += state.velocity.north_mps * elapsed_s;
             state.position.up_m = options.altitude_m;
-            state.timestamp_ms = now;
             if (!endpoint.publishState(state))
             {
                 publish_failed = true;
@@ -362,12 +541,16 @@ int main(int argc, char** argv)
                               state.velocity.north_mps)
                           << " altitude_m=" << state.position.up_m
                           << " peer_count=" << peers.size()
-                          << " avoiding=" << (avoidance.active ? 1 : 0) << std::endl;
+                          << " avoiding_uav=" << (avoidance.active ? 1 : 0)
+                          << " ground_object_avoidance=0"
+                          << " fire_abort=" << (mission_aborted ? 1 : 0)
+                          << std::endl;
             }
             if (avoidance.active && !avoidance_logged)
             {
                 avoidance_logged = true;
-                std::cout << "[SAND-TABLE-PATROL] DDS peer conflict; planar right-of-way yield"
+                std::cout << "[SAND-TABLE-PATROL] DDS peer conflict; planar right-of-way "
+                          << (avoidance.backing_off ? "backoff" : "yield")
                           << " priority_uav=" << avoidance.priority_peer_id << std::endl;
             }
             else if (!avoidance.active && avoidance_logged)

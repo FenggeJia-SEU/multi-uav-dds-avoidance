@@ -30,10 +30,11 @@
   airspace view with fleet health, conflict alerts, metrics and local history.
 - A versioned `ENVIRONMENT_MAP` DDS contract publishes the photographed R2
   sand-table model. Three independently launched software patrol nodes wait for
-  a complete map, start and finish 28 cm apart, traverse the outer roads and
-  tank-area cross, then hold at the north-east destination instead of circling.
-  DDS peer CPA assigns deterministic road right-of-way while all three remain
-  at the reviewed patrol altitude, keeping the horizontal coordination visible.
+  a complete map, use distinct starts and destinations, and divide the entire
+  photographed table into north/centre/south camera-coverage strips. Ground
+  scenery is inspected from above rather than treated as a flight obstacle.
+  DDS peer CPA assigns deterministic right-of-way while all three remain at the
+  reviewed patrol altitude, keeping horizontal coordination visible.
   A loopback-only managed patrol gateway assigns all three identities, captures
   per-process logs, and lets the operator start or restart the full patrol from
   the dashboard without exposing domain or executable selection over HTTP. A
@@ -44,6 +45,15 @@
   Complete frames are reassembled atomically per source; the supplied
   executable uses an explicit deterministic synthetic backend so this PR does
   not add a hidden camera, model, OpenCV or ONNX Runtime dependency.
+- A transport-neutral perception-fusion layer now projects complete, fresh
+  `OBJECT_DETECTION` frames from a calibrated nadir camera onto the ENU ground
+  plane. A stable class contract separates flight obstacles from oil tanks,
+  trees, buildings and fire. The managed three-UAV patrol recognizes all three
+  landmark types, selects one reproducible random fire candidate per run, then
+  broadcasts `MISSION_COMMAND/ABORT` and holds the fleet online at zero speed.
+  A separate Ultralytics camera sender, semantic class mapper, validated Windows
+  UDP-to-ZRDDS bridge and real-node fire stop implement the same deployment
+  path; model weights and real-flight validation are intentionally external.
 
 Visualization data gateway and browser-facing contract:
 [`docs/visualization/VisualizationGateway.md`](docs/visualization/VisualizationGateway.md).
@@ -59,6 +69,9 @@ Road topology, software patrol and browser acceptance:
 
 VisionNode extension boundary and `OBJECT_DETECTION` contract:
 [`docs/vision/ObjectDetection.md`](docs/vision/ObjectDetection.md).
+
+Detection-to-ENU projection, avoidance composition and acceptance:
+[`docs/vision/PerceptionObstacleFusion.md`](docs/vision/PerceptionObstacleFusion.md).
 
 Real-UAV state bridge protocol and bring-up notes:
 [`docs/real_uav/RealUavUdpStateBridge.md`](docs/real_uav/RealUavUdpStateBridge.md).

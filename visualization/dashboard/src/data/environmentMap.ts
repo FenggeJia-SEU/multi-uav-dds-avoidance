@@ -2,6 +2,10 @@ import type { EnvironmentMapSnapshot, EnuVector, VisualizationSnapshot } from ".
 
 export const SURVEYED_SAND_TABLE_UAV_FOOTPRINT_M = 0.18;
 export const SURVEYED_SAND_TABLE_COOPERATIVE_SEPARATION_M = 0.25;
+export const SURVEYED_SAND_TABLE_LANE_OFFSET_M = 0.13;
+export const SURVEYED_SAND_TABLE_COVERAGE_HALF_EAST_M = 2.42;
+export const SURVEYED_SAND_TABLE_COVERAGE_HALF_NORTH_M = 1.92;
+export const SURVEYED_SAND_TABLE_FIRE_FEATURE_ID = 17;
 export const SURVEYED_SAND_TABLE_DIMENSIONS = {
   eastWestSpanM: 3.65,
   northSouthSpanM: 3.14,
@@ -16,33 +20,54 @@ export function isSurveyedSandTableMap(map: EnvironmentMapSnapshot | null | unde
   return map?.map_id === 1 && (map?.revision ?? 0) >= 2;
 }
 
+export function surveyedSandTableFireIncident(
+  map: EnvironmentMapSnapshot | null | undefined,
+) {
+  if (!isSurveyedSandTableMap(map)) return undefined;
+  return map?.features.find(feature =>
+    feature.feature_id === SURVEYED_SAND_TABLE_FIRE_FEATURE_ID &&
+    feature.type === "INSPECTION_REGION");
+}
+
 export function surveyedSandTableCooperativePatrolRoutes(up = 0.05): EnuVector[][] {
-  const halfEast = 3.65 / 2;
-  const halfNorth = 3.14 / 2;
-  const approachDistance = (2 * 0.97 + 0.26) / 2 - 0.12;
+  const halfEast = SURVEYED_SAND_TABLE_COVERAGE_HALF_EAST_M;
+  const halfNorth = SURVEYED_SAND_TABLE_COVERAGE_HALF_NORTH_M;
+  const rows = (northValues: number[], westToEast: boolean) => {
+    const result: EnuVector[] = [];
+    northValues.forEach((north) => {
+      result.push({ east: westToEast ? -halfEast : halfEast, north, up });
+      result.push({ east: westToEast ? halfEast : -halfEast, north, up });
+      westToEast = !westToEast;
+    });
+    return result;
+  };
+  const columns = (eastValues: number[], southToNorth: boolean) => {
+    const result: EnuVector[] = [];
+    eastValues.forEach((east) => {
+      result.push({ east, north: southToNorth ? -2.05 : 2.05, up });
+      result.push({ east, north: southToNorth ? 2.05 : -2.05, up });
+      southToNorth = !southToNorth;
+    });
+    return result;
+  };
   return [
+    [{ east: -halfEast, north: 0, up }, { east: halfEast, north: 0, up },
+      ...rows([-0.54, -1.08, -1.62, -1.92, 0.54, 1.08, 1.62, 1.92], false)],
+    [{ east: 0, north: -2.05, up }, { east: 0, north: 2.05, up },
+      ...columns([0.54, 1.08, 1.62, 2.42, -0.54, -1.08, -1.62, -2.42], false)],
     [
-      { east: -approachDistance, north: 0, up },
-      { east: 0, north: 0, up },
-      { east: halfEast, north: 0, up },
       { east: halfEast, north: halfNorth, up },
-      { east: -halfEast, north: halfNorth, up },
-    ],
-    [
-      { east: 0, north: -approachDistance, up },
-      { east: 0, north: 0, up },
-      { east: 0, north: approachDistance, up },
-      { east: 0, north: 0, up },
-      { east: halfEast, north: 0, up },
-      { east: halfEast, north: -halfNorth, up },
       { east: -halfEast, north: -halfNorth, up },
-    ],
-    [
-      { east: approachDistance, north: 0, up },
-      { east: 0, north: 0, up },
-      { east: -halfEast, north: 0, up },
-      { east: -halfEast, north: halfNorth, up },
-      { east: halfEast, north: halfNorth, up },
+      { east: -1.51, north: -1.92, up }, { east: 2.42, north: 1.20, up },
+      { east: 2.42, north: 0.48, up }, { east: -0.61, north: -1.92, up },
+      { east: 0.30, north: -1.92, up }, { east: 2.42, north: -0.24, up },
+      { east: 2.42, north: -0.96, up }, { east: 1.21, north: -1.92, up },
+      { east: 2.42, north: -1.92, up }, { east: 2.42, north: 1.92, up },
+      { east: 1.51, north: 1.92, up }, { east: -2.42, north: -1.20, up },
+      { east: -2.42, north: -0.48, up }, { east: 0.61, north: 1.92, up },
+      { east: -0.30, north: 1.92, up }, { east: -2.42, north: 0.24, up },
+      { east: -2.42, north: 0.96, up }, { east: -1.21, north: 1.92, up },
+      { east: 0, north: 2.20, up },
     ],
   ];
 }

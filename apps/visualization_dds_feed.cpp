@@ -4,12 +4,14 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <thread>
 
 #include "multi_uav/communication/IMonitoringEventSource.hpp"
 #include "multi_uav/communication/ZrddsCommunication.hpp"
+#include "multi_uav/perception/PerceptionObstacleFusion.hpp"
 #include "multi_uav/visualization/VisualizationSnapshot.hpp"
 
 namespace
@@ -216,6 +218,9 @@ int main(int argc, char** argv)
     }
 
     multi_uav::visualization::VisualizationSnapshotStore store;
+    multi_uav::perception::PerceptionObstacleFusion perception_fusion;
+    std::map<multi_uav::core::UavId, multi_uav::core::UavState>
+        observer_states;
     if (options.has_horizontal_safety)
     {
         multi_uav::visualization::SafetyEnvelope envelope;
@@ -228,7 +233,17 @@ int main(int argc, char** argv)
 
     do
     {
-        store.updateStates(communication.takeReceivedStates());
+        const multi_uav::core::TimestampMs now_ms = wallClockNowMs();
+        const std::vector<multi_uav::core::UavState> received_states =
+            communication.takeReceivedStates();
+        for (const auto& state : received_states)
+        {
+            const auto found = observer_states.find(state.uav_id);
+            if (found == observer_states.end() ||
+                state.timestamp_ms > found->second.timestamp_ms)
+                observer_states[state.uav_id] = state;
+        }
+        store.updateStates(received_states);
         store.updateAlerts(event_source->takeObservedCollisionAlerts());
         store.updateCommands(event_source->takeObservedAvoidanceCommands());
         store.updateSystemStatuses(
@@ -236,10 +251,19 @@ int main(int argc, char** argv)
         store.updateEnvironmentMapFeatures(
             communication.takeEnvironmentMapFeatures());
 
+        std::vector<multi_uav::core::UavState> observers;
+        observers.reserve(observer_states.size());
+        for (const auto& observer : observer_states)
+            observers.push_back(observer.second);
+        perception_fusion.ingest(
+            communication.takeObjectDetections(), observers, now_ms);
+        store.setPerceptionObstacles(
+            perception_fusion.activeObstacles(now_ms));
+
         store.setCommunicationDiagnostics(communication.getCommunicationDiagnostics());
 
         std::cout << store.toJson(
-            wallClockNowMs(),
+            now_ms,
             multi_uav::visualization::VisualizationDataMode::LIVE,
             options.stale_after_ms) << std::endl;
 

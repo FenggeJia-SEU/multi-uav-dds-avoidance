@@ -21,10 +21,12 @@ class ChildSpec:
 
 
 def build_child_specs(map_executable: str, patrol_executable: str,
-                      domain_id: int, start_at_ms: int) -> List[ChildSpec]:
+                      domain_id: int, start_at_ms: int,
+                      incident_seed: int = 1) -> List[ChildSpec]:
     specs = [ChildSpec(
         "environment-map",
-        [map_executable, "--domain-id", str(domain_id)],
+        [map_executable, "--domain-id", str(domain_id),
+         "--incident-seed", str(incident_seed)],
         "[ENVIRONMENT-MAP] source=",
     )]
     for slot in range(3):
@@ -35,8 +37,10 @@ def build_child_specs(map_executable: str, patrol_executable: str,
              "--domain-id", str(domain_id),
              "--uav-id", str(uav_id),
              "--slot-index", str(slot),
-             "--start-at-ms", str(start_at_ms)],
-            "map complete; one-shot route ready",
+             "--start-at-ms", str(start_at_ms),
+             "--incident-seed", str(incident_seed),
+             "--synthetic-perception"],
+            "map complete; whole-table coverage route ready",
         ))
     return specs
 
@@ -55,6 +59,8 @@ def parse_args(argv=None):
     parser.add_argument("--gateway-snapshot-url",
                         help="optional live gateway snapshot used to verify 3/3 ONLINE")
     parser.add_argument("--log-dir")
+    parser.add_argument("--incident-seed", type=int,
+                        help="shared reproducible fire seed; default uses current time")
     args = parser.parse_args(argv)
     if not 0 <= args.domain_id <= 230:
         parser.error("--domain-id must be in [0, 230]")
@@ -64,6 +70,8 @@ def parse_args(argv=None):
         parser.error("--launch-stagger-ms must be in [0, 5000]")
     if args.ready_timeout_ms < 1000:
         parser.error("--ready-timeout-ms must be at least 1000")
+    if args.incident_seed is not None and args.incident_seed <= 0:
+        parser.error("--incident-seed must be positive")
     if args.gateway_snapshot_url:
         parsed = urlparse(args.gateway_snapshot_url)
         if (parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost")
@@ -166,12 +174,14 @@ def run(args) -> int:
         "sand-table-patrol-{}".format(stamp)))
     os.makedirs(log_dir, exist_ok=False)
     start_at_ms = int(time.time() * 1000) + args.start_delay_ms
+    incident_seed = args.incident_seed or max(1, int(time.time_ns() & 0x1fffffffffffff))
     specs = build_child_specs(os.path.abspath(args.map_executable),
                               os.path.abspath(args.patrol_executable),
-                              args.domain_id, start_at_ms)
+                              args.domain_id, start_at_ms, incident_seed)
     children = []
     print("[SAND-TABLE-LAUNCHER] logs={}".format(log_dir), flush=True)
     print("[SAND-TABLE-LAUNCHER] shared_start_at_ms={}".format(start_at_ms), flush=True)
+    print("[SAND-TABLE-LAUNCHER] incident_seed={}".format(incident_seed), flush=True)
     try:
         for index, spec in enumerate(specs):
             log_path = os.path.join(log_dir, "{}.log".format(spec.name))

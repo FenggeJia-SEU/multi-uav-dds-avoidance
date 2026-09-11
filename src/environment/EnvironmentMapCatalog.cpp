@@ -143,5 +143,39 @@ std::vector<core::EnvironmentMapFeature> makeDefaultSandTableMap(
     return makeSurveyedSandTableMap(source_id, map_id, revision, timestamp_ms);
 }
 
+std::vector<core::EnvironmentMapFeature> makeSurveyedSandTableMapWithFireIncident(
+    core::UavId source_id,
+    std::uint32_t map_id,
+    std::uint32_t revision,
+    core::TimestampMs timestamp_ms,
+    std::uint64_t incident_seed)
+{
+    std::vector<core::EnvironmentMapFeature> result =
+        makeSurveyedSandTableMap(source_id, map_id, revision, timestamp_ms);
+    const std::uint32_t fire_target_id =
+        selectSurveyedSandTableFireTarget(incident_seed);
+    const std::vector<SandTableInspectionTarget> targets =
+        makeSurveyedSandTableInspectionTargets();
+    for (const auto& target : targets)
+    {
+        if (target.target_id != fire_target_id) continue;
+        result.push_back(feature(source_id, map_id, revision, timestamp_ms,
+            kSandTableFireIncidentFeatureId,
+            core::EnvironmentFeatureType::INSPECTION_REGION,
+            target.center.east_m, target.center.north_m, 0.0,
+            target.diameter_m, target.diameter_m, 0.02));
+        const std::uint32_t feature_count =
+            static_cast<std::uint32_t>(result.size());
+        for (auto& item : result)
+        {
+            item.feature_count = feature_count;
+            if (!core::validEnvironmentMapFeature(item))
+                throw std::logic_error("fire incident map contains an invalid feature");
+        }
+        return result;
+    }
+    throw std::logic_error("selected fire target is missing from the inspection catalog");
+}
+
 } // namespace environment
 } // namespace multi_uav

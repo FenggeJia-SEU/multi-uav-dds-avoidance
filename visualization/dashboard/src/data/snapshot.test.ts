@@ -72,6 +72,17 @@ describe("visualization snapshot contract", () => {
     duplicate.environment_maps![0].features[1].feature_id = 1;
     expect(isVisualizationSnapshot(duplicate)).toBe(false);
   });
+
+  it("accepts fresh projected detections and rejects malformed obstacle geometry", () => {
+    const snapshot = makeDemoSnapshot(0, 1000);
+    snapshot.perception_obstacles = [{ source_id: 1, detection_index: 0,
+      frame_id: 4, capture_timestamp_ms: 1000, valid_until_ms: 1600,
+      class_id: 1, confidence: 0.9,
+      center_enu_m: { east: 1, north: 2, up: 0 }, radius_m: 0.06 }];
+    expect(isVisualizationSnapshot(snapshot)).toBe(true);
+    snapshot.perception_obstacles[0].radius_m = 0;
+    expect(isVisualizationSnapshot(snapshot)).toBe(false);
+  });
 });
 
 describe("dashboard data helpers", () => {

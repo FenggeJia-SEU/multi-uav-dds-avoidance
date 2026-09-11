@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -72,6 +73,72 @@ void setReason(std::string* reason, const std::string& text)
     if (reason) *reason = text;
 }
 
+void appendCoverageRows(
+    SandTableRoadNetwork& network,
+    const std::vector<double>& rows,
+    bool start_from_west,
+    double altitude_m)
+{
+    bool west_to_east = start_from_west;
+    for (const double north : rows)
+    {
+        network.patrol_waypoints.push_back(point(
+            west_to_east ? -kSandTableCoverageHalfEastM :
+                kSandTableCoverageHalfEastM,
+            north, altitude_m));
+        network.patrol_waypoints.push_back(point(
+            west_to_east ? kSandTableCoverageHalfEastM :
+                -kSandTableCoverageHalfEastM,
+            north, altitude_m));
+        west_to_east = !west_to_east;
+    }
+}
+
+void appendCoverageColumns(
+    SandTableRoadNetwork& network,
+    const std::vector<double>& columns,
+    bool start_from_south,
+    double altitude_m)
+{
+    bool south_to_north = start_from_south;
+    for (const double east : columns)
+    {
+        network.patrol_waypoints.push_back(point(
+            east,
+            south_to_north ? -2.05 : 2.05,
+            altitude_m));
+        network.patrol_waypoints.push_back(point(
+            east,
+            south_to_north ? 2.05 : -2.05,
+            altitude_m));
+        south_to_north = !south_to_north;
+    }
+}
+
+void appendDiagonalCoverage(
+    SandTableRoadNetwork& network,
+    double altitude_m)
+{
+    // Parallel NE-SW camera sweeps cover both sides of the centre diagonal.
+    // Boundary connectors keep every waypoint inside the physical table.
+    const core::Position3D waypoints[] = {
+        point(-1.51, -1.92, altitude_m), point(2.42, 1.20, altitude_m),
+        point(2.42, 0.48, altitude_m), point(-0.61, -1.92, altitude_m),
+        point(0.30, -1.92, altitude_m), point(2.42, -0.24, altitude_m),
+        point(2.42, -0.96, altitude_m), point(1.21, -1.92, altitude_m),
+        point(2.42, -1.92, altitude_m), point(2.42, 1.92, altitude_m),
+        point(1.51, 1.92, altitude_m), point(-2.42, -1.20, altitude_m),
+        point(-2.42, -0.48, altitude_m), point(0.61, 1.92, altitude_m),
+        point(-0.30, 1.92, altitude_m), point(-2.42, 0.24, altitude_m),
+        point(-2.42, 0.96, altitude_m), point(-1.21, 1.92, altitude_m),
+        // Leave the scanned strip for a safe terminal hover after the other
+        // two aircraft have continued along the northern boundary.
+        point(0.0, 2.20, altitude_m),
+    };
+    network.patrol_waypoints.insert(network.patrol_waypoints.end(),
+        std::begin(waypoints), std::end(waypoints));
+}
+
 } // namespace
 
 SandTableRoadNetwork makeSurveyedSandTableRoadNetwork(double altitude_m)
@@ -136,40 +203,111 @@ SandTableRoadNetwork makeSurveyedSandTableCooperativeRoadNetwork(
 
     auto result = makeSurveyedSandTableRoadNetwork(altitude_m);
     result.patrol_waypoints.clear();
-    const double half_east = kSandTableEastWestSpanM / 2.0;
-    const double half_north = kSandTableNorthSouthSpanM / 2.0;
-    const double approach_distance =
-        kInternalRoadClosureNorthM - kInternalRoadClosureClearanceM;
     if (slot_index == 0)
     {
-        // West approach -> central crossing -> east and north perimeter.
-        result.patrol_waypoints.push_back(point(-approach_distance, 0.0, altitude_m));
-        result.patrol_waypoints.push_back(point(0.0, 0.0, altitude_m));
-        result.patrol_waypoints.push_back(point(half_east, 0.0, altitude_m));
-        result.patrol_waypoints.push_back(point(half_east, half_north, altitude_m));
-        result.patrol_waypoints.push_back(point(-half_east, half_north, altitude_m));
+        // UAV-7201 scans the complete table east-west. The first full-width
+        // leg crosses the common centre rendezvous.
+        result.patrol_waypoints.push_back(point(
+            -kSandTableCoverageHalfEastM, 0.0, altitude_m));
+        result.patrol_waypoints.push_back(point(
+            kSandTableCoverageHalfEastM, 0.0, altitude_m));
+        appendCoverageRows(result, std::vector<double>{
+            -0.54, -1.08, -1.62, -1.92, 0.54, 1.08, 1.62, 1.92},
+            false, altitude_m);
     }
     else if (slot_index == 1)
     {
-        // South approach inspects the usable internal N-S road, then exits east.
-        result.patrol_waypoints.push_back(point(0.0, -approach_distance, altitude_m));
-        result.patrol_waypoints.push_back(point(0.0, 0.0, altitude_m));
-        result.patrol_waypoints.push_back(point(0.0, approach_distance, altitude_m));
-        result.patrol_waypoints.push_back(point(0.0, 0.0, altitude_m));
-        result.patrol_waypoints.push_back(point(half_east, 0.0, altitude_m));
-        result.patrol_waypoints.push_back(point(half_east, -half_north, altitude_m));
-        result.patrol_waypoints.push_back(point(-half_east, -half_north, altitude_m));
+        // UAV-7202 scans the complete table south-north. Its calibrated speed
+        // makes it reach the centre with UAV-7201 so peer avoidance is visible.
+        result.patrol_waypoints.push_back(point(
+            0.0, -2.05, altitude_m));
+        result.patrol_waypoints.push_back(point(0.0, 2.05, altitude_m));
+        appendCoverageColumns(result, std::vector<double>{
+            0.54, 1.08, 1.62, 2.42, -0.54, -1.08, -1.62, -2.42},
+            false, altitude_m);
     }
     else
     {
-        // East approach -> central crossing -> west and north perimeter.
-        result.patrol_waypoints.push_back(point(approach_distance, 0.0, altitude_m));
-        result.patrol_waypoints.push_back(point(0.0, 0.0, altitude_m));
-        result.patrol_waypoints.push_back(point(-half_east, 0.0, altitude_m));
-        result.patrol_waypoints.push_back(point(-half_east, half_north, altitude_m));
-        result.patrol_waypoints.push_back(point(half_east, half_north, altitude_m));
+        // UAV-7203 performs the third, diagonal scan family. Its opening
+        // NE-SW leg also crosses the centre at the common rendezvous time.
+        result.patrol_waypoints.push_back(point(
+            kSandTableCoverageHalfEastM,
+            kSandTableCoverageHalfNorthM, altitude_m));
+        result.patrol_waypoints.push_back(point(
+            -kSandTableCoverageHalfEastM,
+            -kSandTableCoverageHalfNorthM, altitude_m));
+        appendDiagonalCoverage(result, altitude_m);
     }
     return result;
+}
+
+std::vector<SandTableInspectionTarget>
+makeSurveyedSandTableInspectionTargets()
+{
+    std::vector<SandTableInspectionTarget> result;
+    const auto add = [&result](std::uint32_t id, std::uint32_t class_id,
+        double east, double north, double diameter, bool fire_candidate)
+    {
+        SandTableInspectionTarget target;
+        target.target_id = id;
+        target.class_id = class_id;
+        target.center = point(east, north, 0.0);
+        target.diameter_m = diameter;
+        target.fire_candidate = fire_candidate;
+        result.push_back(target);
+    };
+    // Each photographed vessel is a distinct camera target. The old catalog
+    // placed one target at each pair's midpoint, which made two tanks look like
+    // a single recognition event.
+    add(1, core::kObjectDetectionClassOilTank, -0.915, 0.575, 0.24, false);
+    add(2, core::kObjectDetectionClassOilTank, -0.455, 0.575, 0.24, false);
+    add(3, core::kObjectDetectionClassOilTank, 0.455, 0.575, 0.24, false);
+    add(4, core::kObjectDetectionClassOilTank, 0.915, 0.575, 0.24, false);
+    add(5, core::kObjectDetectionClassOilTank, -0.915, -0.575, 0.24, true);
+    add(6, core::kObjectDetectionClassOilTank, -0.455, -0.575, 0.24, false);
+    add(7, core::kObjectDetectionClassOilTank, 0.455, -0.575, 0.24, false);
+    add(8, core::kObjectDetectionClassOilTank, 0.915, -0.575, 0.24, false);
+    add(9, core::kObjectDetectionClassTree, -1.20, 1.82, 0.14, false);
+    add(10, core::kObjectDetectionClassTree, 0.0, 1.82, 0.14, true);
+    add(11, core::kObjectDetectionClassTree, 1.20, 1.82, 0.14, false);
+    add(12, core::kObjectDetectionClassTree, -2.08, 0.40, 0.14, false);
+    add(13, core::kObjectDetectionClassTree, 2.08, 0.60, 0.14, false);
+    add(14, core::kObjectDetectionClassBuilding, -2.30, -1.15, 0.28, false);
+    add(15, core::kObjectDetectionClassBuilding, -2.30, 0.05, 0.28, false);
+    add(16, core::kObjectDetectionClassBuilding, 2.30, 1.25, 0.28, false);
+    add(17, core::kObjectDetectionClassBuilding, 2.30, -1.00, 0.28, false);
+    add(18, core::kObjectDetectionClassBuilding, -0.85, -1.95, 0.28, true);
+    add(19, core::kObjectDetectionClassBuilding, 0.82, -1.95, 0.28, false);
+    return result;
+}
+
+std::uint32_t selectSurveyedSandTableFireTarget(std::uint64_t incident_seed)
+{
+    std::vector<std::uint32_t> candidates;
+    for (const auto& target : makeSurveyedSandTableInspectionTargets())
+        if (target.fire_candidate) candidates.push_back(target.target_id);
+    if (incident_seed == 0 || candidates.empty())
+        throw std::invalid_argument("fire incident seed must be non-zero");
+    return candidates[static_cast<std::size_t>(incident_seed % candidates.size())];
+}
+
+double cooperativePatrolSpeedMps(
+    std::size_t slot_index,
+    double nominal_speed_mps)
+{
+    if (slot_index >= kSandTableCooperativeFleetSize ||
+        !std::isfinite(nominal_speed_mps) || nominal_speed_mps <= 0.0)
+        throw std::invalid_argument("invalid cooperative patrol speed profile");
+    // All opening legs reach the centre rendezvous together. This turns peer
+    // avoidance into a deterministic part of every inspection run.
+    const double scale = slot_index == 1
+        ? 2.05 / kSandTableCoverageHalfEastM
+        : slot_index == 2
+            ? std::hypot(kSandTableCoverageHalfEastM,
+                kSandTableCoverageHalfNorthM) /
+                kSandTableCoverageHalfEastM
+            : 1.0;
+    return std::min(2.0, nominal_speed_mps * scale);
 }
 
 CooperativePatrolAvoidance::CooperativePatrolAvoidance(std::size_t slot_index)
@@ -184,6 +322,7 @@ CooperativePatrolAvoidanceGuidance CooperativePatrolAvoidance::update(
     core::TimestampMs now)
 {
     core::UavId priority_peer_id = 0;
+    bool backing_off = false;
     for (const auto& peer : peers)
     {
         // A lower UAV identity owns right-of-way. Every process therefore
@@ -192,6 +331,7 @@ CooperativePatrolAvoidanceGuidance CooperativePatrolAvoidance::update(
         if (peer.uav_id >= self.uav_id) continue;
         const double relative_east = self.position.east_m - peer.position.east_m;
         const double relative_north = self.position.north_m - peer.position.north_m;
+        const double current_distance = std::hypot(relative_east, relative_north);
         const double velocity_east = self.velocity.east_mps - peer.velocity.east_mps;
         const double velocity_north = self.velocity.north_mps - peer.velocity.north_mps;
         const double speed_squared = velocity_east * velocity_east +
@@ -210,6 +350,12 @@ CooperativePatrolAvoidanceGuidance CooperativePatrolAvoidance::update(
                 kSandTableCooperativeHorizontalConflictM)
         {
             priority_peer_id = peer.uav_id;
+            // A yielding aircraft must not remain stationary while the
+            // right-of-way aircraft continues towards it. Begin the slow
+            // reverse one conflict radius before the hard boundary; waiting
+            // until the boundary itself is too late at a three-way crossing.
+            backing_off = current_distance <=
+                2.0 * kSandTableCooperativeHorizontalConflictM;
             break;
         }
     }
@@ -225,7 +371,9 @@ CooperativePatrolAvoidanceGuidance CooperativePatrolAvoidance::update(
 
     CooperativePatrolAvoidanceGuidance result;
     result.active = now < active_until_;
-    result.speed_scale = result.active ? 0.0 : 1.0;
+    result.backing_off = result.active && backing_off;
+    result.speed_scale = result.backing_off
+        ? kSandTableCooperativeBackoffScale : result.active ? 0.0 : 1.0;
     result.priority_peer_id = priority_peer_id_;
     return result;
 }

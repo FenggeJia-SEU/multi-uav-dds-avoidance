@@ -77,6 +77,15 @@ add_library(multi_uav_vision STATIC
 target_include_directories(multi_uav_vision PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
+# Transport-neutral camera projection and dynamic ground-obstacle constraint.
+# The module consumes core business types only; it has no DDS, model-runtime,
+# map, simulator or flight-controller dependency.
+add_library(multi_uav_perception STATIC
+    src/perception/PerceptionObstacleFusion.cpp
+    src/perception/PerceptionObstacleAvoidance.cpp)
+target_include_directories(multi_uav_perception PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
 # Pure avoidance algorithm library. It has no DDS/ZRDDS dependency.
 add_library(
     multi_uav_avoidance
@@ -171,6 +180,7 @@ target_link_libraries(
     PUBLIC
     multi_uav_avoidance
     multi_uav_detection
+    multi_uav_perception
     multi_uav_safety
 )
 
@@ -251,6 +261,7 @@ add_library(
     multi_uav_real_platform
     STATIC
     src/platform/RealUavUdpStateIngress.cpp
+    src/platform/RealUavUdpObjectDetectionIngress.cpp
     src/platform/RealUavUdpCommandEgress.cpp
     src/platform/RealUavUdpCommandIngress.cpp
     src/platform/RealUavCommandForwarder.cpp
@@ -598,6 +609,7 @@ if(ENABLE_ZRDDS)
         visualization_dds_feed
         PRIVATE
         multi_uav_visualization
+        multi_uav_perception
         debug
         "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
         optimized
@@ -653,9 +665,16 @@ if(ENABLE_ZRDDS)
     target_link_libraries(environment_map_publisher PRIVATE multi_uav_environment)
     add_visualization_dds_tool(sand_table_patrol_simulation
         apps/sand_table_patrol_simulation.cpp)
-    target_link_libraries(sand_table_patrol_simulation PRIVATE multi_uav_environment)
+    target_link_libraries(sand_table_patrol_simulation PRIVATE
+        multi_uav_environment multi_uav_perception)
     add_visualization_dds_tool(vision_node apps/vision_node.cpp)
     target_link_libraries(vision_node PRIVATE multi_uav_vision)
+    if(WIN32)
+        add_visualization_dds_tool(real_uav_yolo_zrdds_bridge
+            apps/real_uav_yolo_zrdds_bridge.cpp)
+        target_link_libraries(real_uav_yolo_zrdds_bridge PRIVATE
+            multi_uav_real_platform ws2_32)
+    endif()
 
     # Read-only real UAV UDP state ingress. One process represents one UAV and
     # republishes only validated state through the existing ZRDDS adapter.
@@ -999,10 +1018,17 @@ if(BUILD_TESTING)
         Threads::Threads)
     add_test(NAME object_detection_communication_mock_tests
         COMMAND object_detection_communication_mock_tests)
+    add_executable(perception_obstacle_fusion_tests
+        tests/PerceptionObstacleFusionTests.cpp
+        src/communication/MockCommunication.cpp)
+    target_link_libraries(perception_obstacle_fusion_tests PRIVATE
+        multi_uav_perception Threads::Threads)
+    add_test(NAME perception_obstacle_fusion_tests
+        COMMAND perception_obstacle_fusion_tests)
     add_executable(sand_table_road_patrol_tests
         tests/SandTableRoadPatrolTests.cpp)
     target_link_libraries(sand_table_road_patrol_tests PRIVATE
-        multi_uav_environment)
+        multi_uav_environment multi_uav_perception)
     add_test(NAME sand_table_road_patrol_tests
         COMMAND sand_table_road_patrol_tests)
     if(ENABLE_ZRDDS)
@@ -1010,6 +1036,12 @@ if(BUILD_TESTING)
             COMMAND sand_table_patrol_simulation --describe)
         set_tests_properties(sand_table_patrol_simulation_describe PROPERTIES
             WORKING_DIRECTORY "$<TARGET_FILE_DIR:sand_table_patrol_simulation>")
+        if(WIN32)
+            add_test(NAME real_uav_yolo_zrdds_bridge_help
+                COMMAND real_uav_yolo_zrdds_bridge --help)
+            set_tests_properties(real_uav_yolo_zrdds_bridge_help PROPERTIES
+                WORKING_DIRECTORY "$<TARGET_FILE_DIR:real_uav_yolo_zrdds_bridge>")
+        endif()
         add_visualization_dds_tool(formation_communication_zrdds_integration_tests
             tests/FormationCommunicationTests.cpp)
         target_compile_definitions(formation_communication_zrdds_integration_tests PRIVATE FORMATION_USE_ZRDDS)
@@ -1341,6 +1373,20 @@ if(BUILD_TESTING)
     add_test(
         NAME real_uav_udp_state_ingress_tests
         COMMAND real_uav_udp_state_ingress_tests
+    )
+
+    add_executable(
+        real_uav_udp_object_detection_ingress_tests
+        tests/RealUavUdpObjectDetectionIngressTests.cpp
+        src/communication/MockCommunication.cpp
+    )
+    target_link_libraries(
+        real_uav_udp_object_detection_ingress_tests
+        PRIVATE multi_uav_real_platform Threads::Threads
+    )
+    add_test(
+        NAME real_uav_udp_object_detection_ingress_tests
+        COMMAND real_uav_udp_object_detection_ingress_tests
     )
 
     add_executable(

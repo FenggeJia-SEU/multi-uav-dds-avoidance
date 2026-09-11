@@ -44,6 +44,13 @@ namespace multi_uav
 				throw std::invalid_argument(
 					"maximum state age must be positive");
 			}
+			if (config.fire_mission_id == 0 ||
+				config.fire_command_lifetime_ms == 0 ||
+				config.fire_command_lifetime_ms > core::kMaxObjectDetectionLifetimeMs)
+			{
+				throw std::invalid_argument(
+					"fire mission ID and command lifetime must be valid");
+			}
 			if (!safety::isValidRealUavSafetyProfile(config.safety_profile))
 			{
 				throw std::invalid_argument(
@@ -51,7 +58,9 @@ namespace multi_uav
 			}
 			if (!finitePositive(config.cpa_lookahead_time_s) ||
 				!finitePositive(config.maximum_planning_distance_m) ||
-				!finitePositive(config.max_horizontal_speed_mps))
+				!finitePositive(config.max_horizontal_speed_mps) ||
+				!finitePositive(config.perception_clearance_m) ||
+				!finitePositive(config.perception_prediction_horizon_s))
 			{
 				throw std::invalid_argument(
 					"real-UAV distances, time and speed must be finite and positive");
@@ -61,6 +70,12 @@ namespace multi_uav
 			{
 				throw std::invalid_argument(
 					"maximum planning distance must not be below the minimum");
+			}
+			if (config.perception_clearance_m <
+				config.safety_profile.minimum_center_separation_m)
+			{
+				throw std::invalid_argument(
+					"real-UAV perception clearance must respect the safety floor");
 			}
 			return config;
 		}
@@ -94,6 +109,17 @@ namespace multi_uav
 			return result;
 		}
 
+		perception::PerceptionObstacleAvoidanceConfig
+		RealUavAvoidanceNode::makePerceptionAvoidanceConfig(
+			const RealUavAvoidanceNodeConfig& config)
+		{
+			perception::PerceptionObstacleAvoidanceConfig result;
+			result.clearance_m = config.perception_clearance_m;
+			result.prediction_horizon_s =
+				config.perception_prediction_horizon_s;
+			return result;
+		}
+
 		RealUavAvoidanceNode::RealUavAvoidanceNode(
 			const RealUavAvoidanceNodeConfig& config,
 			communication::ICommunication& communication,
@@ -107,9 +133,16 @@ namespace multi_uav
 			  detection_service_(makeDetectionConfig(config_)),
 			  planner_(makePlannerConfig(config_)),
 			  avoidance_service_(planner_),
+			  perception_fusion_(config_.camera_projection),
+			  perception_avoidance_(makePerceptionAvoidanceConfig(config_)),
 			  state_deadline_degraded_(false),
 			  state_liveliness_lost_(false),
 			  state_liveliness_recovery_pending_(false)
+			  , fire_alarm_latched_(false)
+			  , fire_abort_published_(false)
+			  , fire_source_id_(0)
+			  , fire_detection_index_(0)
+			  , mission_sequence_(0)
 		{
 		}
 
@@ -170,8 +203,94 @@ namespace multi_uav
 			result.detection = detection_service_.detectAll(
 				state_cache_, config_.target_uav_id, now_ms);
 
+			core::MissionCommand received_mission;
+			if (communication_.takeLatestMissionCommand(
+					now_ms, received_mission) &&
+				received_mission.command_type == core::MissionCommandType::ABORT)
+			{
+				fire_alarm_latched_ = true;
+			}
+
+			const std::vector<core::ObjectDetection> received_detections =
+				communication_.takeObjectDetections();
+			for (const core::ObjectDetection& detection : received_detections)
+			{
+				if (!core::freshObjectDetection(detection, now_ms) ||
+					core::isEmptyObjectDetectionFrame(detection))
+					continue;
+				if (core::isInspectionObjectDetectionClass(detection.class_id))
+					++result.recognized_landmark_count;
+				else if (core::isFireObjectDetectionClass(detection.class_id) &&
+					detection.source_id == config_.target_uav_id)
+				{
+					fire_alarm_latched_ = true;
+					fire_source_id_ = detection.source_id;
+					fire_detection_index_ = detection.detection_index;
+				}
+			}
+			if (fire_alarm_latched_ && fire_source_id_ != 0 &&
+				!fire_abort_published_)
+			{
+				core::MissionCommand abort;
+				abort.target_uav_id = 0;
+				abort.mission_id = config_.fire_mission_id;
+				mission_sequence_ = std::max(
+					mission_sequence_ + 1, static_cast<std::uint64_t>(now_ms));
+				abort.sequence_number = mission_sequence_;
+				abort.timestamp_ms = now_ms;
+				abort.valid_until_ms = now_ms +
+					config_.fire_command_lifetime_ms;
+				abort.command_type = core::MissionCommandType::ABORT;
+				fire_abort_published_ =
+					communication_.publishMissionCommand(abort);
+			}
+			result.fire_alarm_active = fire_alarm_latched_;
+			result.fire_abort_published = fire_abort_published_;
+			result.fire_source_id = fire_source_id_;
+			result.fire_detection_index = fire_detection_index_;
+
 			if (!result.detection.has_aligned_self_state)
 			{
+				return result;
+			}
+
+			std::vector<core::UavState> observer_states;
+			observer_states.push_back(result.detection.aligned_self_state);
+			for (const detection::PeerConflictEvaluation& evaluation :
+				result.detection.peer_evaluations)
+			{
+				observer_states.push_back(evaluation.aligned_peer_state);
+			}
+			if (config_.enable_perception_avoidance)
+			{
+				result.perception_updates = perception_fusion_.ingest(
+					received_detections, observer_states, now_ms);
+				const std::vector<perception::PerceptionObstacle> projected =
+					perception_fusion_.activeObstacles(now_ms);
+				std::vector<perception::PerceptionObstacle> obstacles;
+				for (const perception::PerceptionObstacle& obstacle : projected)
+					if (core::isAvoidanceObjectDetectionClass(obstacle.class_id))
+						obstacles.push_back(obstacle);
+				result.perception_obstacle_count = obstacles.size();
+				result.perception_avoidance = perception_avoidance_.adjust(
+					result.detection.aligned_self_state,
+					result.detection.aligned_self_state.velocity,
+					obstacles, now_ms);
+			}
+			else
+			{
+				result.perception_avoidance.desired_velocity =
+					result.detection.aligned_self_state.velocity;
+			}
+
+			if (fire_alarm_latched_)
+			{
+				result.command.uav_id = config_.target_uav_id;
+				result.command.timestamp_ms = now_ms;
+				result.command.active = true;
+				result.command_published =
+					communication_.publishAvoidanceCommand(result.command);
+				result.conservative_stop_published = result.command_published;
 				return result;
 			}
 
@@ -225,9 +344,11 @@ namespace multi_uav
 
 			result.command = avoidance_service_.plan(
 				result.detection.aligned_self_state,
-				result.detection.aligned_self_state.velocity,
+				result.perception_avoidance.desired_velocity,
 				neighbors,
 				now_ms);
+			result.command.active = result.command.active ||
+				result.perception_avoidance.active;
 			result.planning_succeeded = true;
 			result.command_published =
 				communication_.publishAvoidanceCommand(result.command);

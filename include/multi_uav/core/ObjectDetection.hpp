@@ -15,6 +15,33 @@ constexpr std::uint32_t kMaxObjectDetectionsPerFrame = 128;
 constexpr std::size_t kMaxObjectDetectionSources = 64;
 constexpr TimestampMs kMaxObjectDetectionLifetimeMs = 5000;
 
+// Stable cross-platform semantic IDs used by the sand-table detector, the
+// Windows DDS bridge and the dashboard. Class 1 remains the only class that
+// represents a flight-level obstacle. Surveyed ground objects are inspected
+// from above and therefore do not enter horizontal avoidance.
+constexpr std::uint32_t kObjectDetectionClassObstacle = 1;
+constexpr std::uint32_t kObjectDetectionClassOilTank = 2;
+constexpr std::uint32_t kObjectDetectionClassTree = 3;
+constexpr std::uint32_t kObjectDetectionClassBuilding = 4;
+constexpr std::uint32_t kObjectDetectionClassFire = 5;
+
+inline bool isAvoidanceObjectDetectionClass(std::uint32_t class_id)
+{
+    return class_id == kObjectDetectionClassObstacle;
+}
+
+inline bool isInspectionObjectDetectionClass(std::uint32_t class_id)
+{
+    return class_id == kObjectDetectionClassOilTank ||
+        class_id == kObjectDetectionClassTree ||
+        class_id == kObjectDetectionClassBuilding;
+}
+
+inline bool isFireObjectDetectionClass(std::uint32_t class_id)
+{
+    return class_id == kObjectDetectionClassFire;
+}
+
 /**
  * One image-plane detection in a camera frame.
  *

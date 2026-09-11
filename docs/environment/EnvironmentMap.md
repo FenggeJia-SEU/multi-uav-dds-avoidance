@@ -36,4 +36,4 @@ QoS 保持 `RELIABLE + VOLATILE + KEEP_LAST(1)`，无限 Lifespan，不注册 De
 
 `environment_map_publisher` 发布 R2；`visualization_dds_feed` 聚合同一 revision；网关只读透传；前端把道路、障碍物和巡检区域显示为独立图层。旧快照仍可不包含 `environment_maps`。
 
-地图尚未进入地面障碍物避障器；这一能力属于后续“目标识别接入避障”与最终复杂任务集成 PR。当前软件巡检只发布模拟 `UAV_STATE`，不发布 `AVOIDANCE_COMMAND`、实机 UDP 或飞控指令。普通多机避障与编队避障场景不自动附带沙盘；只有道路巡检数据流携带 R2 地图。
+`ENVIRONMENT_MAP` 的静态几何承担数字孪生显示与地图身份校验，不直接伪装成传感器量测。托管巡检运行可额外携带保留 ID 17 的火点场景真值，使答辩画面从任务开始就显示随机火点；飞行节点明确忽略该真值，仍只在收到相机 `OBJECT_DETECTION class 5` 后停航。全域巡检在地物上方做面覆盖，油罐、树木和楼房通过独立 `OBJECT_DETECTION` 链识别但不作为飞行障碍；只有无人机之间执行 CPA 避障。普通多机避障与编队避障场景不自动附带沙盘；只有沙盘全域巡检数据流携带 R2 地图。
