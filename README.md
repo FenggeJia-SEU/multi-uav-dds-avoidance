@@ -32,8 +32,16 @@
   estimates velocity and acceleration trends, and projects a 7 s time-indexed
   path with fit evidence. The existing read-only DDS feed carries this optional
   result to the dashboard; legacy demo, CSV and old recordings retain their
-  browser constant-velocity fallback. This stage observes only and does not
-  change any avoidance command.
+  browser constant-velocity fallback. That feed remains observation-only and
+  never publishes an avoidance command.
+- An opt-in prediction-assistance layer now reuses that bounded history model
+  to detect future convergence and compare early horizontal preferences. Every
+  selected command is re-solved by the existing ORCA safety constraints;
+  insufficient or unusable history returns the baseline command unchanged.
+  The deterministic DDS experiment exposes a traditional ORCA versus
+  prediction-assisted ORCA comparison. Real-UAV composition wraps the existing
+  Delay-aware ORCA only when explicitly enabled and remains off by default;
+  this software result is not a flight-safety certification.
 - A versioned `ENVIRONMENT_MAP` DDS contract publishes the photographed R2
   sand-table model. Three independently launched software patrol nodes wait for
   a complete map, use distinct starts and destinations, and divide the entire
@@ -81,6 +89,9 @@ Detection-to-ENU projection, avoidance composition and acceptance:
 
 C++ motion-history world model, snapshot contract and acceptance:
 [`docs/prediction/TrajectoryWorldModel.md`](docs/prediction/TrajectoryWorldModel.md).
+
+Prediction-assisted ORCA composition, evidence and real-UAV safety boundary:
+[`docs/prediction/PredictionAssistedAvoidance.md`](docs/prediction/PredictionAssistedAvoidance.md).
 
 Real-UAV state bridge protocol and bring-up notes:
 [`docs/real_uav/RealUavUdpStateBridge.md`](docs/real_uav/RealUavUdpStateBridge.md).

@@ -29,14 +29,14 @@ std::uint64_t number(const std::string& text) {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string(argv[1]) == "--describe") {
-            std::cout << "{\"protocol\":\"algorithm-simulation/1\",\"transport\":\"ZRDDS\",\"domains\":[84,85],\"formation_version\":2,\"fault_version\":1}\n";
+            std::cout << "{\"protocol\":\"algorithm-simulation/1\",\"transport\":\"ZRDDS\",\"domains\":[84,85],\"formation_version\":2,\"fault_version\":1,\"prediction_assistance_version\":1}\n";
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--help") {
             std::cout << "C++ algorithm simulation. One DDS Participant per process.\n"
                 << "--role controller|uav --uav-id 64001|64002|64003|64004\n"
                 << "--scenario head-on|crossing|overtaking|convergence|formation-switch|formation-recovery\n"
-                << "--planner none|apf|vo|rvo|orca|delay-aware-orca\n"
+                << "--planner none|apf|vo|rvo|orca|delay-aware-orca|prediction-assisted-orca\n"
                 << "--fault none|state-delay|state-loss|state-outage (UAV 64002, 4..7 s)\n"
                 << "--domain-id 84|85 (84 demonstration; 85 test)\n"
                 << "--duration-ms 1000..120000 (default 60000)\n"

@@ -52,6 +52,42 @@ class SimulationControlTests(unittest.TestCase):
         for key, value in (("planner", "none"), ("config_id", "tuned"), ("vehicles", []), ("duration_ms", 120000)):
             item = metadata(); item[key] = value
             with self.assertRaises(ValueError): sim.validate_metadata(item, "head-on", "orca")
+
+    def test_prediction_assistance_requires_cpp_evidence_and_capability(self):
+        item = metadata()
+        item["planner"] = "prediction-assisted-orca"
+        item["prediction_assistance"] = {
+            "version": 1, "source": "CPP_TRAJECTORY_WORLD_MODEL",
+            "baseline_planner": "ORCA", "model_ready_plans": 40,
+            "evaluated_peer_tracks": 40, "predicted_conflict_plans": 16,
+            "interventions": 8, "first_intervention_ms": 300,
+            "maximum_lead_time_ms": 3750,
+        }
+        sim.validate_metadata(item, "head-on", "prediction-assisted-orca")
+        baseline = metadata(); baseline["prediction_assistance"] = item["prediction_assistance"]
+        with self.assertRaises(ValueError): sim.validate_metadata(baseline, "head-on", "orca")
+        for key, value in (("source", "BROWSER"), ("interventions", -1),
+                           ("first_intervention_ms", None)):
+            corrupt = copy.deepcopy(item); corrupt["prediction_assistance"][key] = value
+            with self.assertRaises(ValueError):
+                sim.validate_metadata(corrupt, "head-on", "prediction-assisted-orca")
+
+        with mock.patch.object(self.source, "_end_run") as stop:
+            with self.assertRaisesRegex(ValueError, "prediction-assistance"):
+                self.source.command({"action":"start", "scenario":"head-on",
+                                     "planner":"prediction-assisted-orca"})
+            stop.assert_not_called()
+        self.source.prediction_supported = True
+        with mock.patch.object(self.source, "_spawn") as spawn:
+            self.source.command({"action":"start", "scenario":"head-on",
+                                 "planner":"prediction-assisted-orca"})
+            self.assertEqual(4, spawn.call_count)
+            self.assertEqual(1, self.source.status()["prediction_assistance_version"])
+        self.source.formation_supported = True
+        with mock.patch.object(self.source, "_end_run"):
+            with self.assertRaisesRegex(ValueError, "restricted"):
+                self.source.command({"action":"start", "scenario":"formation-switch",
+                                     "planner":"prediction-assisted-orca"})
         for key, value in (("minimum_separation_m", float("nan")), ("collision_pairs", True), ("state_samples", 1.5)):
             item = metadata(); item["metrics"][key] = value
             with self.assertRaises(ValueError): sim.validate_metadata(item, "head-on", "orca")

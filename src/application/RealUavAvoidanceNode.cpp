@@ -120,6 +120,25 @@ namespace multi_uav
 			return result;
 		}
 
+		avoidance::PredictionAssistedAvoidanceConfig
+		RealUavAvoidanceNode::makePredictionAssistanceConfig(
+			const RealUavAvoidanceNodeConfig& config)
+		{
+			avoidance::PredictionAssistedAvoidanceConfig result;
+			result.world_model.stale_after_ms = config.max_state_age_ms;
+			result.trigger_horizontal_separation_m = std::max(
+				config.safety_profile.horizontal_alert_threshold_m,
+				config.safety_profile.minimum_center_separation_m + 0.5);
+			result.trigger_vertical_separation_m =
+				config.safety_profile.vertical_alert_threshold_m;
+			// Assistance changes only the preferred horizontal direction. The
+			// wrapped Delay-aware ORCA still applies the reviewed real-flight
+			// distance floor, communication inflation and speed limit.
+			result.lateral_bias_mps = std::min(
+				1.0, config.max_horizontal_speed_mps * 0.25);
+			return result;
+		}
+
 		RealUavAvoidanceNode::RealUavAvoidanceNode(
 			const RealUavAvoidanceNodeConfig& config,
 			communication::ICommunication& communication,
@@ -132,7 +151,11 @@ namespace multi_uav
 				  communication_, state_cache_, monitoring_collector_),
 			  detection_service_(makeDetectionConfig(config_)),
 			  planner_(makePlannerConfig(config_)),
-			  avoidance_service_(planner_),
+			  prediction_planner_(
+				  planner_, makePredictionAssistanceConfig(config_)),
+			  avoidance_service_(config_.enable_trajectory_prediction
+				  ? static_cast<avoidance::IAvoidancePlanner&>(prediction_planner_)
+				  : static_cast<avoidance::IAvoidancePlanner&>(planner_)),
 			  perception_fusion_(config_.camera_projection),
 			  perception_avoidance_(makePerceptionAvoidanceConfig(config_)),
 			  state_deadline_degraded_(false),
@@ -347,6 +370,18 @@ namespace multi_uav
 				result.perception_avoidance.desired_velocity,
 				neighbors,
 				now_ms);
+			if (config_.enable_trajectory_prediction)
+			{
+				const avoidance::PredictionAssistedAvoidanceReport& prediction =
+					prediction_planner_.lastReport();
+				result.trajectory_prediction_ready = prediction.model_ready;
+				result.trajectory_prediction_intervention =
+					prediction.intervention;
+				result.trajectory_predicted_conflicts =
+					prediction.predicted_conflicts;
+				result.trajectory_prediction_lead_ms =
+					prediction.earliest_conflict_offset_ms;
+			}
 			result.command.active = result.command.active ||
 				result.perception_avoidance.active;
 			result.planning_succeeded = true;

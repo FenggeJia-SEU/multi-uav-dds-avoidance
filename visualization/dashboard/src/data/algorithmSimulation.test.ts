@@ -27,6 +27,17 @@ describe("native algorithm experiment contract", () => {
     const corrupt = metadata(); corrupt.metrics.minimum_separation_m = NaN; expect(isSimulationMetadata(corrupt)).toBe(false);
     corrupt.metrics.minimum_separation_m = null; corrupt.metrics.collision_pairs = 0.5; expect(isSimulationMetadata(corrupt)).toBe(false);
   });
+  it("validates prediction-assistance provenance and bounded evidence", () => {
+    const predictive = { ...metadata(), planner: "prediction-assisted-orca", prediction_assistance: {
+      version: 1, source: "CPP_TRAJECTORY_WORLD_MODEL", baseline_planner: "ORCA",
+      model_ready_plans: 40, evaluated_peer_tracks: 40, predicted_conflict_plans: 16,
+      interventions: 8, first_intervention_ms: 300, maximum_lead_time_ms: 3750,
+    } } as SimulationMetadata;
+    expect(isSimulationMetadata(predictive)).toBe(true);
+    expect(isSimulationMetadata({ ...metadata(), prediction_assistance: predictive.prediction_assistance })).toBe(false);
+    expect(isSimulationMetadata({ ...predictive, prediction_assistance: { ...predictive.prediction_assistance!, source: "BROWSER" } })).toBe(false);
+    expect(isSimulationMetadata({ ...predictive, prediction_assistance: { ...predictive.prediction_assistance!, interventions: 0 } })).toBe(false);
+  });
   it("rejects experiment metadata masquerading as real telemetry or demo", () => {
     expect(isVisualizationSnapshot(frame())).toBe(true);
     const real = frame(); real.source!.kind = "REAL"; expect(isVisualizationSnapshot(real)).toBe(false);

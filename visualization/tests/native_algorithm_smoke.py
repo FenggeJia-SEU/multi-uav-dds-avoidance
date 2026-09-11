@@ -1,7 +1,7 @@
 """Windows/ZRDDS integration gate: separate DDS processes, fixed test domain 85.
 
 No Mock fallback. The observer receives UAV_STATE/commands/alerts/status through
-DDS. Two complete head-on trials plus controller-loss/vehicle-watchdog check.
+DDS. Three complete head-on trials plus controller-loss/vehicle-watchdog check.
 """
 import argparse
 import json
@@ -137,6 +137,17 @@ def trial(node, feed, planner, logs, watchdog=False):
                 assert metrics["commands_published"] > 0 and metrics["alerts_observed"] > 0
                 if planner == "none": assert metrics["collision_pairs"] > 0, "no-avoidance collision contrast missing"
                 else: assert metrics["collision_pairs"] == 0, "ORCA head-on collision"
+                if planner == "prediction-assisted-orca":
+                    prediction = result.get("prediction_assistance")
+                    assert prediction and prediction.get("version") == 1
+                    assert prediction.get("source") == "CPP_TRAJECTORY_WORLD_MODEL"
+                    assert prediction.get("baseline_planner") == "ORCA"
+                    assert prediction.get("model_ready_plans", 0) > 0
+                    assert prediction.get("evaluated_peer_tracks", 0) > 0
+                    assert prediction.get("predicted_conflict_plans", 0) > 0
+                    assert prediction.get("interventions", 0) > 0
+                    assert prediction.get("first_intervention_ms") is not None
+                    assert prediction.get("maximum_lead_time_ms", 0) >= 500
                 # The terminal controller record and the feed are emitted by
                 # independent DDS processes.  Let the feed consume its queued
                 # samples after the controller exits.  An active alert may
@@ -165,9 +176,12 @@ def main():
     probe = subprocess.run([str(node), "--describe"], check=True, stdout=subprocess.PIPE, universal_newlines=True, timeout=10)
     capability = json.loads(probe.stdout)
     if capability.get("transport") != "ZRDDS": raise ValueError("native ZRDDS executable required")
+    if capability.get("prediction_assistance_version") != 1:
+        raise ValueError("rebuild native node with prediction-assistance v1")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     results = []
-    for planner, watchdog in (("none", False), ("orca", False), ("none", True)):
+    for planner, watchdog in (("none", False), ("orca", False),
+                              ("prediction-assisted-orca", False), ("none", True)):
         name = "watchdog" if watchdog else planner
         result = trial(node, feed, planner, args.log_dir / stamp / name, watchdog)
         results.append(result)

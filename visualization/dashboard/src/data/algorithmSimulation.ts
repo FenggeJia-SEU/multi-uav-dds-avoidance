@@ -9,7 +9,7 @@ export const FORMATION_SIM_SCENARIOS = [
   "formation-switch", "formation-recovery",
 ] as const;
 export type SimulationFamily = "AVOIDANCE" | "FORMATION";
-export const SIM_PLANNERS = { none: "无避障", apf: "APF", vo: "VO", rvo: "RVO", orca: "ORCA", "delay-aware-orca": "Delay-aware ORCA" };
+export const SIM_PLANNERS = { none: "无避障", apf: "APF", vo: "VO", rvo: "RVO", orca: "ORCA", "delay-aware-orca": "Delay-aware ORCA", "prediction-assisted-orca": "预测辅助 ORCA" };
 export const SIM_FAULTS = { none: "正常发布", "state-loss": "隔次丢弃状态", "state-delay": "状态延迟 500 ms", "state-outage": "状态中断 3 s" };
 export type SimFault = keyof typeof SIM_FAULTS;
 export interface FaultMetadata { version: 1; profile: Exclude<SimFault, "none">; target_uav_id: 64002; start_ms: 4000; end_ms: 7000; scope: "PRE_DDS_STATE_WRITER" }
@@ -17,9 +17,15 @@ export const SIM_PHASES = { IDLE: "等待开始", WAITING: "等待 DDS 节点发
 export type SimScenario = keyof typeof SIM_SCENARIOS;
 export type SimPlanner = keyof typeof SIM_PLANNERS;
 export type SimPhase = keyof typeof SIM_PHASES;
+export interface PredictionAssistanceMetadata {
+  version: 1; source: "CPP_TRAJECTORY_WORLD_MODEL"; baseline_planner: "ORCA";
+  model_ready_plans: number; evaluated_peer_tracks: number; predicted_conflict_plans: number;
+  interventions: number; first_intervention_ms: number | null; maximum_lead_time_ms: number;
+}
 export interface SimulationMetadata {
   formation?: FormationMetadata;
   fault?: FaultMetadata;
+  prediction_assistance?: PredictionAssistanceMetadata;
   protocol: "algorithm-simulation/1"; transport: "ZRDDS"; domain_id: 84;
   run_id: string; config_id: string; scenario: SimScenario; planner: SimPlanner;
   phase: Exclude<SimPhase, "IDLE">; timestamp_ms: number; duration_ms: 60000; step_ms: 100;
@@ -32,6 +38,7 @@ export interface SimulationMetadata {
 export interface SimulationStatus {
   formation_version?: number;
   fault_version?: number;
+  prediction_assistance_version?: number;
   protocol: "algorithm-simulation/1"; transport: "ZRDDS"; domain_id: 84; phase: SimPhase;
   current: SimulationMetadata | null; results: SimulationMetadata[]; error: string | null;
 }
@@ -60,6 +67,15 @@ export function isSimulationMetadata(v: unknown): v is SimulationMetadata {
   if (!nonnegative(m.path_length_m) || !nonnegative(m.max_compute_time_ms)
     || !(m.minimum_separation_m === null || nonnegative(m.minimum_separation_m))) return false;
   if (isFormationScenario(v.scenario as string) ? !isFormationMetadata(v.formation) : v.formation !== undefined) return false;
+  const prediction = v.prediction_assistance;
+  if (v.planner === "prediction-assisted-orca") {
+    if (!record(prediction) || prediction.version !== 1 || prediction.source !== "CPP_TRAJECTORY_WORLD_MODEL"
+      || prediction.baseline_planner !== "ORCA") return false;
+    for (const key of ["model_ready_plans", "evaluated_peer_tracks", "predicted_conflict_plans", "interventions", "maximum_lead_time_ms"])
+      if (!nonnegative(prediction[key]) || !Number.isInteger(prediction[key])) return false;
+    if (!(prediction.first_intervention_ms === null || (nonnegative(prediction.first_intervention_ms) && Number.isInteger(prediction.first_intervention_ms)))) return false;
+    if ((prediction.interventions === 0) !== (prediction.first_intervention_ms === null)) return false;
+  } else if (prediction !== undefined) return false;
   const count = v.scenario === "formation-recovery" ? 4 : v.scenario === "convergence" || v.scenario === "formation-switch" ? 3 : 2;
   return Number(m.reached_uavs) <= count && Number(m.collision_pairs) <= count*(count-1)/2
     && Number(m.safety_violation_pairs) <= count*(count-1)/2 && Array.isArray(v.vehicles) && v.vehicles.length === count
@@ -70,7 +86,8 @@ export function isSimulationStatus(v: unknown): v is SimulationStatus {
   return record(v) && v.protocol === "algorithm-simulation/1" && v.transport === "ZRDDS" && v.domain_id === 84
     && member(v.phase, SIM_PHASES) && (v.current === null || isSimulationMetadata(v.current))
     && Array.isArray(v.results) && v.results.length <= 20 && v.results.every(isSimulationMetadata)
-    && (v.error === null || typeof v.error === "string");
+    && (v.error === null || typeof v.error === "string")
+    && (v.prediction_assistance_version === undefined || v.prediction_assistance_version === 0 || v.prediction_assistance_version === 1);
 }
 export function simulationApiUrl(gatewayUrl: string): string {
   const url = new URL(gatewayUrl);

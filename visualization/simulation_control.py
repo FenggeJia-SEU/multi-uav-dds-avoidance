@@ -17,7 +17,7 @@ import uuid
 PROTOCOL = "algorithm-simulation/1"
 FORMATION_SCENARIOS = ("formation-switch", "formation-recovery")
 SCENARIOS = ("head-on", "crossing", "overtaking", "convergence") + FORMATION_SCENARIOS
-PLANNERS = ("none", "apf", "vo", "rvo", "orca", "delay-aware-orca")
+PLANNERS = ("none", "apf", "vo", "rvo", "orca", "delay-aware-orca", "prediction-assisted-orca")
 TERMINAL = ("COMPLETED", "TIMED_OUT", "STOPPED", "FAILED")
 DOMAIN = 84
 FAULTS = ("none", "state-delay", "state-loss", "state-outage")
@@ -140,6 +140,24 @@ def validate_metadata(value, scenario, planner, fault="none"):
         validate_formation(value.get("formation"))
     elif "formation" in value:
         raise ValueError("formation metadata on non-formation scenario")
+    prediction = value.get("prediction_assistance")
+    if planner == "prediction-assisted-orca":
+        if not isinstance(prediction, dict) or prediction.get("version") != 1 or \
+                prediction.get("source") != "CPP_TRAJECTORY_WORLD_MODEL" or \
+                prediction.get("baseline_planner") != "ORCA":
+            raise ValueError("prediction-assistance metadata missing or unsupported")
+        for key in ("model_ready_plans", "evaluated_peer_tracks",
+                    "predicted_conflict_plans", "interventions",
+                    "maximum_lead_time_ms"):
+            if not isinstance(prediction.get(key), int) or isinstance(prediction[key], bool) or prediction[key] < 0:
+                raise ValueError("invalid prediction-assistance count: " + key)
+        first = prediction.get("first_intervention_ms")
+        if first is not None and (not isinstance(first, int) or isinstance(first, bool) or first < 0):
+            raise ValueError("invalid first prediction intervention")
+        if (prediction["interventions"] == 0) != (first is None):
+            raise ValueError("prediction intervention evidence is inconsistent")
+    elif prediction is not None:
+        raise ValueError("prediction-assistance metadata on baseline planner")
 
 
 class SimulationBusyError(RuntimeError):
@@ -167,6 +185,7 @@ class AlgorithmSimulationSource(threading.Thread):
             raise ValueError("native simulation capability check failed: {}".format(error))
         self.formation_supported = capability.get("formation_version") == 2
         self.fault_supported = capability.get("fault_version") == 1
+        self.prediction_supported = capability.get("prediction_assistance_version") == 1
         self._fault = "none"
         self.simulation_control = self
         self.stop_event = threading.Event()
@@ -201,7 +220,9 @@ class AlgorithmSimulationSource(threading.Thread):
                     "results": copy.deepcopy(self._results), "error": self._error,
                     "formation_version": 2 if self.formation_supported else 0,
                     "fault_version": 1 if self.fault_supported else 0,
-                    "scenarios": list(SCENARIOS if self.formation_supported else SCENARIOS[:-2]), "planners": list(PLANNERS)}
+                    "prediction_assistance_version": 1 if self.prediction_supported else 0,
+                    "scenarios": list(SCENARIOS if self.formation_supported else SCENARIOS[:-2]),
+                    "planners": list(PLANNERS if self.prediction_supported else PLANNERS[:-1])}
 
     def command(self, request):
         if not isinstance(request, dict):
@@ -217,6 +238,10 @@ class AlgorithmSimulationSource(threading.Thread):
                 raise ValueError("unsupported scenario or planner")
             if request["scenario"] in FORMATION_SCENARIOS and not self.formation_supported:
                 raise ValueError("rebuild algorithm_simulation_node with formation-fusion v2 support")
+            if request["planner"] == "prediction-assisted-orca" and not self.prediction_supported:
+                raise ValueError("rebuild algorithm_simulation_node with prediction-assistance v1 support")
+            if request["planner"] == "prediction-assisted-orca" and request["scenario"] in FORMATION_SCENARIOS:
+                raise ValueError("prediction-assisted ORCA is restricted to avoidance scenarios")
         elif action != "stop" or set(request) != {"action"}:
             raise ValueError("unsupported simulation action")
         if not self._operation.acquire(False):

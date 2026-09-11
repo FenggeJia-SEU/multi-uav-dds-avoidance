@@ -45,6 +45,13 @@ struct AlgorithmSimulationMetrics {
     double minimum_separation_m = 0.0;
     double path_length_m = 0.0;
     double max_compute_time_ms = 0.0;
+    std::uint64_t prediction_model_ready_plans = 0;
+    std::uint64_t predicted_conflict_plans = 0;
+    std::uint64_t prediction_evaluated_peer_tracks = 0;
+    std::uint64_t prediction_interventions = 0;
+    bool has_prediction_intervention = false;
+    core::TimestampMs first_prediction_intervention_ms = 0;
+    core::TimestampMs maximum_prediction_lead_ms = 0;
 };
 
 // Central C++ planner; each vehicle is a separate SimulationUavNode connected
