@@ -1,4 +1,4 @@
-import type { EnuVector, StreamState, UavSnapshot, VisualizationSnapshot } from "../types";
+import type { EnuVector, StreamState, TrajectoryWorldModelTrackSnapshot, UavSnapshot, VisualizationSnapshot } from "../types";
 
 export const UNCERTAINTY_MODELS = {
   smooth: { label: "较小机动假设", positionM: 0.1, velocityMps: 0.1, accelerationMps2: 0.1 },
@@ -10,6 +10,7 @@ export interface ForecastPoint { seconds: number; position: EnuVector; radiusM: 
 export interface VehiclePrediction {
   uavId: number; ageMs: number; sampleTimeMs: number; sourcePosition: EnuVector;
   position: EnuVector; velocity: EnuVector; points: ForecastPoint[];
+  acceleration?: EnuVector; historySamples?: number; historySpanMs?: number; fitRmseM?: number;
 }
 export type PairPredictionRisk = "INTRUSION" | "WARNING" | "POSSIBLE" | "CLEAR" | "UNKNOWN";
 export interface PairPrediction {
@@ -19,6 +20,7 @@ export interface PairPrediction {
 }
 export interface PredictionResult {
   atMs: number; status: "READY" | "PARTIAL" | "UNAVAILABLE"; reason: string;
+  source: "CPP_WORLD_MODEL" | "BROWSER_FALLBACK";
   vehicles: VehiclePrediction[]; excluded: { uavId: number; reason: string }[];
   pairs: PairPrediction[]; freshnessMs: number; deadlineMs: number | null;
   horizontalM: number | null; verticalM: number | null;
@@ -66,6 +68,63 @@ export function insideEnvelope(a: EnuVector, b: EnuVector, horizontal: number, v
   return Math.hypot(a.east - b.east, a.north - b.north) <= horizontal && Math.abs(a.up - b.up) <= vertical;
 }
 
+function interpolateWorldModelPoint(track: TrajectoryWorldModelTrackSnapshot, offsetMs: number): EnuVector | null {
+  if (offsetMs < 0 || offsetMs > track.points[track.points.length - 1].offset_ms) return null;
+  for (let index = 1; index < track.points.length; ++index) {
+    const before = track.points[index - 1], after = track.points[index];
+    if (offsetMs > after.offset_ms) continue;
+    const span = after.offset_ms - before.offset_ms;
+    const ratio = span > 0 ? (offsetMs - before.offset_ms) / span : 0;
+    return {
+      east: before.position_enu_m.east + (after.position_enu_m.east - before.position_enu_m.east) * ratio,
+      north: before.position_enu_m.north + (after.position_enu_m.north - before.position_enu_m.north) * ratio,
+      up: before.position_enu_m.up + (after.position_enu_m.up - before.position_enu_m.up) * ratio,
+    };
+  }
+  return track.points[0]?.position_enu_m ?? null;
+}
+
+function forecastPair(a: VehiclePrediction, b: VehiclePrediction, horizonS: number,
+  horizontalM: number | null, verticalM: number | null): PairPrediction {
+  let tcpaS = 0, dcpaM = distance(a.points[0].position, b.points[0].position);
+  let selfCpa = a.points[0].position, peerCpa = b.points[0].position;
+  let entryS: number | null = null, possibleEntryS: number | null = null;
+  const configured = horizontalM !== null && verticalM !== null;
+  const count = Math.min(a.points.length, b.points.length);
+  for (let index = 1; index < count; ++index) {
+    const a0 = a.points[index - 1], a1 = a.points[index];
+    const b0 = b.points[index - 1], b1 = b.points[index];
+    const start = a0.seconds, duration = a1.seconds - start;
+    if (duration <= 0 || start >= horizonS) continue;
+    const r = difference(b0.position, a0.position);
+    const va = difference(a1.position, a0.position);
+    const vb = difference(b1.position, b0.position);
+    const relativeVelocity = {
+      east: (vb.east - va.east) / duration,
+      north: (vb.north - va.north) / duration,
+      up: (vb.up - va.up) / duration,
+    };
+    const speed2 = dot(relativeVelocity, relativeVelocity);
+    const local = speed2 < 1e-12 ? 0 : Math.max(0, Math.min(duration, -dot(r, relativeVelocity) / speed2));
+    const self = plus(a0.position, { east: va.east / duration, north: va.north / duration, up: va.up / duration }, local);
+    const peer = plus(b0.position, { east: vb.east / duration, north: vb.north / duration, up: vb.up / duration }, local);
+    const separation = distance(self, peer);
+    if (separation < dcpaM) { dcpaM = separation; tcpaS = start + local; selfCpa = self; peerCpa = peer; }
+    if (configured && entryS === null) {
+      const entered = cylinderEntry(r, relativeVelocity, horizontalM, verticalM, 0, duration);
+      if (entered !== null) entryS = start + entered;
+    }
+    if (configured && possibleEntryS === null) {
+      const radius = a1.radiusM + b1.radiusM;
+      const possible = cylinderEntry(r, relativeVelocity, horizontalM + radius, verticalM + radius, 0, duration);
+      if (possible !== null) possibleEntryS = start + possible;
+    }
+  }
+  return { key: [a.uavId, b.uavId].sort((x, y) => x - y).join(":"), selfId: a.uavId, peerId: b.uavId,
+    tcpaS, dcpaM, selfCpa, peerCpa, entryS, possibleEntryS,
+    risk: !configured ? "UNKNOWN" : entryS === 0 ? "INTRUSION" : entryS !== null ? "WARNING" : possibleEntryS !== null ? "POSSIBLE" : "CLEAR" };
+}
+
 function invalidState(uav: UavSnapshot, snapshot: VisualizationSnapshot, age: number, limit: number): string | null {
   if (!Number.isSafeInteger(uav.uav_id) || uav.uav_id <= 0) return "编号无效";
   if (!Number.isFinite(uav.state_timestamp_ms) || uav.state_timestamp_ms <= 0
@@ -88,7 +147,9 @@ export function predictTrajectory(snapshot: VisualizationSnapshot, settings: Pre
     positive(snapshot.source?.stale_after_ms) ? snapshot.source.stale_after_ms : 300);
   const envelope = snapshot.safety_envelope;
   const configured = envelope.configured && positive(envelope.horizontal_m) && positive(envelope.vertical_m);
+  const worldModel = snapshot.trajectory_world_model;
   const result: PredictionResult = { atMs: snapshot.timestamp_ms + elapsed, status: "UNAVAILABLE", reason: "等待遥测状态",
+    source: worldModel ? "CPP_WORLD_MODEL" : "BROWSER_FALLBACK",
     vehicles: [], excluded: [], pairs: [], freshnessMs, deadlineMs: positive(deadline) ? deadline : null,
     horizontalM: configured ? envelope.horizontal_m : null, verticalM: configured ? envelope.vertical_m : null };
   if (!Number.isFinite(result.atMs) || result.atMs <= 0) return result;
@@ -110,20 +171,46 @@ export function predictTrajectory(snapshot: VisualizationSnapshot, settings: Pre
     const ageMs = Math.max(snapshot.timestamp_ms - uav.state_timestamp_ms, uav.state_age_ms) + elapsed;
     const invalid = invalidState(uav, snapshot, ageMs, freshnessMs);
     if (invalid) { result.excluded.push({ uavId: uav.uav_id, reason: invalid }); continue; }
-    const position = plus(uav.position_enu_m, uav.velocity_enu_mps, ageMs / 1000);
-    const vehicle: VehiclePrediction = { uavId: uav.uav_id, ageMs, sampleTimeMs: result.atMs - ageMs,
-      sourcePosition: { ...uav.position_enu_m }, position, velocity: { ...uav.velocity_enu_mps }, points: [] };
-    for (let i = 0; i <= settings.horizonS * 4; ++i) {
-      const seconds = i / 4;
-      vehicle.points.push({ seconds, position: plus(position, vehicle.velocity, seconds), radiusM: uncertaintyRadius(ageMs, seconds, settings) });
+    let vehicle: VehiclePrediction;
+    if (worldModel) {
+      const track = worldModel.tracks.find(item => item.uav_id === uav.uav_id && item.source_timestamp_ms === uav.state_timestamp_ms);
+      const modelOffsetMs = result.atMs - uav.state_timestamp_ms;
+      const position = track ? interpolateWorldModelPoint(track, modelOffsetMs) : null;
+      if (!track || !position || modelOffsetMs + settings.horizonS * 1000 > worldModel.horizon_ms) {
+        result.excluded.push({ uavId: uav.uav_id, reason: "C++ 世界模型轨迹尚未覆盖当前预测窗口" });
+        continue;
+      }
+      const offsetSeconds = modelOffsetMs / 1000;
+      const velocity = plus(track.estimated_velocity_enu_mps, track.estimated_acceleration_enu_mps2, offsetSeconds);
+      vehicle = { uavId: uav.uav_id, ageMs, sampleTimeMs: uav.state_timestamp_ms,
+        sourcePosition: { ...uav.position_enu_m }, position, velocity,
+        acceleration: { ...track.estimated_acceleration_enu_mps2 }, historySamples: track.history_sample_count,
+        historySpanMs: track.history_span_ms, fitRmseM: track.fit_rmse_m, points: [] };
+      for (let i = 0; i <= settings.horizonS * 4; ++i) {
+        const seconds = i / 4;
+        const forecast = interpolateWorldModelPoint(track, modelOffsetMs + seconds * 1000);
+        if (!forecast) break;
+        vehicle.points.push({ seconds, position: forecast,
+          radiusM: track.fit_rmse_m + uncertaintyRadius(ageMs, seconds, settings) });
+      }
+    } else {
+      const position = plus(uav.position_enu_m, uav.velocity_enu_mps, ageMs / 1000);
+      vehicle = { uavId: uav.uav_id, ageMs, sampleTimeMs: result.atMs - ageMs,
+        sourcePosition: { ...uav.position_enu_m }, position, velocity: { ...uav.velocity_enu_mps }, points: [] };
+      for (let i = 0; i <= settings.horizonS * 4; ++i) {
+        const seconds = i / 4;
+        vehicle.points.push({ seconds, position: plus(position, vehicle.velocity, seconds), radiusM: uncertaintyRadius(ageMs, seconds, settings) });
+      }
     }
     result.vehicles.push(vehicle);
   }
   if (!result.vehicles.length) { result.reason = snapshot.uavs.length ? "没有满足新鲜度要求的状态" : result.reason; return result; }
   result.status = result.excluded.length ? "PARTIAL" : "READY";
-  result.reason = result.excluded.length ? "部分状态无效，未覆盖全部机对" : "基于当前速度的短时外推";
+  result.reason = result.excluded.length ? "部分状态无效，未覆盖全部机对" : worldModel
+    ? "C++ 历史轨迹世界模型（近期运动趋势与匀加速度）" : "兼容模式：浏览器按当前速度短时外推";
   for (let i = 0; i < result.vehicles.length; ++i) for (let j = i + 1; j < result.vehicles.length; ++j) {
     const a = result.vehicles[i], b = result.vehicles[j];
+    if (worldModel) { result.pairs.push(forecastPair(a, b, settings.horizonS, result.horizontalM, result.verticalM)); continue; }
     const r = difference(b.position, a.position), v = difference(b.velocity, a.velocity);
     const speed2 = dot(v, v);
     const tcpaS = speed2 < 1e-12 ? 0 : Math.max(0, Math.min(settings.horizonS, -dot(r, v) / speed2));

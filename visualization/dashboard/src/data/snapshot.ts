@@ -4,6 +4,7 @@ import type {
   AlertSnapshot,
   EnuVector,
   RiskLevel,
+  TrajectoryWorldModelSnapshot,
   UavSnapshot,
   VisualizationSnapshot,
 } from "../types";
@@ -189,6 +190,45 @@ function isPerceptionObstacle(value: unknown): boolean {
     value.radius_m > 0;
 }
 
+function isTrajectoryWorldModel(value: unknown): value is TrajectoryWorldModelSnapshot {
+  if (!isRecord(value) || value.version !== 1 ||
+    value.model !== "RECENT_MOTION_TREND_CA_V1" ||
+    !isFiniteNumber(value.generated_at_ms) || value.generated_at_ms <= 0 ||
+    !isFiniteNumber(value.history_window_ms) || value.history_window_ms <= 0 ||
+    !isFiniteNumber(value.horizon_ms) || value.horizon_ms < 2000 || value.horizon_ms > 10000 ||
+    !isFiniteNumber(value.step_ms) || value.step_ms < 20 || value.step_ms > value.horizon_ms ||
+    value.horizon_ms % value.step_ms !== 0 || !Array.isArray(value.tracks) ||
+    value.tracks.length > 16) return false;
+  const horizon = value.horizon_ms, step = value.step_ms, historyWindow = value.history_window_ms;
+  const ids = new Set<number>();
+  for (const track of value.tracks) {
+    if (!isRecord(track) || !isFiniteNumber(track.uav_id) ||
+      !Number.isInteger(track.uav_id) || track.uav_id <= 0 || ids.has(track.uav_id) ||
+      !isFiniteNumber(track.source_timestamp_ms) || track.source_timestamp_ms <= 0 ||
+      !isFiniteNumber(track.history_sample_count) || !Number.isInteger(track.history_sample_count) ||
+      track.history_sample_count < 1 || track.history_sample_count > 1024 ||
+      !isFiniteNumber(track.history_span_ms) || track.history_span_ms < 0 || track.history_span_ms > historyWindow ||
+      !isEnuVector(track.estimated_velocity_enu_mps) ||
+      !isEnuVector(track.estimated_acceleration_enu_mps2) ||
+      !isFiniteNumber(track.fit_rmse_m) || track.fit_rmse_m < 0 ||
+      !Array.isArray(track.points) || track.points.length < 2 || track.points.length > 512) return false;
+    ids.add(track.uav_id);
+    let previous = -1;
+    if (track.points.length !== horizon / step + 1 || track.source_timestamp_ms > value.generated_at_ms) return false;
+    for (let index = 0; index < track.points.length; ++index) {
+      const point = track.points[index];
+      if (!isRecord(point) || !isFiniteNumber(point.offset_ms) ||
+        !Number.isInteger(point.offset_ms) || point.offset_ms !== index * step ||
+        point.offset_ms > horizon || point.offset_ms <= previous ||
+        !isEnuVector(point.position_enu_m)) return false;
+      previous = point.offset_ms;
+    }
+    if ((track.points[0] as Record<string, unknown>).offset_ms !== 0 ||
+      previous !== value.horizon_ms) return false;
+  }
+  return true;
+}
+
 export function isVisualizationSnapshot(
   value: unknown,
 ): value is VisualizationSnapshot {
@@ -203,6 +243,9 @@ export function isVisualizationSnapshot(
   if (value.perception_obstacles !== undefined &&
     (!Array.isArray(value.perception_obstacles) ||
       !value.perception_obstacles.every(isPerceptionObstacle))) return false;
+  if (value.trajectory_world_model !== undefined &&
+    (!isTrajectoryWorldModel(value.trajectory_world_model) ||
+      value.trajectory_world_model.generated_at_ms > value.timestamp_ms)) return false;
   if (value.source !== undefined) {
     const source = value.source;
     if (!isRecord(source)

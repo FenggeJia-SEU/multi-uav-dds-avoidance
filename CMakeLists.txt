@@ -86,6 +86,13 @@ add_library(multi_uav_perception STATIC
 target_include_directories(multi_uav_perception PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
+# Bounded motion-history world model. It consumes core UAV states only and has
+# no DDS, visualization, simulator or flight-controller dependency.
+add_library(multi_uav_prediction STATIC
+    src/prediction/TrajectoryWorldModel.cpp)
+target_include_directories(multi_uav_prediction PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
 # Pure avoidance algorithm library. It has no DDS/ZRDDS dependency.
 add_library(
     multi_uav_avoidance
@@ -208,6 +215,7 @@ target_include_directories(
     PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+target_link_libraries(multi_uav_visualization PUBLIC multi_uav_prediction)
 
 target_include_directories(
     multi_uav_monitoring
@@ -610,6 +618,7 @@ if(ENABLE_ZRDDS)
         PRIVATE
         multi_uav_visualization
         multi_uav_perception
+        multi_uav_prediction
         debug
         "${ZRDDS_LIBRARY_DIR}/ZRDDSCppd_VS2015.lib"
         optimized
@@ -1025,6 +1034,12 @@ if(BUILD_TESTING)
         multi_uav_perception Threads::Threads)
     add_test(NAME perception_obstacle_fusion_tests
         COMMAND perception_obstacle_fusion_tests)
+    add_executable(trajectory_world_model_tests
+        tests/TrajectoryWorldModelTests.cpp)
+    target_link_libraries(trajectory_world_model_tests PRIVATE
+        multi_uav_prediction)
+    add_test(NAME trajectory_world_model_tests
+        COMMAND trajectory_world_model_tests)
     add_executable(sand_table_road_patrol_tests
         tests/SandTableRoadPatrolTests.cpp)
     target_link_libraries(sand_table_road_patrol_tests PRIVATE

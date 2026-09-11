@@ -1,5 +1,11 @@
 # PR4：轨迹预测、CPA 与提前预警验证
 
+> 后续扩展：当前 `main` 已加入
+> [`TrajectoryWorldModel.md`](../prediction/TrajectoryWorldModel.md) 所述的 C++
+> 历史轨迹世界模型。实时 ZRDDS 监控优先显示后端结果；本页原有匀速实现仅用于
+> 本地演示、旧 CSV/回放或未携带世界模型字段的兼容输入。提前预警进入避障决策
+> 仍属于下一 PR，本阶段保持只读。
+
 PR4 在现有“空域态势 / DDS 通信”旁增加“预测与预警”视图，并默认打开该视图。DDS 仿真仍由 PR3 的 C++ 节点运行；位置和速度经 `UAV_STATE → visualization_dds_feed → gateway` 到达浏览器。实机复用同一条只读遥测入口。预测是前端观察计算，不发布 DDS Topic、指令或任务，不修改 C++ 规划器、安全参数、IDL、网关或依赖版本。
 
 ## 展示内容

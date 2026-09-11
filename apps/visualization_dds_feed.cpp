@@ -12,6 +12,7 @@
 #include "multi_uav/communication/IMonitoringEventSource.hpp"
 #include "multi_uav/communication/ZrddsCommunication.hpp"
 #include "multi_uav/perception/PerceptionObstacleFusion.hpp"
+#include "multi_uav/prediction/TrajectoryWorldModel.hpp"
 #include "multi_uav/visualization/VisualizationSnapshot.hpp"
 
 namespace
@@ -53,7 +54,8 @@ void printUsage()
         << "  --once                         Emit one snapshot and exit\n"
         << "  --help                         Show this help\n\n"
         << "The two safety-envelope options must be supplied together. The feed\n"
-        << "only subscribes to DDS data and never publishes a control command.\n";
+        << "only subscribes to DDS data and never publishes a control command.\n"
+        << "A bounded C++ motion-history model is included in each snapshot.\n";
 }
 
 std::uint64_t parseUnsigned(const std::string& text, const char* option)
@@ -219,6 +221,7 @@ int main(int argc, char** argv)
 
     multi_uav::visualization::VisualizationSnapshotStore store;
     multi_uav::perception::PerceptionObstacleFusion perception_fusion;
+    multi_uav::prediction::TrajectoryWorldModel trajectory_world_model;
     std::map<multi_uav::core::UavId, multi_uav::core::UavState>
         observer_states;
     if (options.has_horizontal_safety)
@@ -236,6 +239,7 @@ int main(int argc, char** argv)
         const multi_uav::core::TimestampMs now_ms = wallClockNowMs();
         const std::vector<multi_uav::core::UavState> received_states =
             communication.takeReceivedStates();
+        trajectory_world_model.ingest(received_states);
         for (const auto& state : received_states)
         {
             const auto found = observer_states.find(state.uav_id);
@@ -259,6 +263,8 @@ int main(int argc, char** argv)
             communication.takeObjectDetections(), observers, now_ms);
         store.setPerceptionObstacles(
             perception_fusion.activeObstacles(now_ms));
+        store.setTrajectoryWorldModel(
+            trajectory_world_model.predict(now_ms));
 
         store.setCommunicationDiagnostics(communication.getCommunicationDiagnostics());
 

@@ -1,7 +1,7 @@
 import { Clock3, Crosshair, ScanLine } from "lucide-react";
 import type { VisualizationSnapshot } from "../types";
 import { formatClock, formatMetric } from "../data/snapshot";
-import { UNCERTAINTY_MODELS, uncertaintyRadius, type PairPredictionRisk, type PredictionResult,
+import { UNCERTAINTY_MODELS, type PairPredictionRisk, type PredictionResult,
   type PredictionSettings } from "../data/trajectoryPrediction";
 import type { PredictionEvidence } from "../data/predictionValidation";
 
@@ -21,10 +21,12 @@ export function PredictionPanel({ prediction: p, evidence: e, settings, snapshot
   const model = UNCERTAINTY_MODELS[settings.model];
   const inputLabel = snapshot.data_mode === "DEMO" ? "合成演示输入" : snapshot.data_mode === "REPLAY" ? "CSV 历史输入" : "DDS 接收遥测";
   const topic = snapshot.dds?.available ? snapshot.dds.topics.find(t => t.name === "UAV_STATE") : undefined;
+  const modelLabel = p.source === "CPP_WORLD_MODEL"
+    ? "C++ 历史轨迹世界模型" : "兼容回退：浏览器匀速观察";
   return <section className="panel prediction-panel" aria-label="轨迹预测与预警验证">
     <div className="panel-heading compact"><div><p className="eyebrow">TRAJECTORY FORECAST</p><h2><ScanLine size={19} /> 预测与预警</h2></div>
       <span className={`prediction-state prediction-${p.status.toLowerCase()}`}>{historical ? "历史帧分析" : p.status === "READY" ? "正在预测" : p.status === "PARTIAL" ? "部分可用" : "预测不可用"}</span></div>
-    <p className="prediction-note prediction-intro">根据 DDS 接收的位置和速度预测未来接近关系；选择机对后，空域图显示预测轨迹、最近接近点和预警。当前输入：{inputLabel}。</p>
+    <p className="prediction-note prediction-intro">根据 DDS 接收的历史状态预测未来接近关系；选择机对后，空域图显示预测轨迹、最近接近点和预警。当前输入：{inputLabel} · {modelLabel}。</p>
     <div className="prediction-controls">
       <label>预测窗口<select value={settings.horizonS} onChange={e => onSettings({ ...settings, horizonS: Number(e.target.value) })}>
         {[2, 4, 6].map(t => <option key={t} value={t}>{t} 秒</option>)}</select></label>
@@ -53,9 +55,10 @@ export function PredictionPanel({ prediction: p, evidence: e, settings, snapshot
         <div><span>停止外推门槛</span><strong>{p.freshnessMs} <small>ms</small></strong></div>
         <div><span>UAV_STATE Deadline</span><strong>{formatMetric(p.deadlineMs, 0)} <small>ms</small></strong></div>
         <div><span>{focused ? `UAV-${focused.uavId} 状态年龄` : "状态年龄"}</span><strong>{formatMetric(focused?.ageMs, 0)} <small>ms</small></strong></div>
-        <div><span>{settings.horizonS} 秒末包络半径</span><strong>{focused ? formatMetric(uncertaintyRadius(focused.ageMs, settings.horizonS, settings), 2) : "--"} <small>m</small></strong></div>
+        <div><span>{settings.horizonS} 秒末包络半径</span><strong>{focused?.points.length ? formatMetric(focused.points[focused.points.length - 1].radiusM, 2) : "--"} <small>m</small></strong></div>
       </div>
-      <p className="prediction-note">误差假设：位置 {model.positionM} m、速度 {model.velocityMps} m/s、未建模加速度 ≤ {model.accelerationMps2} m/s²；尚未用实机标定，不表示置信概率。</p>
+      {focused?.historySamples !== undefined && <p className="prediction-note">C++ 模型证据：UAV-{focused.uavId} 使用最近 {focused.historySamples} 个样本 / {formatMetric(focused.historySpanMs, 0)} ms，线性拟合 RMSE {formatMetric(focused.fitRmseM, 3)} m；预测均值含近期加速度趋势。</p>}
+      <p className="prediction-note">误差包络：模型拟合误差 + 位置 {model.positionM} m、速度 {model.velocityMps} m/s、未建模加速度 ≤ {model.accelerationMps2} m/s²；尚未用实机标定，不表示置信概率。</p>
       {snapshot.data_mode === "LIVE" && <p className="prediction-note">{topic ? `Reader 累计 Deadline 未满足 ${topic.deadline_missed_total ?? "--"} 次。` : "尚无 DDS QoS 诊断。"} 状态年龄不等于单向网络时延。</p>}
       {p.excluded.length > 0 && <ul className="prediction-excluded">{p.excluded.map((u, i) => <li key={`${u.uavId}-${i}`}>UAV-{u.uavId}：{u.reason}</li>)}</ul>}
       <p className="prediction-note">CPA 为窗口内三维最近接近点；名义侵入同时满足 H {formatMetric(p.horizontalM)} m / V {formatMetric(p.verticalM)} m。预警独立于 DDS COLLISION_ALERT。</p>

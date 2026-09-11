@@ -28,6 +28,12 @@
   deterministic demo source.
 - A read-only React/TypeScript dashboard renders the gateway stream as a 3D ENU
   airspace view with fleet health, conflict alerts, metrics and local history.
+- A bounded C++14 trajectory world model consumes recent `UAV_STATE` history,
+  estimates velocity and acceleration trends, and projects a 7 s time-indexed
+  path with fit evidence. The existing read-only DDS feed carries this optional
+  result to the dashboard; legacy demo, CSV and old recordings retain their
+  browser constant-velocity fallback. This stage observes only and does not
+  change any avoidance command.
 - A versioned `ENVIRONMENT_MAP` DDS contract publishes the photographed R2
   sand-table model. Three independently launched software patrol nodes wait for
   a complete map, use distinct starts and destinations, and divide the entire
@@ -72,6 +78,9 @@ VisionNode extension boundary and `OBJECT_DETECTION` contract:
 
 Detection-to-ENU projection, avoidance composition and acceptance:
 [`docs/vision/PerceptionObstacleFusion.md`](docs/vision/PerceptionObstacleFusion.md).
+
+C++ motion-history world model, snapshot contract and acceptance:
+[`docs/prediction/TrajectoryWorldModel.md`](docs/prediction/TrajectoryWorldModel.md).
 
 Real-UAV state bridge protocol and bring-up notes:
 [`docs/real_uav/RealUavUdpStateBridge.md`](docs/real_uav/RealUavUdpStateBridge.md).

@@ -83,6 +83,20 @@ describe("visualization snapshot contract", () => {
     snapshot.perception_obstacles[0].radius_m = 0;
     expect(isVisualizationSnapshot(snapshot)).toBe(false);
   });
+
+  it("accepts a bounded C++ trajectory model and rejects an incomplete grid", () => {
+    const snapshot = makeDemoSnapshot(0, 1000);
+    snapshot.trajectory_world_model = { version: 1, model: "RECENT_MOTION_TREND_CA_V1",
+      generated_at_ms: 1000, history_window_ms: 3000, horizon_ms: 2000, step_ms: 1000,
+      tracks: [{ uav_id: 1, source_timestamp_ms: 1000, history_sample_count: 3,
+        history_span_ms: 200, estimated_velocity_enu_mps: { east: 1, north: 0, up: 0 },
+        estimated_acceleration_enu_mps2: { east: 0, north: 0, up: 0 }, fit_rmse_m: 0.02,
+        points: [0, 1000, 2000].map(offset_ms => ({ offset_ms,
+          position_enu_m: { east: offset_ms / 1000, north: 0, up: 5 } })) }] };
+    expect(isVisualizationSnapshot(snapshot)).toBe(true);
+    snapshot.trajectory_world_model.tracks[0].points.pop();
+    expect(isVisualizationSnapshot(snapshot)).toBe(false);
+  });
 });
 
 describe("dashboard data helpers", () => {

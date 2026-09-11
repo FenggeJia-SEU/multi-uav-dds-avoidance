@@ -53,6 +53,30 @@ describe("constant-velocity trajectory and cylindrical warning", () => {
 });
 
 describe("DDS age, provenance and uncertainty", () => {
+  it("uses the C++ history model instead of recomputing a constant-velocity mean in the browser", () => {
+    const frame = predictionFrame();
+    frame.trajectory_world_model = { version: 1, model: "RECENT_MOTION_TREND_CA_V1",
+      generated_at_ms: frame.timestamp_ms, history_window_ms: 3000, horizon_ms: 7000, step_ms: 250,
+      tracks: frame.uavs.map((uav, vehicleIndex) => ({ uav_id: uav.uav_id,
+        source_timestamp_ms: uav.state_timestamp_ms, history_sample_count: 8, history_span_ms: 700,
+        estimated_velocity_enu_mps: { ...uav.velocity_enu_mps },
+        estimated_acceleration_enu_mps2: { east: vehicleIndex ? -0.5 : 0.5, north: 0, up: 0 },
+        fit_rmse_m: 0.03,
+        points: Array.from({ length: 29 }, (_, pointIndex) => {
+          const seconds = pointIndex / 4, acceleration = vehicleIndex ? -0.5 : 0.5;
+          return { offset_ms: pointIndex * 250, position_enu_m: {
+            east: uav.position_enu_m.east + uav.velocity_enu_mps.east * seconds + 0.5 * acceleration * seconds * seconds,
+            north: uav.position_enu_m.north, up: uav.position_enu_m.up } };
+        }) })) };
+    const prediction = predictTrajectory(frame);
+    expect(prediction.source).toBe("CPP_WORLD_MODEL");
+    expect(prediction.reason).toContain("C++ 历史轨迹世界模型");
+    expect(prediction.vehicles[0]).toMatchObject({ historySamples: 8, historySpanMs: 700, fitRmseM: 0.03 });
+    expect(prediction.vehicles[0].points[8].position.east).toBe(-1);
+    expect(prediction.vehicles[0].points[8].radiusM).toBeCloseTo(
+      uncertaintyRadius(0, 2, DEFAULT_PREDICTION) + 0.03);
+    expect(prediction.pairs[0].tcpaS).toBeLessThan(3);
+  });
   it("aligns asynchronous states to one frame time without adding reported age twice", () => {
     const frame = predictionFrame(); frame.uavs[0].state_timestamp_ms -= 200; frame.uavs[0].state_age_ms = 200;
     const p = predictTrajectory(frame, DEFAULT_PREDICTION, { elapsedMs: 50, streamState: "CONNECTED" });

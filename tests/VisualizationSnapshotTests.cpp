@@ -96,6 +96,10 @@ int main()
     perception_obstacle.radius_m = 0.06;
     store.setPerceptionObstacles({perception_obstacle});
 
+    prediction::TrajectoryWorldModel predictor;
+    predictor.ingest(state);
+    store.setTrajectoryWorldModel(predictor.predict(1200));
+
     const std::string fresh = store.toJson(
         1200,
         visualization::VisualizationDataMode::LIVE,
@@ -123,6 +127,11 @@ int main()
             contains(fresh, "\"frame_id\":9") &&
             contains(fresh, "\"radius_m\":0.06"),
         "projected perception obstacle is missing");
+    require(contains(fresh, "\"trajectory_world_model\":{\"version\":1") &&
+            contains(fresh, "\"model\":\"RECENT_MOTION_TREND_CA_V1\"") &&
+            contains(fresh, "\"history_sample_count\":1") &&
+            contains(fresh, "\"offset_ms\":7000"),
+        "C++ trajectory world model is missing");
     require(contains(fresh,
         "\"safety_envelope\":{\"configured\":false,\"horizontal_m\":null"),
         "unconfigured safety envelope must not invent a distance");

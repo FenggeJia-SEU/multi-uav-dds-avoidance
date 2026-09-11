@@ -194,6 +194,26 @@ class VisualizationGatewayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid perception obstacle"):
             gateway.validate_snapshot(snapshot)
 
+    def test_trajectory_world_model_contract_is_optional_and_strict(self):
+        snapshot = self.make_demo()
+        snapshot["trajectory_world_model"] = {
+            "version": 1, "model": "RECENT_MOTION_TREND_CA_V1",
+            "generated_at_ms": 1000, "history_window_ms": 3000,
+            "horizon_ms": 2000, "step_ms": 1000,
+            "tracks": [{"uav_id": 1, "source_timestamp_ms": 1000,
+                        "history_sample_count": 3, "history_span_ms": 200,
+                        "estimated_velocity_enu_mps": {"east": 1.0, "north": 0.0, "up": 0.0},
+                        "estimated_acceleration_enu_mps2": {"east": 0.0, "north": 0.0, "up": 0.0},
+                        "fit_rmse_m": 0.01,
+                        "points": [{"offset_ms": offset,
+                                    "position_enu_m": {"east": offset / 1000.0, "north": 0.0, "up": 5.0}}
+                                   for offset in (0, 1000, 2000)]}],
+        }
+        gateway.validate_snapshot(snapshot)
+        snapshot["trajectory_world_model"]["tracks"][0]["points"].pop()
+        with self.assertRaisesRegex(ValueError, "track bounds"):
+            gateway.validate_snapshot(snapshot)
+
     def test_demo_positions_remain_bounded_and_repeat(self):
         hub = gateway.SnapshotHub(stale_after_ms=300)
         source = gateway.DemoSource(

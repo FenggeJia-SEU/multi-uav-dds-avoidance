@@ -3,6 +3,7 @@
 #include <cmath>
 #include <iomanip>
 #include <limits>
+#include <set>
 #include <sstream>
 
 namespace multi_uav
@@ -84,6 +85,20 @@ void writeNumber(std::ostringstream& output, double value)
     output << std::setprecision(15) << value;
 }
 
+bool finitePosition(const core::Position3D& value)
+{
+    return std::isfinite(value.east_m) &&
+        std::isfinite(value.north_m) &&
+        std::isfinite(value.up_m);
+}
+
+bool finiteVelocity(const core::Velocity3D& value)
+{
+    return std::isfinite(value.east_mps) &&
+        std::isfinite(value.north_mps) &&
+        std::isfinite(value.up_mps);
+}
+
 void writePosition(std::ostringstream& output, const core::Position3D& position)
 {
     output << "{\"east\":";
@@ -104,6 +119,48 @@ void writeVelocity(std::ostringstream& output, const core::Velocity3D& velocity)
     output << ",\"up\":";
     writeNumber(output, velocity.up_mps);
     output << "}";
+}
+
+void writeTrajectoryWorldModel(
+    std::ostringstream& output,
+    const prediction::TrajectoryWorldModelSnapshot& model)
+{
+    output << "{\"version\":" << model.version
+           << ",\"model\":\"" << escapeJson(model.model)
+           << "\",\"generated_at_ms\":" << model.generated_at_ms
+           << ",\"history_window_ms\":" << model.history_window_ms
+           << ",\"horizon_ms\":" << model.horizon_ms
+           << ",\"step_ms\":" << model.step_ms
+           << ",\"tracks\":[";
+    bool first_track = true;
+    for (const auto& track : model.tracks)
+    {
+        if (!first_track) output << ',';
+        first_track = false;
+        output << "{\"uav_id\":" << track.uav_id
+               << ",\"source_timestamp_ms\":" << track.source_timestamp_ms
+               << ",\"history_sample_count\":" << track.history_sample_count
+               << ",\"history_span_ms\":" << track.history_span_ms
+               << ",\"estimated_velocity_enu_mps\":";
+        writeVelocity(output, track.estimated_velocity_enu_mps);
+        output << ",\"estimated_acceleration_enu_mps2\":";
+        writeVelocity(output, track.estimated_acceleration_enu_mps2);
+        output << ",\"fit_rmse_m\":";
+        writeNumber(output, track.fit_rmse_m);
+        output << ",\"points\":[";
+        bool first_point = true;
+        for (const auto& point : track.points)
+        {
+            if (!first_point) output << ',';
+            first_point = false;
+            output << "{\"offset_ms\":" << point.offset_ms
+                   << ",\"position_enu_m\":";
+            writePosition(output, point.position_enu_m);
+            output << '}';
+        }
+        output << "]}";
+    }
+    output << "]}";
 }
 
 void writeDuration(std::ostringstream& output, std::int64_t value)
@@ -192,6 +249,44 @@ core::TimestampMs stateAge(
     return now_ms >= state_timestamp_ms
         ? now_ms - state_timestamp_ms
         : 0;
+}
+
+bool validTrajectoryWorldModel(
+    const prediction::TrajectoryWorldModelSnapshot& model)
+{
+    if (model.version != 1 ||
+        model.model != "RECENT_MOTION_TREND_CA_V1" ||
+        model.generated_at_ms == 0 || model.history_window_ms == 0 ||
+        model.horizon_ms < 2000 || model.horizon_ms > 10000 ||
+        model.step_ms < 20 || model.step_ms > model.horizon_ms ||
+        model.horizon_ms % model.step_ms != 0 || model.tracks.size() > 16)
+        return false;
+    std::set<core::UavId> identifiers;
+    const std::size_t expected_points = static_cast<std::size_t>(
+        model.horizon_ms / model.step_ms) + 1;
+    for (const auto& track : model.tracks)
+    {
+        if (track.uav_id == 0 || !identifiers.insert(track.uav_id).second ||
+            track.source_timestamp_ms == 0 ||
+            track.source_timestamp_ms > model.generated_at_ms ||
+            track.history_sample_count == 0 ||
+            track.history_sample_count > 1024 ||
+            track.history_span_ms > model.history_window_ms ||
+            !finiteVelocity(track.estimated_velocity_enu_mps) ||
+            !finiteVelocity(track.estimated_acceleration_enu_mps2) ||
+            !std::isfinite(track.fit_rmse_m) || track.fit_rmse_m < 0.0 ||
+            track.points.size() != expected_points)
+            return false;
+        for (std::size_t index = 0; index < track.points.size(); ++index)
+        {
+            const auto& point = track.points[index];
+            if (point.offset_ms !=
+                    static_cast<core::TimestampMs>(index) * model.step_ms ||
+                !finitePosition(point.position_enu_m))
+                return false;
+        }
+    }
+    return true;
 }
 
 } // namespace
@@ -375,6 +470,17 @@ void VisualizationSnapshotStore::setPerceptionObstacles(
         perception_obstacles_[std::make_pair(
             obstacle.source_id, obstacle.detection_index)] = obstacle;
     }
+}
+
+void VisualizationSnapshotStore::setTrajectoryWorldModel(
+    const prediction::TrajectoryWorldModelSnapshot& world_model)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    has_trajectory_world_model_ = validTrajectoryWorldModel(world_model);
+    if (has_trajectory_world_model_)
+        trajectory_world_model_ = world_model;
+    else
+        trajectory_world_model_ = prediction::TrajectoryWorldModelSnapshot();
 }
 
 void VisualizationSnapshotStore::setSafetyEnvelope(
@@ -601,6 +707,11 @@ std::string VisualizationSnapshotStore::toJson(
     }
     output << ",\"source\":\"" << escapeJson(safety_envelope_.source)
            << "\"}";
+    if (has_trajectory_world_model_)
+    {
+        output << ",\"trajectory_world_model\":";
+        writeTrajectoryWorldModel(output, trajectory_world_model_);
+    }
     if (has_diagnostics_) {
         output << ",\"dds\":";
         writeDiagnostics(output, diagnostics_);

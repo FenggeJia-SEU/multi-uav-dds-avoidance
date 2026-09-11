@@ -4,7 +4,9 @@ PR5 adds a DDS formation view with scripted triangle/line/column transitions, cr
 
 DDS Topic / QoS / event observability and the isolated-domain demonstration: [DdsObservability.md](DdsObservability.md).
 
-PR4 adds the default **预测与预警** view: constant-velocity forecasts, CPA,
+The **预测与预警** view now prefers the C++ motion-history world model for live
+ZRDDS input and retains the original constant-velocity browser fallback for
+legacy/demo sources. It displays forecasts, CPA,
 age-dependent uncertainty bounds and subsequent-trajectory evidence. See
 [TrajectoryPrediction.md](TrajectoryPrediction.md) for the DDS freshness rules,
 measurement definitions and pending hardware checks. These observer forecasts

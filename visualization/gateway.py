@@ -195,6 +195,62 @@ def _validate_perception_obstacles(obstacles):
         keys.add(key)
 
 
+def _validate_trajectory_world_model(model):
+    if not isinstance(model, dict) or model.get("version") != 1 or \
+            model.get("model") != "RECENT_MOTION_TREND_CA_V1":
+        raise ValueError("invalid trajectory world model identity")
+    generated = _integer(model.get("generated_at_ms"), "world model generated_at_ms")
+    history_window = _integer(model.get("history_window_ms"), "world model history_window_ms")
+    horizon = _integer(model.get("horizon_ms"), "world model horizon_ms")
+    step = _integer(model.get("step_ms"), "world model step_ms")
+    tracks = model.get("tracks")
+    if generated <= 0 or history_window <= 0 or horizon < 2000 or horizon > 10000 or \
+            step < 20 or step > horizon or horizon % step or not isinstance(tracks, list) or \
+            len(tracks) > 16:
+        raise ValueError("invalid trajectory world model bounds")
+    identifiers = set()
+    for track in tracks:
+        if not isinstance(track, dict):
+            raise ValueError("invalid trajectory world model track")
+        uav_id = _integer(track.get("uav_id"), "world model uav_id")
+        source_timestamp = _integer(
+            track.get("source_timestamp_ms"), "world model source_timestamp_ms")
+        sample_count = _integer(
+            track.get("history_sample_count"), "world model history_sample_count")
+        history_span = _integer(track.get("history_span_ms"), "world model history_span_ms")
+        fit_rmse = _finite_float(track.get("fit_rmse_m"), "world model fit_rmse_m")
+        points = track.get("points")
+        if uav_id <= 0 or uav_id in identifiers or source_timestamp <= 0 or \
+                source_timestamp > generated or \
+                sample_count < 1 or sample_count > 1024 or history_span < 0 or \
+                history_span > history_window or \
+                fit_rmse < 0.0 or not isinstance(points, list) or \
+                len(points) != horizon // step + 1 or len(points) > 512:
+            raise ValueError("invalid trajectory world model track bounds")
+        identifiers.add(uav_id)
+        for field in ("estimated_velocity_enu_mps",
+                      "estimated_acceleration_enu_mps2"):
+            vector = track.get(field)
+            if not isinstance(vector, dict):
+                raise ValueError("invalid trajectory world model vector")
+            for axis in ("east", "north", "up"):
+                _finite_float(vector.get(axis), "world model {} {}".format(field, axis))
+        previous = -1
+        for index, point in enumerate(points):
+            if not isinstance(point, dict):
+                raise ValueError("invalid trajectory world model point")
+            offset = _integer(point.get("offset_ms"), "world model point offset_ms")
+            position = point.get("position_enu_m")
+            if offset != index * step or offset > horizon or offset <= previous or \
+                    not isinstance(position, dict):
+                raise ValueError("invalid trajectory world model point bounds")
+            previous = offset
+            for axis in ("east", "north", "up"):
+                _finite_float(position.get(axis), "world model point {}".format(axis))
+        if points[0].get("offset_ms") != 0 or previous != horizon:
+            raise ValueError("trajectory world model grid is incomplete")
+
+
 def validate_snapshot(snapshot):
     if not isinstance(snapshot, dict):
         raise ValueError("snapshot must be a JSON object")
@@ -219,6 +275,11 @@ def validate_snapshot(snapshot):
         _validate_environment_maps(snapshot["environment_maps"])
     if "perception_obstacles" in snapshot:
         _validate_perception_obstacles(snapshot["perception_obstacles"])
+    if "trajectory_world_model" in snapshot:
+        _validate_trajectory_world_model(snapshot["trajectory_world_model"])
+        if snapshot["trajectory_world_model"]["generated_at_ms"] > \
+                snapshot["timestamp_ms"]:
+            raise ValueError("trajectory world model is future-dated")
 
 
 def refresh_live_staleness(snapshot, current_ms, stale_after_ms):
