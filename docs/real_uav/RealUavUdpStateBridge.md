@@ -58,6 +58,7 @@ Example for UAV 3:
 ```powershell
 .\out\build\x64-Debug-v140-ZRDDS\Debug\real_uav_udp_zrdds_bridge.exe `
   --uav-id 3 `
+  --domain-id 80 `
   --listen-address 0.0.0.0 `
   --listen-port 15003 `
   --source-address 192.168.1.144 `
@@ -67,6 +68,10 @@ Example for UAV 3:
   --max-horizontal-speed-mps 2.0 `
   --max-vertical-speed-mps 1.0
 ```
+
+Every Windows process in the same real-aircraft chain must use the same
+`--domain-id`; the shared default is 80. Do not place a simulation publisher on
+that domain during a hardware session.
 
 The numeric limits above are a startup example, not approved site values.
 Before a propeller-on run, measure the permitted ENU radius and altitude range

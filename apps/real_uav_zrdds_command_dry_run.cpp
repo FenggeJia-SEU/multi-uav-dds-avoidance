@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "multi_uav/communication/ZrddsCommunication.hpp"
+#include "multi_uav/platform/RealUavRuntimeDefaults.hpp"
 #include "multi_uav/platform/RealUavCommandForwarder.hpp"
 
 namespace
@@ -29,6 +30,8 @@ void signalHandler(int)
 struct AppConfig
 {
 	multi_uav::core::UavId uav_id = 0;
+	std::uint32_t domain_id =
+		multi_uav::platform::kDefaultRealUavDdsDomainId;
 	multi_uav::core::TimestampMs max_age_ms = 300;
 	multi_uav::core::TimestampMs max_future_ms = 100;
 	double max_horizontal_speed_mps = 0.0;
@@ -44,6 +47,7 @@ void printUsage()
 		<< "--max-horizontal-speed-mps <m/s> "
 		<< "--max-vertical-speed-mps <m/s> [options]\n"
 		<< "Options:\n"
+		<< "  --domain-id <0..230>    DDS domain (default 80)\n"
 		<< "  --max-age-ms <ms>       Command age limit 1..300 "
 		<< "(default 300)\n"
 		<< "  --max-future-ms <ms>    Future-clock limit 0..100 "
@@ -120,6 +124,16 @@ ArgumentParseResult parseArguments(int argc, char** argv, AppConfig& config)
 				return ArgumentParseResult::Error;
 			}
 			config.uav_id = static_cast<multi_uav::core::UavId>(parsed);
+		}
+		else if (argument == "--domain-id")
+		{
+			if (!parseUnsigned(value, parsed) ||
+				parsed > multi_uav::platform::kMaximumRealUavDdsDomainId)
+			{
+				std::cerr << "Invalid DDS domain" << std::endl;
+				return ArgumentParseResult::Error;
+			}
+			config.domain_id = static_cast<std::uint32_t>(parsed);
 		}
 		else if (argument == "--max-horizontal-speed-mps")
 		{
@@ -258,7 +272,8 @@ int main(int argc, char** argv)
 		return parse_result == ArgumentParseResult::Help ? 0 : 2;
 	}
 
-	multi_uav::communication::ZrddsCommunication communication;
+	multi_uav::communication::ZrddsCommunication communication(
+		config.domain_id);
 	if (!communication.start(config.uav_id))
 	{
 		std::cerr << "ZRDDS start failed for UAV " << config.uav_id
@@ -283,6 +298,7 @@ int main(int argc, char** argv)
 	std::signal(SIGINT, signalHandler);
 	std::signal(SIGTERM, signalHandler);
 	std::cout << "DRY RUN ONLY for UAV " << config.uav_id
+		<< " on DDS domain " << config.domain_id
 		<< ". No UDP socket or flight-control output is active." << std::endl;
 	std::cout << "limits: horizontal=" << config.max_horizontal_speed_mps
 		<< " m/s, vertical=" << config.max_vertical_speed_mps

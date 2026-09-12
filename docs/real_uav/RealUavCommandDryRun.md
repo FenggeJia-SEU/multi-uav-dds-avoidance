@@ -27,10 +27,14 @@ are required. Example for a 30-second observation of UAV 3:
 ```powershell
 .\out\build\x64-Debug-v140-ZRDDS\Debug\real_uav_zrdds_command_dry_run.exe `
   --uav-id 3 `
+  --domain-id 80 `
   --max-horizontal-speed-mps 2.0 `
   --max-vertical-speed-mps 0.5 `
   --duration-ms 30000
 ```
+
+The observer defaults to the shared real-UAV Domain 80. If the session uses a
+different domain, pass that same value to every real-UAV ZRDDS process.
 
 Do not copy example limits to an aircraft without checking its vendor manual
 and the team's test envelope. Omitting `--duration-ms` or setting it to zero

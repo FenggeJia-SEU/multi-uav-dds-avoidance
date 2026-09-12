@@ -15,6 +15,7 @@
 #include <string>
 
 #include "multi_uav/communication/ZrddsCommunication.hpp"
+#include "multi_uav/platform/RealUavRuntimeDefaults.hpp"
 #include "multi_uav/platform/RealUavUdpObjectDetectionIngress.hpp"
 
 namespace
@@ -34,7 +35,8 @@ BOOL WINAPI consoleHandler(DWORD signal)
 
 struct Options
 {
-    std::uint32_t domain_id = 0;
+    std::uint32_t domain_id =
+        multi_uav::platform::kDefaultRealUavDdsDomainId;
     multi_uav::core::UavId source_id = 0;
     std::string listen_address = "0.0.0.0";
     std::uint16_t listen_port = 15011;
@@ -58,7 +60,7 @@ void usage()
         << "Options:\n"
         << "  --source-id <uint32>          camera/UAV identity (required)\n"
         << "  --trusted-sender <IPv4>       Raspberry Pi address (required)\n"
-        << "  --domain-id <0..230>          DDS domain (default 0)\n"
+        << "  --domain-id <0..230>          DDS domain (default 80)\n"
         << "  --listen-address <IPv4>       bind address (default 0.0.0.0)\n"
         << "  --listen-port <1..65535>      UDP port (default 15011)\n"
         << "  --help                        show this message\n";
@@ -86,7 +88,8 @@ Options parseOptions(int argc, char** argv)
             }
             else if (argument == "--domain-id")
             {
-                if (parsed > 230) throw std::runtime_error("--domain-id must be in [0, 230]");
+                if (parsed > multi_uav::platform::kMaximumRealUavDdsDomainId)
+                    throw std::runtime_error("--domain-id must be in [0, 230]");
                 result.domain_id = static_cast<std::uint32_t>(parsed);
             }
             else if (argument == "--listen-port")

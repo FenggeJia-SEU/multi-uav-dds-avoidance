@@ -16,12 +16,20 @@
 - Deterministic kinematic simulation supports standard two/three-UAV scenarios, conservative command expiry, reproducible communication faults and a Mock Pub/Sub demo.
 - A Windows read-only UDP ingress validates Raspberry Pi state identity,
   freshness and operator-supplied physical envelopes before republishing it as
-  ZRDDS `UAV_STATE`.
-- A transport-neutral real-UAV command egress core validates velocity, identity and freshness and serializes a versioned UDP record; no command socket or flight-control output is active yet.
+  ZRDDS `UAV_STATE` on the explicitly selected real-UAV DDS domain.
+- A transport-neutral real-UAV command egress core validates velocity, identity
+  and freshness and serializes a versioned UDP record. The Windows unicast
+  sender and Raspberry Pi receiver/ROS adapter are implemented behind their
+  existing endpoint, output-enable and nonzero-output safety gates.
 - A matching transport-neutral Raspberry Pi receiver core independently validates command records and resolves missing or expired input to a conservative zero velocity.
 - A transport-neutral real-UAV command forwarder composes DDS command consumption with egress validation and retry-safe datagram delivery.
 - A Windows ZRDDS dry-run observer exercises the real command path and prints would-be UDP records without opening a socket.
 - A Windows fixed-endpoint UDP sender consumes validated ZRDDS commands and sends only to one configured Raspberry Pi unicast address; it contains no ROS 2 or flight-control output.
+- All real-UAV Windows ZRDDS processes expose the same `--domain-id` option and
+  default to Domain 80, including the YOLO detection bridge.
+- The final ROS 2 mission adapter requires an explicit physical envelope for
+  `/odom_global_*` position, altitude and velocity before it can capture or
+  reuse a position/yaw reference.
 - A Raspberry Pi/POSIX dry-run receiver validates real UDP source addresses, command records and watchdog expiry without producing flight-control output.
 - A reviewed real-UAV safety profile maps the initial-flight 1.0 m combined planning floor and 1.5 m / 1.0 m CPA warning envelope into every supported real-aircraft detector and planner without changing experiment defaults.
 - Automated CTest coverage includes unit, closed-loop, communication and multi-node simulation integration tests.

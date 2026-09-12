@@ -91,8 +91,13 @@ local and peer `UAV_STATE` samples:
 ```powershell
 & ..\out\pr8z\Debug\real_uav_avoidance_node.exe `
   --uav-id 3 `
-  --controller-id 9000
+  --controller-id 9000 `
+  --domain-id 80
 ```
+
+`--domain-id` accepts `0..230` and defaults to the shared real-UAV Domain 80.
+The state bridges, avoidance nodes, YOLO bridges, command observers, command
+senders and visualization feed used in one session must select the same domain.
 
 Press Ctrl+C to stop. For a bounded dry observation, add `--duration-ms 30000`.
 Safety values may be widened on the command line, but attempts to set the

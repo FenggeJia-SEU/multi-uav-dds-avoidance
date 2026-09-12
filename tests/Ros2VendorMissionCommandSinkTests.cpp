@@ -141,6 +141,39 @@ void testOdometryConversionAndQuaternionYaw()
 	require(std::fabs(state.yaw_rad - 1.5707963267948966) < 1e-12,
 		"quaternion converts to yaw");
 
+	Ros2OdometryStateProviderConfig envelope;
+	envelope.odometry_topic = "/pr10_test/odom";
+	envelope.max_horizontal_position_m = 25.0;
+	envelope.min_up_m = -5.0;
+	envelope.max_up_m = 30.0;
+	envelope.max_horizontal_speed_mps = 3.0;
+	envelope.max_vertical_speed_mps = 0.5;
+	require(isWithinOdometryStateEnvelope(state, envelope),
+		"exact odometry altitude and vertical-speed boundaries are accepted");
+
+	CurrentVehicleState outside = state;
+	outside.position_x_m = 25.001;
+	outside.position_y_m = 0.0;
+	require(!isWithinOdometryStateEnvelope(outside, envelope),
+		"horizontal position outside the output envelope is rejected");
+	outside = state;
+	outside.position_z_m = -5.001;
+	require(!isWithinOdometryStateEnvelope(outside, envelope),
+		"altitude outside the output envelope is rejected");
+	outside = state;
+	outside.velocity_x_mps = 3.001;
+	outside.velocity_y_mps = 0.0;
+	require(!isWithinOdometryStateEnvelope(outside, envelope),
+		"horizontal speed outside the output envelope is rejected");
+	outside = state;
+	outside.velocity_z_mps = -0.501;
+	require(!isWithinOdometryStateEnvelope(outside, envelope),
+		"vertical speed outside the output envelope is rejected");
+
+	envelope.max_horizontal_position_m = 0.0;
+	require(!isWithinOdometryStateEnvelope(state, envelope),
+		"missing output state envelope fails closed");
+
 	message.pose.pose.orientation.x = 0.0;
 	message.pose.pose.orientation.y = 0.0;
 	message.pose.pose.orientation.z = 0.0;

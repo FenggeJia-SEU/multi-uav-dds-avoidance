@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "multi_uav/communication/ZrddsCommunication.hpp"
+#include "multi_uav/platform/RealUavRuntimeDefaults.hpp"
 #include "multi_uav/platform/RealUavCommandForwarder.hpp"
 #include "multi_uav/platform/RealUavUdpCommandSocketSender.hpp"
 
@@ -30,6 +31,8 @@ void signalHandler(int)
 struct AppConfig
 {
 	multi_uav::core::UavId uav_id = 0;
+	std::uint32_t domain_id =
+		multi_uav::platform::kDefaultRealUavDdsDomainId;
 	std::string source_ipv4;
 	std::string destination_ipv4;
 	std::uint16_t destination_port = 0;
@@ -51,6 +54,7 @@ void printUsage()
 		<< "--max-horizontal-speed-mps <m/s> "
 		<< "--max-vertical-speed-mps <m/s> [options]\n"
 		<< "Options:\n"
+		<< "  --domain-id <0..230>    DDS domain (default 80)\n"
 		<< "  --max-age-ms <ms>       Command age limit 1..300 "
 		<< "(default 300)\n"
 		<< "  --max-future-ms <ms>    Future-clock limit 0..100 "
@@ -126,6 +130,16 @@ ArgumentParseResult parseArguments(int argc, char** argv, AppConfig& config)
 				return ArgumentParseResult::Error;
 			}
 			config.uav_id = static_cast<multi_uav::core::UavId>(parsed);
+		}
+		else if (argument == "--domain-id")
+		{
+			if (!parseUnsigned(value, parsed) ||
+				parsed > multi_uav::platform::kMaximumRealUavDdsDomainId)
+			{
+				std::cerr << "Invalid DDS domain" << std::endl;
+				return ArgumentParseResult::Error;
+			}
+			config.domain_id = static_cast<std::uint32_t>(parsed);
 		}
 		else if (argument == "--source-address")
 		{
@@ -255,7 +269,8 @@ int main(int argc, char** argv)
 		return 1;
 	}
 
-	multi_uav::communication::ZrddsCommunication communication;
+	multi_uav::communication::ZrddsCommunication communication(
+		config.domain_id);
 	if (!communication.start(config.uav_id))
 	{
 		std::cerr << "ZRDDS start failed for UAV " << config.uav_id
@@ -279,6 +294,7 @@ int main(int argc, char** argv)
 	std::signal(SIGTERM, signalHandler);
 	std::cout << "[SAFETY] REAL UDP OUTPUT ENABLED" << std::endl;
 	std::cout << "[SAFETY] target_uav_id=" << config.uav_id
+		<< " dds_domain_id=" << config.domain_id
 		<< " source_ipv4=" << config.source_ipv4
 		<< " destination=" << config.destination_ipv4 << ':'
 		<< config.destination_port << std::endl;

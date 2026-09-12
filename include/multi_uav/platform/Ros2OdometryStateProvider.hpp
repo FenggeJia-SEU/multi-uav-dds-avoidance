@@ -23,9 +23,18 @@ struct Ros2OdometryStateProviderConfig
 {
 	std::string odometry_topic;
 	std::size_t qos_depth = 10;
+	double max_horizontal_position_m = 0.0;
+	double min_up_m = 0.0;
+	double max_up_m = 0.0;
+	double max_horizontal_speed_mps = 0.0;
+	double max_vertical_speed_mps = 0.0;
 };
 
-/** Optional ROS2 state source; it only caches Odometry and reports freshness. */
+bool isWithinOdometryStateEnvelope(
+	const CurrentVehicleState& state,
+	const Ros2OdometryStateProviderConfig& config);
+
+/** ROS2 state source with freshness and explicit physical-envelope checks. */
 class Ros2OdometryStateProvider final : public IVendorVehicleStateProvider
 {
 public:

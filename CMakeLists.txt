@@ -1068,8 +1068,23 @@ if(BUILD_TESTING)
         if(WIN32)
             add_test(NAME real_uav_yolo_zrdds_bridge_help
                 COMMAND real_uav_yolo_zrdds_bridge --help)
-            set_tests_properties(real_uav_yolo_zrdds_bridge_help PROPERTIES
+            add_test(NAME real_uav_yolo_zrdds_bridge_rejects_invalid_domain
+                COMMAND real_uav_yolo_zrdds_bridge --domain-id 231)
+            add_test(NAME real_uav_udp_zrdds_bridge_rejects_invalid_domain
+                COMMAND real_uav_udp_zrdds_bridge --domain-id 231)
+            set_tests_properties(
+                real_uav_yolo_zrdds_bridge_rejects_invalid_domain
+                real_uav_udp_zrdds_bridge_rejects_invalid_domain
+                PROPERTIES WILL_FAIL TRUE TIMEOUT 10)
+            set_tests_properties(
+                real_uav_yolo_zrdds_bridge_help
+                real_uav_yolo_zrdds_bridge_rejects_invalid_domain
+                PROPERTIES
                 WORKING_DIRECTORY "$<TARGET_FILE_DIR:real_uav_yolo_zrdds_bridge>")
+            set_tests_properties(
+                real_uav_udp_zrdds_bridge_rejects_invalid_domain
+                PROPERTIES
+                WORKING_DIRECTORY "$<TARGET_FILE_DIR:real_uav_udp_zrdds_bridge>")
         endif()
         add_visualization_dds_tool(formation_communication_zrdds_integration_tests
             tests/FormationCommunicationTests.cpp)
@@ -1225,6 +1240,15 @@ if(BUILD_TESTING)
         )
 
         add_test(
+            NAME real_uav_avoidance_node_rejects_invalid_domain
+            COMMAND real_uav_avoidance_node --domain-id 231
+        )
+        set_tests_properties(
+            real_uav_avoidance_node_rejects_invalid_domain
+            PROPERTIES WILL_FAIL TRUE TIMEOUT 10
+        )
+
+        add_test(
             NAME real_uav_avoidance_node_rejects_warning_below_floor
             COMMAND real_uav_avoidance_node
                 --uav-id 3
@@ -1288,6 +1312,15 @@ if(BUILD_TESTING)
         )
 
         add_test(
+            NAME real_uav_zrdds_command_dry_run_rejects_invalid_domain
+            COMMAND real_uav_zrdds_command_dry_run --domain-id 231
+        )
+        set_tests_properties(
+            real_uav_zrdds_command_dry_run_rejects_invalid_domain
+            PROPERTIES WILL_FAIL TRUE TIMEOUT 10
+        )
+
+        add_test(
             NAME real_uav_zrdds_command_dry_run_smoke
             COMMAND real_uav_zrdds_command_dry_run
                 --uav-id 4242001
@@ -1338,6 +1371,15 @@ if(BUILD_TESTING)
                 PROPERTIES
                 PASS_REGULAR_EXPRESSION "REAL UDP OUTPUT ENABLED"
                 TIMEOUT 10
+            )
+
+            add_test(
+                NAME real_uav_zrdds_udp_command_sender_rejects_invalid_domain
+                COMMAND real_uav_zrdds_udp_command_sender --domain-id 231
+            )
+            set_tests_properties(
+                real_uav_zrdds_udp_command_sender_rejects_invalid_domain
+                PROPERTIES WILL_FAIL TRUE TIMEOUT 10
             )
 
             add_test(
@@ -1529,6 +1571,9 @@ if(BUILD_TESTING)
                     --source-address 127.0.0.1
                     --max-horizontal-speed-mps 2.0
                     --max-vertical-speed-mps 1.0
+                    --max-horizontal-position-m 20.0
+                    --min-up-m -0.2
+                    --max-up-m 3.0
                     --odometry-topic /pr10_test/odom
                     --mission-topic /pr10_test/mission
                     --duration-ms 1

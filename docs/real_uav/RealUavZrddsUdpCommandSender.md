@@ -71,12 +71,17 @@ endpoint and the Windows interface address used by PR6 before every session.
 ```powershell
 & ..\out\pr9z\Debug\real_uav_zrdds_udp_command_sender.exe `
   --uav-id 3 `
+  --domain-id 80 `
   --source-address <WINDOWS_IPV4> `
   --destination-address <RASPBERRY_PI_IPV4> `
   --destination-port <PR6_COMMAND_PORT> `
   --max-horizontal-speed-mps 2.0 `
   --max-vertical-speed-mps 0.5
 ```
+
+The DDS domain defaults to 80, but it is shown explicitly because it must match
+the state bridge, avoidance node, YOLO bridge and any dry-run observer used in
+the same real-aircraft session.
 
 The startup output must contain both `REAL UDP OUTPUT ENABLED` and
 `single_unicast_only=true`, together with the exact source and destination

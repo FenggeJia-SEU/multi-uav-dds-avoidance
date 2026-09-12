@@ -15,6 +15,7 @@
 #include <string>
 
 #include "multi_uav/communication/ZrddsCommunication.hpp"
+#include "multi_uav/platform/RealUavRuntimeDefaults.hpp"
 #include "multi_uav/platform/RealUavUdpStateIngress.hpp"
 
 namespace
@@ -36,6 +37,8 @@ BOOL WINAPI consoleHandler(DWORD signal)
 struct AppConfig
 {
 	multi_uav::core::UavId uav_id = 0;
+	std::uint32_t domain_id =
+		multi_uav::platform::kDefaultRealUavDdsDomainId;
 	std::string listen_address = "0.0.0.0";
 	std::uint16_t listen_port = 15001;
 	std::string source_address;
@@ -53,6 +56,7 @@ void printUsage()
 	std::cout
 		<< "Usage: real_uav_udp_zrdds_bridge --uav-id <id> [options]\n"
 		<< "Options:\n"
+		<< "  --domain-id <0..230>     DDS domain (default 80)\n"
 		<< "  --listen-address <IPv4>  Bind address (default 0.0.0.0)\n"
 		<< "  --listen-port <port>     UDP port (default 15001)\n"
 		<< "  --source-address <IPv4>  Required Raspberry Pi source address\n"
@@ -141,6 +145,16 @@ ArgumentParseResult parseArguments(int argc, char** argv, AppConfig& config)
 				return ArgumentParseResult::Error;
 			}
 			config.uav_id = static_cast<multi_uav::core::UavId>(parsed);
+		}
+		else if (argument == "--domain-id")
+		{
+			if (!parseUnsigned(value, parsed) ||
+				parsed > multi_uav::platform::kMaximumRealUavDdsDomainId)
+			{
+				std::cerr << "Invalid DDS domain" << std::endl;
+				return ArgumentParseResult::Error;
+			}
+			config.domain_id = static_cast<std::uint32_t>(parsed);
 		}
 		else if (argument == "--listen-address")
 		{
@@ -325,7 +339,8 @@ int main(int argc, char** argv)
 		return 1;
 	}
 
-	multi_uav::communication::ZrddsCommunication communication;
+	multi_uav::communication::ZrddsCommunication communication(
+		config.domain_id);
 	if (!communication.start(config.uav_id))
 	{
 		std::cerr << "ZRDDS start failed for UAV " << config.uav_id << std::endl;
@@ -353,7 +368,8 @@ int main(int argc, char** argv)
 	std::cout << "Read-only UDP -> ZRDDS bridge listening on "
 		<< config.listen_address << ':' << config.listen_port
 		<< " for UAV " << config.uav_id
-		<< ", accepting source " << config.source_address << std::endl;
+		<< ", accepting source " << config.source_address
+		<< ", domain " << config.domain_id << std::endl;
 	std::cout << "Physical envelope: horizontal radius <= "
 		<< config.max_horizontal_position_m << " m, up in ["
 		<< config.min_up_m << ", " << config.max_up_m
