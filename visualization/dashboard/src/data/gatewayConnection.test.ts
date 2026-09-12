@@ -50,6 +50,24 @@ describe("gateway lifecycle", () => {
     expect(callbacks.onState).toHaveBeenLastCalledWith("STALLED", expect.any(String));
     stop();
   });
+  it("rejects binary frames and recovers after the next valid snapshot", () => {
+    const { sockets, callbacks, stop } = setup();
+
+    sockets[0].onopen?.();
+
+    sockets[0].onmessage?.({
+      data: new Uint8Array([1, 2, 3]),
+    } as unknown as { data: string });
+
+    expect(callbacks.onInvalid).toHaveBeenCalledOnce();
+    expect(callbacks.onSnapshot).not.toHaveBeenCalled();
+
+    sockets[0].emit(frame());
+
+    expect(callbacks.onSnapshot).toHaveBeenLastCalledWith(frame(), true);
+
+    stop();
+  });
   it("reconnects without generating demo data and resets the incoming trajectory", () => {
     const { sockets, callbacks, stop } = setup();
     sockets[0].emit(frame());
