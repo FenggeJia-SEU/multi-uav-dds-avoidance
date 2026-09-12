@@ -19,6 +19,7 @@ constexpr std::size_t kRealUavUdpStateMaxPacketBytes = 512;
 enum class RealUavUdpStateIngressStatus : std::uint8_t
 {
 	Accepted = 0,
+	InvalidConfiguration,
 	EmptyPacket,
 	PacketTooLarge,
 	EmbeddedNull,
@@ -31,6 +32,10 @@ enum class RealUavUdpStateIngressStatus : std::uint8_t
 	StaleTimestamp,
 	FutureTimestamp,
 	NonMonotonicTimestamp,
+	HorizontalPositionExceeded,
+	AltitudeOutsideEnvelope,
+	HorizontalSpeedExceeded,
+	VerticalSpeedExceeded,
 	PublishFailed
 };
 
@@ -41,6 +46,11 @@ struct RealUavUdpStateIngressConfig
 	core::UavId expected_uav_id = 0;
 	core::TimestampMs max_state_age_ms = 1000;
 	core::TimestampMs max_future_skew_ms = 1000;
+	double max_horizontal_position_m = 0.0;
+	double min_up_m = 0.0;
+	double max_up_m = 0.0;
+	double max_horizontal_speed_mps = 0.0;
+	double max_vertical_speed_mps = 0.0;
 };
 
 /**

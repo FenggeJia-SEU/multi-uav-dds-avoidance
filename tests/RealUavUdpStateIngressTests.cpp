@@ -17,6 +17,20 @@ using multi_uav::platform::RealUavUdpStateIngress;
 using multi_uav::platform::RealUavUdpStateIngressConfig;
 using multi_uav::platform::RealUavUdpStateIngressStatus;
 
+RealUavUdpStateIngressConfig validConfig()
+{
+	RealUavUdpStateIngressConfig config;
+	config.expected_uav_id = 3;
+	config.max_state_age_ms = 1000;
+	config.max_future_skew_ms = 1000;
+	config.max_horizontal_position_m = 100.0;
+	config.min_up_m = -5.0;
+	config.max_up_m = 50.0;
+	config.max_horizontal_speed_mps = 10.0;
+	config.max_vertical_speed_mps = 10.0;
+	return config;
+}
+
 void require(bool condition, const char* message)
 {
 	if (!condition)
@@ -41,8 +55,7 @@ void testValidPacketPublishesExactState()
 	require(publisher.start(3), "start publisher");
 	require(receiver.start(99), "start receiver");
 
-	RealUavUdpStateIngressConfig config;
-	config.expected_uav_id = 3;
+	RealUavUdpStateIngressConfig config = validConfig();
 	config.max_state_age_ms = 1000;
 	config.max_future_skew_ms = 100;
 	RealUavUdpStateIngress ingress(config, publisher);
@@ -76,8 +89,7 @@ void testMalformedPacketsAreRejected()
 {
 	MockCommunication publisher;
 	require(publisher.start(3), "start malformed publisher");
-	RealUavUdpStateIngressConfig config;
-	config.expected_uav_id = 3;
+	RealUavUdpStateIngressConfig config = validConfig();
 	config.max_state_age_ms = 1000;
 	config.max_future_skew_ms = 1000;
 	RealUavUdpStateIngress ingress(config, publisher);
@@ -121,8 +133,7 @@ void testIdentityFreshnessAndOrderingGates()
 {
 	MockCommunication publisher;
 	require(publisher.start(3), "start gate publisher");
-	RealUavUdpStateIngressConfig config;
-	config.expected_uav_id = 3;
+	RealUavUdpStateIngressConfig config = validConfig();
 	config.max_state_age_ms = 100;
 	config.max_future_skew_ms = 20;
 	RealUavUdpStateIngress ingress(config, publisher);
@@ -155,8 +166,7 @@ void testIdentityFreshnessAndOrderingGates()
 void testPublishFailureDoesNotAdvanceTimestamp()
 {
 	MockCommunication publisher;
-	RealUavUdpStateIngressConfig config;
-	config.expected_uav_id = 3;
+	RealUavUdpStateIngressConfig config = validConfig();
 	config.max_state_age_ms = 100;
 	config.max_future_skew_ms = 100;
 	RealUavUdpStateIngress ingress(config, publisher);
@@ -173,6 +183,85 @@ void testPublishFailureDoesNotAdvanceTimestamp()
 		"same state can retry after backend recovery");
 }
 
+void testPhysicalEnvelopeRejectsImplausibleState()
+{
+	MockCommunication publisher;
+	require(publisher.start(3), "start envelope publisher");
+	RealUavUdpStateIngressConfig config = validConfig();
+	config.max_vertical_speed_mps = 5.0;
+	RealUavUdpStateIngress ingress(config, publisher);
+
+	require(process(ingress,
+		"UAV_STATE_V1,3,1000,80,60.001,1,0,0,0", 1000) ==
+		RealUavUdpStateIngressStatus::HorizontalPositionExceeded,
+		"horizontal position outside envelope rejected");
+	require(process(ingress,
+		"UAV_STATE_V1,3,1000,0,0,50.001,0,0,0", 1000) ==
+		RealUavUdpStateIngressStatus::AltitudeOutsideEnvelope,
+		"altitude outside envelope rejected");
+	require(process(ingress,
+		"UAV_STATE_V1,3,1000,0,0,1,8,6.001,0", 1000) ==
+		RealUavUdpStateIngressStatus::HorizontalSpeedExceeded,
+		"horizontal speed outside envelope rejected");
+	require(process(ingress,
+		"UAV_STATE_V1,3,1000,0,0,1,0,0,-5.001", 1000) ==
+		RealUavUdpStateIngressStatus::VerticalSpeedExceeded,
+		"vertical speed outside envelope rejected");
+	require(!ingress.hasAcceptedTimestamp(),
+		"rejected physical states do not advance ordering baseline");
+	require(process(ingress,
+		"UAV_STATE_V1,3,1000,80,60,-5,8,6,-5", 1000) ==
+		RealUavUdpStateIngressStatus::Accepted,
+		"exact lower physical envelope boundaries accepted");
+	ingress.reset();
+	require(process(ingress,
+		"UAV_STATE_V1,3,1001,-80,-60,50,-8,-6,5", 1001) ==
+		RealUavUdpStateIngressStatus::Accepted,
+		"exact upper physical envelope boundaries accepted");
+}
+
+void testInvalidPhysicalEnvelopeFailsClosed()
+{
+	MockCommunication publisher;
+	require(publisher.start(3), "start invalid envelope publisher");
+	const std::string packet = "UAV_STATE_V1,3,1000,0,0,1,0,0,0";
+
+	RealUavUdpStateIngressConfig invalid = validConfig();
+	invalid.max_horizontal_position_m = 0.0;
+	RealUavUdpStateIngress invalid_position(invalid, publisher);
+	require(process(invalid_position, packet, 1000) ==
+		RealUavUdpStateIngressStatus::InvalidConfiguration,
+		"missing horizontal position limit fails closed");
+
+	invalid = validConfig();
+	invalid.max_up_m = invalid.min_up_m;
+	RealUavUdpStateIngress invalid_altitude(invalid, publisher);
+	require(process(invalid_altitude, packet, 1000) ==
+		RealUavUdpStateIngressStatus::InvalidConfiguration,
+		"empty altitude range fails closed");
+
+	invalid = validConfig();
+	invalid.max_horizontal_speed_mps = 0.0;
+	RealUavUdpStateIngress invalid_horizontal_speed(invalid, publisher);
+	require(process(invalid_horizontal_speed, packet, 1000) ==
+		RealUavUdpStateIngressStatus::InvalidConfiguration,
+		"missing horizontal speed limit fails closed");
+
+	invalid = validConfig();
+	invalid.max_vertical_speed_mps = 0.0;
+	RealUavUdpStateIngress invalid_vertical_speed(invalid, publisher);
+	require(process(invalid_vertical_speed, packet, 1000) ==
+		RealUavUdpStateIngressStatus::InvalidConfiguration,
+		"missing vertical speed limit fails closed");
+
+	RealUavUdpStateIngressConfig exact_time = validConfig();
+	exact_time.max_state_age_ms = 0;
+	RealUavUdpStateIngress zero_age(exact_time, publisher);
+	require(process(zero_age, packet, 1000) ==
+		RealUavUdpStateIngressStatus::Accepted,
+		"zero age remains valid for an exact-timestamp-only policy");
+}
+
 } // namespace
 
 int main()
@@ -181,6 +270,8 @@ int main()
 	testMalformedPacketsAreRejected();
 	testIdentityFreshnessAndOrderingGates();
 	testPublishFailureDoesNotAdvanceTimestamp();
+	testPhysicalEnvelopeRejectsImplausibleState();
+	testInvalidPhysicalEnvelopeFailsClosed();
 	std::cout << "[PASS] real UAV UDP state ingress tests" << std::endl;
 	return 0;
 }

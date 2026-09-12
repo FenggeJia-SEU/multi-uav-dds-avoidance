@@ -38,6 +38,9 @@ Requirements:
   are rejected.
 - By default, samples older than 1000 ms or more than 1000 ms in the future are
   rejected. The exact boundary is accepted.
+- The operator must provide a local ENU position/altitude envelope and
+  horizontal/vertical speed limits. Finite values outside those limits are
+  rejected before publication to DDS; the exact boundaries are accepted.
 
 The bridge never retimestamps a sample. DDS consumers therefore see the real
 source time and can apply the existing freshness policy correctly.
@@ -57,8 +60,19 @@ Example for UAV 3:
   --uav-id 3 `
   --listen-address 0.0.0.0 `
   --listen-port 15003 `
-  --source-address 192.168.1.144
+  --source-address 192.168.1.144 `
+  --max-horizontal-position-m 20 `
+  --min-up-m -0.2 `
+  --max-up-m 3.0 `
+  --max-horizontal-speed-mps 2.0 `
+  --max-vertical-speed-mps 1.0
 ```
+
+The numeric limits above are a startup example, not approved site values.
+Before a propeller-on run, measure the permitted ENU radius and altitude range
+from the active UWB origin, confirm the aircraft speed limits, and record the
+reviewed values in the test evidence. Do not widen a limit merely to suppress a
+rejection.
 
 For three UAVs, start three processes with unique UAV IDs and UDP ports, for
 example 15001, 15002 and 15003. Configure each Raspberry Pi to send only its own
@@ -78,5 +92,5 @@ message on startup. Stop it with Ctrl+C.
 5. Verify UAV ID, source timestamp, units, sign conventions and approximately
    10 Hz publication before adding another UAV.
 
-The ROS 2-to-UDP sender is deliberately not defined here because the vendor's
-actual Topic name and message type must be confirmed on hardware first.
+The matching ROS 2-to-UDP sender and its verified FanciSwarm/UWB axis mapping
+are documented in [`Ros2UdpStateUplink.md`](Ros2UdpStateUplink.md).

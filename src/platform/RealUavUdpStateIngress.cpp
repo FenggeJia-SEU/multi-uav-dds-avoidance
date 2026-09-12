@@ -162,6 +162,19 @@ RealUavUdpStateIngressStatus parsePacket(
 	return RealUavUdpStateIngressStatus::Accepted;
 }
 
+bool hasValidPhysicalEnvelope(const RealUavUdpStateIngressConfig& config)
+{
+	return std::isfinite(config.max_horizontal_position_m) &&
+		config.max_horizontal_position_m > 0.0 &&
+		std::isfinite(config.min_up_m) &&
+		std::isfinite(config.max_up_m) &&
+		config.max_up_m > config.min_up_m &&
+		std::isfinite(config.max_horizontal_speed_mps) &&
+		config.max_horizontal_speed_mps > 0.0 &&
+		std::isfinite(config.max_vertical_speed_mps) &&
+		config.max_vertical_speed_mps > 0.0;
+}
+
 } // namespace
 
 const char* toString(RealUavUdpStateIngressStatus status)
@@ -170,6 +183,8 @@ const char* toString(RealUavUdpStateIngressStatus status)
 	{
 	case RealUavUdpStateIngressStatus::Accepted:
 		return "accepted";
+	case RealUavUdpStateIngressStatus::InvalidConfiguration:
+		return "invalid_configuration";
 	case RealUavUdpStateIngressStatus::EmptyPacket:
 		return "empty_packet";
 	case RealUavUdpStateIngressStatus::PacketTooLarge:
@@ -194,6 +209,14 @@ const char* toString(RealUavUdpStateIngressStatus status)
 		return "future_timestamp";
 	case RealUavUdpStateIngressStatus::NonMonotonicTimestamp:
 		return "non_monotonic_timestamp";
+	case RealUavUdpStateIngressStatus::HorizontalPositionExceeded:
+		return "horizontal_position_exceeded";
+	case RealUavUdpStateIngressStatus::AltitudeOutsideEnvelope:
+		return "altitude_outside_envelope";
+	case RealUavUdpStateIngressStatus::HorizontalSpeedExceeded:
+		return "horizontal_speed_exceeded";
+	case RealUavUdpStateIngressStatus::VerticalSpeedExceeded:
+		return "vertical_speed_exceeded";
 	case RealUavUdpStateIngressStatus::PublishFailed:
 		return "publish_failed";
 	default:
@@ -216,6 +239,11 @@ RealUavUdpStateIngressStatus RealUavUdpStateIngress::processDatagram(
 	std::size_t size,
 	core::TimestampMs now_ms)
 {
+	if (!hasValidPhysicalEnvelope(config_))
+	{
+		return RealUavUdpStateIngressStatus::InvalidConfiguration;
+	}
+
 	core::UavState state;
 	const RealUavUdpStateIngressStatus parse_status =
 		parsePacket(data, size, state);
@@ -247,6 +275,29 @@ RealUavUdpStateIngressStatus RealUavUdpStateIngress::processDatagram(
 		state.timestamp_ms <= last_accepted_timestamp_)
 	{
 		return RealUavUdpStateIngressStatus::NonMonotonicTimestamp;
+	}
+
+	if (std::hypot(state.position.east_m, state.position.north_m) >
+		config_.max_horizontal_position_m)
+	{
+		return RealUavUdpStateIngressStatus::HorizontalPositionExceeded;
+	}
+
+	if (state.position.up_m < config_.min_up_m ||
+		state.position.up_m > config_.max_up_m)
+	{
+		return RealUavUdpStateIngressStatus::AltitudeOutsideEnvelope;
+	}
+
+	if (std::hypot(state.velocity.east_mps, state.velocity.north_mps) >
+		config_.max_horizontal_speed_mps)
+	{
+		return RealUavUdpStateIngressStatus::HorizontalSpeedExceeded;
+	}
+
+	if (std::fabs(state.velocity.up_mps) > config_.max_vertical_speed_mps)
+	{
+		return RealUavUdpStateIngressStatus::VerticalSpeedExceeded;
 	}
 
 	if (!communication_.publishState(state))
