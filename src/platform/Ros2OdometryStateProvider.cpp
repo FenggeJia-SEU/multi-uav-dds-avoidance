@@ -6,6 +6,23 @@ namespace multi_uav
 {
 namespace platform
 {
+namespace
+{
+
+bool hasValidPhysicalEnvelope(
+	const Ros2OdometryStateProviderConfig& config)
+{
+	return std::isfinite(config.max_horizontal_position_m) &&
+		config.max_horizontal_position_m > 0.0 &&
+		std::isfinite(config.min_up_m) && std::isfinite(config.max_up_m) &&
+		config.max_up_m > config.min_up_m &&
+		std::isfinite(config.max_horizontal_speed_mps) &&
+		config.max_horizontal_speed_mps > 0.0 &&
+		std::isfinite(config.max_vertical_speed_mps) &&
+		config.max_vertical_speed_mps > 0.0;
+}
+
+} // namespace
 
 double quaternionToYaw(double x, double y, double z, double w)
 {
@@ -55,6 +72,20 @@ CurrentVehicleState odometryToCurrentVehicleState(
 	return state;
 }
 
+bool isWithinOdometryStateEnvelope(
+	const CurrentVehicleState& state,
+	const Ros2OdometryStateProviderConfig& config)
+{
+	return state.valid && hasValidPhysicalEnvelope(config) &&
+		std::hypot(state.position_x_m, state.position_y_m) <=
+			config.max_horizontal_position_m &&
+		state.position_z_m >= config.min_up_m &&
+		state.position_z_m <= config.max_up_m &&
+		std::hypot(state.velocity_x_mps, state.velocity_y_mps) <=
+			config.max_horizontal_speed_mps &&
+		std::fabs(state.velocity_z_mps) <= config.max_vertical_speed_mps;
+}
+
 Ros2OdometryStateProvider::Ros2OdometryStateProvider(
 	rclcpp::Node& node,
 	const Ros2OdometryStateProviderConfig& config)
@@ -90,7 +121,8 @@ VendorVehicleStateStatus Ros2OdometryStateProvider::currentState(
 bool Ros2OdometryStateProvider::isConfigurationValid() const
 {
 	return !config_.odometry_topic.empty() &&
-		config_.odometry_topic.front() == '/' && config_.qos_depth != 0;
+		config_.odometry_topic.front() == '/' && config_.qos_depth != 0 &&
+		hasValidPhysicalEnvelope(config_);
 }
 
 const std::string& Ros2OdometryStateProvider::odometryTopic() const
@@ -105,7 +137,8 @@ void Ros2OdometryStateProvider::callback(
 	{
 		return;
 	}
-	const CurrentVehicleState state = odometryToCurrentVehicleState(*message);
+	CurrentVehicleState state = odometryToCurrentVehicleState(*message);
+	state.valid = isWithinOdometryStateEnvelope(state, config_);
 	std::lock_guard<std::mutex> lock(mutex_);
 	latest_state_ = state;
 	has_state_ = true;

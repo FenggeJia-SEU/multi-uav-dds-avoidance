@@ -9,6 +9,7 @@
 out/
 build/
 cmake-build-*/
+Testing/
 
 # Compiled files
 *.exe
@@ -16,6 +17,7 @@ cmake-build-*/
 *.lib
 *.obj
 *.pdb
+*.ddslog
 
 # ZRDDS generated files
 generated/zrdds/

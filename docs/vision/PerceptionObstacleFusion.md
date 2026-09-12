@@ -49,7 +49,7 @@ Windows DDS 侧示例：
 ```powershell
 & "$BuildDir\Debug\real_uav_yolo_zrdds_bridge.exe" `
   --source-id 3 --trusted-sender 192.168.1.31 `
-  --listen-address 0.0.0.0 --listen-port 15011 --domain-id 0
+  --listen-address 0.0.0.0 --listen-port 15011 --domain-id 80
 ```
 
 同一 UAV 的实机避障节点显式加载标定参数（下面数值仅为命令格式示例，不能代替本机标定）：
@@ -57,10 +57,15 @@ Windows DDS 侧示例：
 ```powershell
 & "$BuildDir\Debug\real_uav_avoidance_node.exe" `
   --uav-id 3 --controller-id 9003 `
+  --domain-id 80 `
   --camera-horizontal-fov-deg 60 --camera-vertical-fov-deg 45 `
   --camera-yaw-deg 0 --camera-ground-up-m 0 `
   --perception-confidence 0.55 --perception-clearance-m 1.0
 ```
+
+Domain 80 is the shared real-UAV default. A detection bridge on another domain
+is isolated by DDS design and its `OBJECT_DETECTION` samples cannot reach this
+avoidance node.
 
 接真实飞行前仍必须：
 

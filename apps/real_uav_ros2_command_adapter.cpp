@@ -40,6 +40,9 @@ struct AppConfig
 	std::string expected_source_ipv4;
 	double max_horizontal_speed_mps = 0.0;
 	double max_vertical_speed_mps = 0.0;
+	double max_horizontal_position_m = 0.0;
+	double min_up_m = 0.0;
+	double max_up_m = 0.0;
 	multi_uav::core::TimestampMs max_validity_window_ms = 300;
 	multi_uav::core::TimestampMs max_future_skew_ms = 100;
 	std::uint32_t receive_timeout_ms = 20;
@@ -71,13 +74,18 @@ void printUsage()
 		<< "Usage: real_uav_ros2_command_adapter --uav-id <id> "
 		<< "--listen-port <port> --source-address <Windows IPv4> "
 		<< "--max-horizontal-speed-mps <m/s> "
-		<< "--max-vertical-speed-mps <m/s> --odometry-topic <topic> "
+		<< "--max-vertical-speed-mps <m/s> "
+		<< "--max-horizontal-position-m <m> --min-up-m <m> "
+		<< "--max-up-m <m> --odometry-topic <topic> "
 		<< "--mission-topic <topic> [options]\n"
 		<< "Options:\n"
 		<< "  --listen-address <IPv4>       Bind address (default 0.0.0.0)\n"
 		<< "  --max-validity-ms <ms>        Validity window 1..300\n"
 		<< "  --max-future-ms <ms>          Future-clock limit 0..100\n"
 		<< "  --receive-timeout-ms <ms>     Socket poll timeout 1..100\n"
+		<< "  --max-horizontal-position-m <m> Required odometry radius limit\n"
+		<< "  --min-up-m <m>                Required minimum odometry altitude\n"
+		<< "  --max-up-m <m>                Required maximum odometry altitude\n"
 		<< "  --publish-rate-hz <Hz>        ROS output rate 1..50 (default 20)\n"
 		<< "  --max-state-age-ms <ms>       Odometry freshness 1..500\n"
 		<< "  --duration-ms <ms>            0 runs until Ctrl+C\n"
@@ -111,6 +119,18 @@ bool parsePositiveFiniteDouble(const char* text, double& output)
 	input.imbue(std::locale::classic());
 	input >> std::noskipws >> output;
 	return input && input.eof() && std::isfinite(output) && output > 0.0;
+}
+
+bool parseFiniteDouble(const char* text, double& output)
+{
+	if (text == nullptr || *text == '\0')
+	{
+		return false;
+	}
+	std::istringstream input(text);
+	input.imbue(std::locale::classic());
+	input >> std::noskipws >> output;
+	return input && input.eof() && std::isfinite(output);
 }
 
 enum class ArgumentParseResult { Ok, Help, Error };
@@ -185,6 +205,31 @@ ArgumentParseResult parseArguments(int argc, char** argv, AppConfig& config)
 					config.max_vertical_speed_mps))
 			{
 				std::cerr << "Invalid vertical speed limit" << std::endl;
+				return ArgumentParseResult::Error;
+			}
+		}
+		else if (argument == "--max-horizontal-position-m")
+		{
+			if (!parsePositiveFiniteDouble(value,
+					config.max_horizontal_position_m))
+			{
+				std::cerr << "Invalid horizontal position limit" << std::endl;
+				return ArgumentParseResult::Error;
+			}
+		}
+		else if (argument == "--min-up-m")
+		{
+			if (!parseFiniteDouble(value, config.min_up_m))
+			{
+				std::cerr << "Invalid minimum altitude" << std::endl;
+				return ArgumentParseResult::Error;
+			}
+		}
+		else if (argument == "--max-up-m")
+		{
+			if (!parseFiniteDouble(value, config.max_up_m))
+			{
+				std::cerr << "Invalid maximum altitude" << std::endl;
 				return ArgumentParseResult::Error;
 			}
 		}
@@ -266,10 +311,12 @@ ArgumentParseResult parseArguments(int argc, char** argv, AppConfig& config)
 		config.odometry_topic.front() != '/' ||
 		config.mission_topic.front() != '/' ||
 		!(config.max_horizontal_speed_mps > 0.0) ||
-		!(config.max_vertical_speed_mps > 0.0))
+		!(config.max_vertical_speed_mps > 0.0) ||
+		!(config.max_horizontal_position_m > 0.0) ||
+		!(config.max_up_m > config.min_up_m))
 	{
-		std::cerr << "UAV id, UDP endpoint, speed limits and absolute ROS "
-			"topics are required" << std::endl;
+		std::cerr << "UAV id, UDP endpoint, physical state envelope, speed "
+			"limits and absolute ROS topics are required" << std::endl;
 		return ArgumentParseResult::Error;
 	}
 	if (config.allow_nonzero_velocity && !config.output_enabled)
@@ -305,8 +352,22 @@ int main(int argc, char** argv)
 
 	multi_uav::platform::Ros2OdometryStateProviderConfig state_config;
 	state_config.odometry_topic = config.odometry_topic;
+	state_config.max_horizontal_position_m =
+		config.max_horizontal_position_m;
+	state_config.min_up_m = config.min_up_m;
+	state_config.max_up_m = config.max_up_m;
+	state_config.max_horizontal_speed_mps =
+		config.max_horizontal_speed_mps;
+	state_config.max_vertical_speed_mps = config.max_vertical_speed_mps;
 	multi_uav::platform::Ros2OdometryStateProvider state_provider(
 		*node, state_config);
+	if (!state_provider.isConfigurationValid())
+	{
+		std::cerr << "Invalid ROS 2 odometry state-envelope configuration"
+			<< std::endl;
+		rclcpp::shutdown();
+		return 2;
+	}
 
 	multi_uav::platform::Ros2VendorMissionCommandSinkConfig sink_config;
 	sink_config.output_enabled = config.output_enabled;
@@ -377,6 +438,12 @@ int main(int argc, char** argv)
 		<< " mission=" << config.mission_topic
 		<< " nonzero=" << (config.allow_nonzero_velocity ? "enabled" : "blocked")
 		<< " auto_arm=false auto_mode_switch=false" << std::endl;
+	std::cout << "[SAFETY] odometry_radius_m="
+		<< config.max_horizontal_position_m << " up_m=["
+		<< config.min_up_m << ',' << config.max_up_m
+		<< "] horizontal_speed_mps=" << config.max_horizontal_speed_mps
+		<< " vertical_speed_mps=" << config.max_vertical_speed_mps
+		<< std::endl;
 
 	const std::chrono::steady_clock::time_point started =
 		std::chrono::steady_clock::now();

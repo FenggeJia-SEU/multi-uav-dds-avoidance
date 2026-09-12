@@ -41,7 +41,10 @@ core exposes the corresponding period but does not implement scheduling.
 
 `IVendorVehicleStateProvider` supplies position, velocity, yaw and source
 timestamp with explicit `Valid`, `Invalid` and `Stale` results. A zero-valued
-state is never substituted for missing initial state. `HoldReferencePosition`
+state is never substituted for missing initial state. The ROS 2 provider also
+requires operator-supplied horizontal-position, altitude and velocity limits;
+finite Odometry outside that physical envelope is marked invalid before any
+hold reference or mission message can use it. `HoldReferencePosition`
 captures the first valid position and yaw and clears them on software reset.
 After capture, stale or invalid Odometry forces publication of that held
 position/yaw with zero velocity so a prior nonzero target is not left latched.
@@ -150,9 +153,14 @@ First run with output disabled:
   --uav-id 3 --listen-address 0.0.0.0 --listen-port 16003 \
   --source-address <WINDOWS_IPV4> \
   --max-horizontal-speed-mps 2.0 --max-vertical-speed-mps 1.0 \
+  --max-horizontal-position-m 20 --min-up-m -0.2 --max-up-m 3.0 \
   --odometry-topic /odom_global_003 --mission-topic /mission_003 \
   --duration-ms 60000
 ```
+
+The numeric envelope above only illustrates the required command shape. Use
+the measured UWB origin, permitted flight volume and approved aircraft limits
+for the actual site; do not widen a limit to suppress an invalid-state stop.
 
 The expected evidence includes `[UDP] accepted`, an `[ADAPTER]` transition to
 `resolution=fresh`, a `[DRY-RUN] would_publish` record, and a later transition

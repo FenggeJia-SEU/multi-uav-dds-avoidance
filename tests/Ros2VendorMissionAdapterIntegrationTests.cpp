@@ -95,6 +95,11 @@ void testOdometryToMissionChain(
 	Ros2OdometryStateProviderConfig provider_config;
 	provider_config.odometry_topic = "/pr10_test/odom";
 	provider_config.qos_depth = 10;
+	provider_config.max_horizontal_position_m = 100.0;
+	provider_config.min_up_m = -5.0;
+	provider_config.max_up_m = 50.0;
+	provider_config.max_horizontal_speed_mps = 10.0;
+	provider_config.max_vertical_speed_mps = 2.0;
 	Ros2OdometryStateProvider provider(*provider_node, provider_config);
 	require(provider.isConfigurationValid(), "Odometry provider config is valid");
 
@@ -196,6 +201,29 @@ void testOdometryToMissionChain(
 		invalid.state_status == VendorVehicleStateStatus::Invalid,
 		"invalid Odometry publishes a held-reference conservative stop");
 	spinUntil(executor, [&mission_count]() { return mission_count == 3; });
+	assertMissionFields(latest_mission, 10.0F, 20.0F, 30.0F,
+		0.0F, 0.0F, 0.0F,
+		static_cast<float>(1.5707963267948966));
+
+	nav_msgs::msg::Odometry outside_envelope = makeOdometry(1, 100000000);
+	outside_envelope.pose.pose.position.x = 100.001;
+	outside_envelope.pose.pose.position.y = 0.0;
+	odom_publisher->publish(outside_envelope);
+	spinUntil(executor, [&provider]()
+	{
+		CurrentVehicleState state;
+		const auto status = provider.currentState(1100, 300, state);
+		return status == VendorVehicleStateStatus::Invalid &&
+			state.timestamp_ms == 1100 && state.position_x_m == 100.001;
+	});
+	const auto physical_stop = adapter.tick(1100);
+	require(physical_stop.status == VendorMissionAdapterStatus::Published &&
+		physical_stop.state_status == VendorVehicleStateStatus::Invalid,
+		"out-of-envelope Odometry publishes only a held-reference stop");
+	spinUntil(executor, [&mission_count]() { return mission_count == 4; });
+	assertMissionFields(latest_mission, 10.0F, 20.0F, 30.0F,
+		0.0F, 0.0F, 0.0F,
+		static_cast<float>(1.5707963267948966));
 
 	// Refresh state while retaining the original hold reference. The PR6
 	// command has expired at 1301, so the adapter must publish a conservative
@@ -212,7 +240,7 @@ void testOdometryToMissionChain(
 		"fresh state permits conservative-stop publication");
 	require(stopped.resolution == RealUavCommandResolution::ConservativeStop,
 		"expired PR6 command selects conservative stop");
-	spinUntil(executor, [&mission_count]() { return mission_count == 4; });
+	spinUntil(executor, [&mission_count]() { return mission_count == 5; });
 	assertMissionFields(latest_mission, 10.0F, 20.0F, 30.0F,
 		0.0F, 0.0F, 0.0F,
 		static_cast<float>(1.5707963267948966));

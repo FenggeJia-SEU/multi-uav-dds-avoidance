@@ -1,5 +1,6 @@
 #include "multi_uav/application/RealUavAvoidanceNode.hpp"
 #include "multi_uav/communication/ZrddsCommunication.hpp"
+#include "multi_uav/platform/RealUavRuntimeDefaults.hpp"
 
 #include <chrono>
 #include <csignal>
@@ -23,6 +24,8 @@ namespace
 	{
 		application::RealUavAvoidanceNodeConfig node;
 		core::UavId controller_id = 9000;
+		std::uint32_t domain_id =
+			multi_uav::platform::kDefaultRealUavDdsDomainId;
 		std::uint32_t loop_period_ms = 50;
 		std::uint64_t duration_ms = 0;
 	};
@@ -38,6 +41,7 @@ namespace
 			<< "Usage: real_uav_avoidance_node --uav-id <id> [options]\n"
 			<< "Options:\n"
 			<< "  --controller-id <id>                 default: 9000\n"
+			<< "  --domain-id <0..230>                 default: 80\n"
 			<< "  --horizontal-warning-m <m>           default/minimum: 1.5\n"
 			<< "  --minimum-planning-distance-m <m>    default/minimum: 1.0\n"
 			<< "  --vertical-warning-m <m>             default/minimum: 1.0\n"
@@ -169,6 +173,17 @@ namespace
 			{
 				if (!parseUavId(value, config.controller_id)) return false;
 			}
+			else if (argument == "--domain-id")
+			{
+				std::uint64_t parsed = 0;
+				if (!parseUnsigned(value, parsed) ||
+					parsed > multi_uav::platform::kMaximumRealUavDdsDomainId)
+				{
+					std::cerr << "Invalid DDS domain" << std::endl;
+					return false;
+				}
+				config.domain_id = static_cast<std::uint32_t>(parsed);
+			}
 			else if (argument == "--horizontal-warning-m")
 			{
 				if (!parseDouble(value,
@@ -284,6 +299,7 @@ namespace
 		std::cout << std::fixed << std::setprecision(3)
 			<< "[SAFETY] target_uav_id=" << config.target_uav_id << '\n'
 			<< "[SAFETY] controller_id=" << runtime.controller_id << '\n'
+			<< "[SAFETY] dds_domain_id=" << runtime.domain_id << '\n'
 			<< "[SAFETY] horizontal_warning_distance_m="
 			<< config.safety_profile.horizontal_alert_threshold_m << '\n'
 			<< "[SAFETY] vertical_warning_distance_m="
@@ -334,7 +350,7 @@ int main(int argc, char** argv)
 
 	try
 	{
-		communication::ZrddsCommunication communication;
+		communication::ZrddsCommunication communication(runtime.domain_id);
 		application::RealUavAvoidanceNode node(
 			runtime.node, communication, communication);
 		printSafetyConfiguration(runtime, node);
