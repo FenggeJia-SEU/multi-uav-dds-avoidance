@@ -46,6 +46,9 @@ namespace multi_uav
             bool publishFormationCommand(const core::FormationCommand& command) override;
             bool takeLatestFormationCommand(core::UavId expected_leader_id, core::TimestampMs now_ms,
                                             core::FormationCommand& output) override;
+            bool takeLatestFormationCommandFor(core::UavId target_uav_id,
+                core::UavId expected_leader_id, core::TimestampMs now_ms,
+                core::FormationCommand& output) override;
 			MockCommunication();
 
 			~MockCommunication() override;

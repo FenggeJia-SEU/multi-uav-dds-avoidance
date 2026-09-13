@@ -52,6 +52,10 @@ MISSION 的 PAUSE/ABORT/RETURN_HOME 等优先级应由 PR2 的应用编排统一
 
 发布 API：`publishFormationCommand(command)`。
 接收 API：`takeLatestFormationCommand(expected_leader_id, now_ms, output)`。
+实机控制进程使用独立的控制器 DDS 身份（9001–9003），因此另有
+`takeLatestFormationCommandFor(target_uav_id, expected_leader_id, now_ms, output)`：
+它按物理目标 UAV 和领机取命令，不错误地把控制器自身 ID 当作编队目标。旧 API 保留原有
+“本地通信身份即目标 UAV”语义，已有仿真和节点无需修改。
 接收端首次取命令后绑定该领机，直到通信 stop/start；不同领机不能在同一接收会话自动接管。
 通信层及控制器均拒绝重复、乱序、未来、过期、不合法命令。
 先校验业务时间再推进去重基线，错误的未来高序号命令不会阻止后续有效命令。

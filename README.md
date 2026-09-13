@@ -32,6 +32,13 @@
   reuse a position/yaw reference.
 - A Raspberry Pi/POSIX dry-run receiver validates real UDP source addresses, command records and watchdog expiry without producing flight-control output.
 - A reviewed real-UAV safety profile maps the initial-flight 1.0 m combined planning floor and 1.5 m / 1.0 m CPA warning envelope into every supported real-aircraft detector and planner without changing experiment defaults.
+- The checked-in FanciSwarm three-aircraft deployment now composes DDS mission
+  start/abort, a bounded relative goal for UAV1, measured-leader formation for
+  UAV2/UAV3, Delay-aware ORCA, fixed-unicast UDP egress and the gated Raspberry
+  Pi ROS 2 mission adapter. Dry-run, propeller-off zero-output and flight modes
+  have separate explicit gates. A verifier requires measured UWB motion and
+  logs from every transport stage before a hardware session is eligible to be
+  reported as a flight; no fabricated flight record is committed.
 - Automated CTest coverage includes unit, closed-loop, communication and multi-node simulation integration tests.
 - A loopback-only, read-only visualization gateway exposes one frozen JSON
   schema over HTTP/WebSocket and supports live ZRDDS, CSV replay and a
@@ -135,3 +142,6 @@ Initial-flight safety-envelope contract:
 
 Windows PR8 real-UAV CPA and Delay-aware ORCA node:
 [`docs/real_uav/RealUavAvoidanceNode.md`](docs/real_uav/RealUavAvoidanceNode.md).
+
+FanciSwarm three-UAV deployment, task lifecycle and evidence procedure:
+[`docs/real_uav/FanciSwarmThreeUavDeployment.md`](docs/real_uav/FanciSwarmThreeUavDeployment.md).

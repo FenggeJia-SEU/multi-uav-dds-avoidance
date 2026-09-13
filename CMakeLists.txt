@@ -133,6 +133,7 @@ add_library(
     src/application/MissionCommandApplication.cpp
     src/application/PreferredVelocitySource.cpp
     src/application/RealUavAvoidanceNode.cpp
+    src/application/RealUavTaskGuidance.cpp
     src/application/StateReceiveStatisticsForwarder.cpp
     src/application/SystemStatusMonitoringPipeline.cpp
     src/application/UavStateIngestionService.cpp
@@ -194,6 +195,7 @@ target_link_libraries(
     PUBLIC
     multi_uav_avoidance
     multi_uav_detection
+    multi_uav_formation
     multi_uav_perception
     multi_uav_safety
 )
@@ -649,7 +651,7 @@ if(ENABLE_ZRDDS)
     configure_zrdds_license(visualization_dds_feed)
 
     # Reuse the feed's adapter/generated sources, SDK settings and runtime deploy.
-    # Domain 81 is fixed in this sample; it never connects to a flight platform.
+    # Individual tools still own their domain and output-boundary validation.
     function(add_visualization_dds_tool TARGET_NAME APP_SOURCE)
         get_target_property(FEED_SOURCES visualization_dds_feed SOURCES)
         list(REMOVE_ITEM FEED_SOURCES apps/visualization_dds_feed.cpp)
@@ -676,6 +678,10 @@ if(ENABLE_ZRDDS)
     add_visualization_dds_tool(visualization_dds_demo apps/visualization_dds_demo.cpp)
     add_visualization_dds_tool(algorithm_simulation_node apps/algorithm_simulation_node.cpp)
     target_link_libraries(algorithm_simulation_node PRIVATE multi_uav_simulation)
+    # DDS-only mission/formation lease source for the three-aircraft runtime.
+    # Flight output remains isolated in the separately gated UDP/ROS 2 path.
+    add_visualization_dds_tool(real_uav_task_supervisor
+        apps/real_uav_task_supervisor.cpp)
     add_visualization_dds_tool(environment_map_publisher
         apps/environment_map_publisher.cpp)
     target_link_libraries(environment_map_publisher PRIVATE multi_uav_environment)
@@ -994,6 +1000,19 @@ include(CTest)
 
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
+    add_executable(real_uav_task_guidance_tests
+        tests/RealUavTaskGuidanceTests.cpp)
+    target_link_libraries(real_uav_task_guidance_tests PRIVATE
+        multi_uav_application)
+    add_test(NAME real_uav_task_guidance_tests
+        COMMAND real_uav_task_guidance_tests)
+    add_executable(real_uav_task_closed_loop_tests
+        tests/RealUavTaskClosedLoopTests.cpp
+        src/communication/MockCommunication.cpp)
+    target_link_libraries(real_uav_task_closed_loop_tests PRIVATE
+        multi_uav_application Threads::Threads)
+    add_test(NAME real_uav_task_closed_loop_tests
+        COMMAND real_uav_task_closed_loop_tests)
     add_executable(formation_controller_tests tests/FormationControllerTests.cpp)
     target_link_libraries(formation_controller_tests PRIVATE multi_uav_formation)
     add_test(NAME formation_controller_tests COMMAND formation_controller_tests)
@@ -1177,6 +1196,15 @@ if(BUILD_TESTING)
         )
 
         add_test(
+            NAME real_uav_deployment_tests
+            COMMAND
+                "${CMAKE_COMMAND}" -E env
+                "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}"
+                "${PYTHON_EXECUTABLE}" -m unittest
+                tools.test_real_uav_deployment
+        )
+
+        add_test(
             NAME visualization_gateway_demo_smoke
             COMMAND
                 "${PYTHON_EXECUTABLE}"
@@ -1237,6 +1265,26 @@ if(BUILD_TESTING)
             PROPERTIES
             PASS_REGULAR_EXPRESSION "DDS AVOIDANCE_COMMAND output only"
             TIMEOUT 10
+        )
+
+        add_test(
+            NAME real_uav_task_supervisor_help
+            COMMAND real_uav_task_supervisor --help
+        )
+        set_tests_properties(
+            real_uav_task_supervisor_help
+            PROPERTIES
+            PASS_REGULAR_EXPRESSION "DDS mission/formation leases only"
+            TIMEOUT 10
+        )
+
+        add_test(
+            NAME real_uav_task_supervisor_rejects_invalid_domain
+            COMMAND real_uav_task_supervisor --domain-id 231
+        )
+        set_tests_properties(
+            real_uav_task_supervisor_rejects_invalid_domain
+            PROPERTIES WILL_FAIL TRUE TIMEOUT 10
         )
 
         add_test(
