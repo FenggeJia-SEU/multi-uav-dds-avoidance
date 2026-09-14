@@ -1,4 +1,4 @@
-import type { SourceSelection, VisualizationSnapshot } from "../types";
+import type { SourceKind, VisualizationSnapshot } from "../types";
 import { isVisualizationSnapshot } from "./snapshot";
 import { DEFAULT_PREDICTION, type PredictionSettings } from "./trajectoryPrediction";
 import { matchesSource } from "./sourceSession";
@@ -8,7 +8,7 @@ export const MAX_RECORDING_FRAMES = 900;
 export interface Recording {
   format: "dds-dashboard-recording/1";
   created_at_ms: number;
-  source: SourceSelection;
+  source: SourceKind;
   scope: "VISIBLE_BUFFER";
   prediction: PredictionSettings;
   frames: VisualizationSnapshot[];
@@ -31,7 +31,7 @@ export function validateRecording(value: unknown): Recording {
     if (!object(frame) || !Array.isArray(frame.uavs) || frame.uavs.length > 64
       || !Array.isArray(frame.alerts) || frame.alerts.length > 4096
       || !Array.isArray(frame.system_status) || frame.system_status.length > 64
-      || !isVisualizationSnapshot(frame) || !matchesSource(frame, value.source as SourceSelection)
+      || !isVisualizationSnapshot(frame) || !matchesSource(frame, value.source as SourceKind)
       || !Number.isSafeInteger(frame.timestamp_ms) || frame.timestamp_ms <= 0)
       throw new Error("记录包含无效帧或不一致的数据来源");
     if (previous && (frame.timestamp_ms < previous.timestamp_ms
@@ -54,7 +54,7 @@ export function validateRecording(value: unknown): Recording {
   if (frames[frames.length-1].timestamp_ms-frames[0].timestamp_ms > 30*60*1000)
     throw new Error("单份记录跨度不能超过 30 分钟");
   return { format: value.format, created_at_ms: value.created_at_ms, scope: value.scope,
-    source: value.source as SourceSelection, frames, prediction: { horizonS: value.prediction.horizonS, model: value.prediction.model as PredictionSettings["model"] } };
+    source: value.source as SourceKind, frames, prediction: { horizonS: value.prediction.horizonS, model: value.prediction.model as PredictionSettings["model"] } };
 }
 export function parseRecording(text: string): Recording {
   if (new Blob([text]).size > MAX_RECORDING_BYTES) throw new Error("记录文件超过 32 MiB");

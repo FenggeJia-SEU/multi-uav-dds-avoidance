@@ -3,10 +3,11 @@ import fixture from "../../../tests/fixtures/algorithm-controller.json";
 import { comparableResults, isSimulationMetadata, isSimulationStatus, requestSimulation, simulationApiUrl,
   simulationScenariosFor, type SimulationMetadata } from "./algorithmSimulation";
 import { historyReducer, initialHistory, sourceStreamState } from "./sourceSession";
-import { isVisualizationSnapshot, makeDemoSnapshot } from "./snapshot";
+import { isVisualizationSnapshot } from "./snapshot";
+import { makeTestSnapshot } from "./testSnapshot";
 import type { VisualizationSnapshot } from "../types";
 function metadata(): SimulationMetadata { return { ...structuredClone(fixture), transport: "ZRDDS", domain_id: 84, run_id: "test-run" } as SimulationMetadata; }
-function frame(): VisualizationSnapshot { return { ...makeDemoSnapshot(0, 100000), data_mode: "LIVE", simulation: metadata(), source: { kind: "SIMULATION", session_id: "one", state: "HEALTHY", stale_after_ms: 300, last_update_age_ms: 0 } }; }
+function frame(): VisualizationSnapshot { return { ...makeTestSnapshot(0, 100000), data_mode: "LIVE", simulation: metadata(), source: { kind: "SIMULATION", session_id: "one", state: "HEALTHY", stale_after_ms: 300, last_update_age_ms: 0 } }; }
 const status = () => ({ protocol: "algorithm-simulation/1", transport: "ZRDDS", domain_id: 84, phase: "COMPLETED", current: metadata(), results: [metadata()], error: null });
 afterEach(() => vi.unstubAllGlobals());
 describe("native algorithm experiment contract", () => {

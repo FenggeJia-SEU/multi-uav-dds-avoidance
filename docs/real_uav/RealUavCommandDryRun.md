@@ -42,7 +42,8 @@ runs until Ctrl+C.
 
 The CLI may tighten but cannot weaken the shared timing contract:
 
-- `--max-age-ms` is limited to `1..300`;
+- command validity adapts between `--min-age-ms` and `--max-age-ms`, starts at
+  `--initial-age-ms`, and the maximum remains limited to 300 ms;
 - `--max-future-ms` is limited to `0..100`;
 - `--poll-ms` is limited to `1..100`.
 

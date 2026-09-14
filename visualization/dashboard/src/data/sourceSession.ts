@@ -1,12 +1,12 @@
-import type { EnuVector, SourceSelection, StreamState, VisualizationSnapshot } from "../types";
+import type { EnuVector, SourceKind, SourceSelection, StreamState, VisualizationSnapshot } from "../types";
 import { appendSnapshot } from "./snapshot";
 
 export const SOURCE_LABELS: Record<SourceSelection, string> = {
-  DEMO: "本地演示", SIMULATION: "DDS 仿真", REAL: "实机遥测", REPLAY: "回放",
+  SIMULATION: "DDS 仿真", REAL: "实机遥测", REPLAY: "回放",
 };
 export const STREAM_LABELS: Record<StreamState, string> = {
   FILE_REPLAY: "离线文件回放",
-  LOCAL_DEMO: "本地演示 · 合成数据", CONNECTING: "正在连接网关",
+  CONNECTING: "正在连接网关",
   WAITING: "网关已连接 · 等待数据", CONNECTED: "正在接收数据",
   DISCONNECTED: "网关断开 · 自动重连", STALLED: "数据更新超时",
   SOURCE_MISMATCH: "数据源不匹配", SOURCE_FAILED: "上游数据源已停止",
@@ -16,14 +16,18 @@ export const STREAM_LABELS: Record<StreamState, string> = {
 export function emptySnapshot(selection: SourceSelection): VisualizationSnapshot {
   return {
     schema_version: "1.0", timestamp_ms: 0,
-    data_mode: selection === "DEMO" ? "DEMO" : selection === "REPLAY" ? "REPLAY" : "LIVE",
+    data_mode: selection === "REPLAY" ? "REPLAY" : "LIVE",
     uavs: [], alerts: [], system_status: [],
     safety_envelope: { configured: false, horizontal_m: null, vertical_m: null, source: "NOT_CONFIGURED" },
   };
 }
 
-export function matchesSource(snapshot: VisualizationSnapshot, selection: SourceSelection): boolean {
-  if (selection === "DEMO" || selection === "REPLAY") {
+export function matchesSource(snapshot: VisualizationSnapshot, selection: SourceKind): boolean {
+  if (selection === "DEMO") {
+    return snapshot.data_mode === "DEMO" && (!snapshot.source || snapshot.source.kind === "DEMO");
+  }
+  if (selection === "UNSPECIFIED") return false;
+  if (selection === "REPLAY") {
     return snapshot.data_mode === selection && (!snapshot.source || snapshot.source.kind === selection);
   }
   return snapshot.data_mode === "LIVE" && snapshot.source?.kind === selection;

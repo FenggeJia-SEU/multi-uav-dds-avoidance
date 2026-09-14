@@ -9,8 +9,6 @@ import type {
   VisualizationSnapshot,
 } from "../types";
 
-export { makeDemoSnapshot } from "./demoScenario";
-
 export const MAX_HISTORY_FRAMES = 180;
 
 function isRecord(value: unknown): value is Record<string, unknown> {

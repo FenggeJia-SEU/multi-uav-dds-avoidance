@@ -1204,20 +1204,6 @@ if(BUILD_TESTING)
                 tools.test_real_uav_deployment
         )
 
-        add_test(
-            NAME visualization_gateway_demo_smoke
-            COMMAND
-                "${PYTHON_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/visualization/gateway.py"
-                --once
-                demo
-        )
-        set_tests_properties(
-            visualization_gateway_demo_smoke
-            PROPERTIES
-            PASS_REGULAR_EXPRESSION
-                "\\\"schema_version\\\":\\\"1.0\\\".*\\\"data_mode\\\":\\\"DEMO\\\""
-        )
     else()
         message(WARNING
             "Python 3 was not found; visualization gateway tests are skipped.")

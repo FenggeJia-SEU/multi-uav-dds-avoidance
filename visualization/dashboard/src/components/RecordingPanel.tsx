@@ -5,10 +5,10 @@ import { SIM_FAULTS, SIM_PLANNERS, SIM_SCENARIOS } from "../data/algorithmSimula
 import type { PredictionSettings } from "../data/trajectoryPrediction";
 import { formatMetric } from "../data/snapshot";
 import { SOURCE_LABELS } from "../data/sourceSession";
-import type { SourceSelection, VisualizationSnapshot } from "../types";
+import type { SourceKind, VisualizationSnapshot } from "../types";
 
 export function RecordingPanel({ frames, fileReplay, source, speed, prediction, onSpeed, onLoad }: {
-  frames: VisualizationSnapshot[]; fileReplay: boolean; source?: SourceSelection; speed: number;
+  frames: VisualizationSnapshot[]; fileReplay: boolean; source?: SourceKind; speed: number;
   prediction: PredictionSettings;
   onSpeed: (speed: number) => void; onLoad: (recording: Recording) => void;
 }) {
@@ -27,7 +27,7 @@ export function RecordingPanel({ frames, fileReplay, source, speed, prediction, 
     finally { setLoading(false); if (input.current) input.current.value = ""; }
   }
   return <section className="recording-panel" aria-label="记录导出与离线回放">
-    <div><p className="eyebrow">RECORD / REPLAY</p><strong>{fileReplay ? `离线记录 · 来源：${source ? SOURCE_LABELS[source] : "未知"}` : "保存证据 · 离线复现"}</strong></div>
+    <div><p className="eyebrow">RECORD / REPLAY</p><strong>{fileReplay ? `离线记录 · 来源：${source === "DEMO" ? "旧版演示记录" : source === "UNSPECIFIED" || !source ? "未知" : SOURCE_LABELS[source]}` : "保存证据 · 离线复现"}</strong></div>
     <button type="button" disabled={!frames.length || loading} onClick={() => {
       try {
         downloadText(`dds-recording-${Date.now()}.json`, createRecording(frames, Date.now(), prediction));

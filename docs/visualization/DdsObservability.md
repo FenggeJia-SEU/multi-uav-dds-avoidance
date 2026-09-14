@@ -115,7 +115,7 @@ Set-Location D:\DDS_Project\multi-uav-dds-avoidance\out\build\x64-Debug-v140-ZRD
 5. 切回空域视图，UAV-65001 是圆形通信样例轨迹，停发后过期，恢复后继续。这里没有运行避障算法，SystemStatus 健康等级特意为 UNKNOWN，不能用它证明算法或实机健康。
 6. 点选 MISSION_COMMAND：有 Reader 接收样本；Deadline / Liveliness 回调为“未采集”。无限 Deadline 显示“按需发布”。
 7. 暂停后等待 25 秒，所选帧、累计和事件保持固定；恢复最新后更新。
-8. 停止网关，确认面板显示观测过期 / 断线，当前速率与存活未知，不转为本地演示值；重启网关会开始新观测会话。
+8. 停止网关，确认面板显示观测过期 / 断线，当前速率与存活未知，也不生成替代 UAV；重启网关会开始新观测会话。
 
 ### 发布进程突然退出与恢复
 

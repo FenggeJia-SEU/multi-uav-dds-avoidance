@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { makeDemoSnapshot, parseSnapshot } from "./snapshot";
+import { parseSnapshot } from "./snapshot";
+import { makeTestSnapshot } from "./testSnapshot";
 import { ageLiveSnapshot, emptySnapshot, historyReducer, initialHistory, matchesSource,
   observedHealth, sourceStreamState, trajectorySegments } from "./sourceSession";
 import type { VisualizationSnapshot } from "../types";
 
 export function realFrame(timestamp = 1000, session = "test-session"): VisualizationSnapshot {
-  return { ...makeDemoSnapshot(0, timestamp), data_mode: "LIVE",
+  return { ...makeTestSnapshot(0, timestamp), data_mode: "LIVE",
     source: { kind: "REAL", session_id: session, state: "HEALTHY", last_update_age_ms: 0, stale_after_ms: 300 } };
 }
 
@@ -13,7 +14,7 @@ describe("source identity and truthful status", () => {
   it("requires explicitly declared real or simulated origin and retains legacy CSV support", () => {
     expect(matchesSource(realFrame(), "REAL")).toBe(true);
     expect(matchesSource(realFrame(), "SIMULATION")).toBe(false);
-    expect(matchesSource(makeDemoSnapshot(0, 1), "REAL")).toBe(false);
+    expect(matchesSource(makeTestSnapshot(0, 1), "REAL")).toBe(false);
     const legacy = realFrame(); delete legacy.source;
     expect(matchesSource(legacy, "REAL")).toBe(false);
     legacy.data_mode = "REPLAY";
@@ -52,13 +53,13 @@ describe("source identity and truthful status", () => {
   it("does not treat a socket connection or an expired/future report as healthy DDS", () => {
     const snapshot = realFrame(); snapshot.system_status = [];
     expect(observedHealth(snapshot, "CONNECTED")).toBe("未知");
-    snapshot.system_status = makeDemoSnapshot(0, 1000).system_status;
+    snapshot.system_status = makeTestSnapshot(0, 1000).system_status;
     expect(observedHealth(snapshot, "CONNECTED")).toBe("正常");
     expect(observedHealth(snapshot, "DISCONNECTED")).toBe("未知");
     expect(observedHealth(snapshot, "CONNECTED", 5001)).toBe("未知");
     snapshot.system_status[0].timestamp_ms = 1001;
     expect(observedHealth(snapshot, "CONNECTED")).toBe("未知");
-    expect(observedHealth(makeDemoSnapshot(0, 1), "LOCAL_DEMO")).toBe("演示值");
+    expect(observedHealth(makeTestSnapshot(0, 1), "CONNECTED")).toBe("演示值");
   });
 });
 

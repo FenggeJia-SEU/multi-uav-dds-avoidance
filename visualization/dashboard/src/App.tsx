@@ -21,10 +21,8 @@ import {
   LocateFixed,
   Play,
   Radio,
-  RefreshCw,
   RotateCcw,
   ShieldCheck,
-  Waypoints,
   Wifi,
   WifiOff,
 } from "lucide-react";
@@ -38,12 +36,6 @@ import {
   riskForUav,
   speedMagnitude,
 } from "./data/snapshot";
-import {
-  DEMO_PLANNERS,
-  DEMO_SCENARIOS,
-  type DemoPlannerId,
-  type DemoScenarioId,
-} from "./data/demoScenario";
 import type { RiskLevel, SourceSelection } from "./types";
 import { SOURCE_LABELS, STREAM_LABELS, observedHealth } from "./data/sourceSession";
 import { displayedEnvironmentMap, isSurveyedSandTableMap,
@@ -136,16 +128,9 @@ export default function App() {
         : communicationHealth === "未知" ? "UNKNOWN"
           : communicationHealth === "降级" ? "WARNING" : "NONE";
   const communicationHealthy = communicationHealth === "正常";
-  const isDemo = stream.sourceSelection === "DEMO";
-  const scenario = DEMO_SCENARIOS.find(
-    (option) => option.id === stream.demoScenario,
-  ) ?? DEMO_SCENARIOS[0];
-  const demoPlanner = DEMO_PLANNERS.find(
-    (option) => option.id === stream.demoPlanner,
-  ) ?? DEMO_PLANNERS[0];
   const rawPlanner = snapshot.uavs.find((uav) => uav.monitoring)?.monitoring
     ?.planner ?? "--";
-  const planner = isDemo ? demoPlanner.label : snapshot.simulation ? SIM_PLANNERS[snapshot.simulation.planner] : rawPlanner;
+  const planner = snapshot.simulation ? SIM_PLANNERS[snapshot.simulation.planner] : rawPlanner;
   const minimumSeparation = snapshot.uavs.find(
     (uav) => uav.monitoring?.min_separation_m != null,
   )?.monitoring?.min_separation_m;
@@ -225,7 +210,7 @@ export default function App() {
               onClick={() => stream.setSourceSelection(source)}>{SOURCE_LABELS[source]}</button>
           ))}
         </div>
-        {!isDemo && !stream.fileReplay && <form className="gateway-form" onSubmit={(event) => {
+        {!stream.fileReplay && <form className="gateway-form" onSubmit={(event) => {
           event.preventDefault(); stream.connectToGateway(gatewayDraft);
         }}>
           <label htmlFor="gateway-url">网关地址</label>
@@ -241,13 +226,13 @@ export default function App() {
         <div className="source-provenance">
           {stream.fileReplay ? "记录文件 → 本机历史分析" : stream.sourceSelection === "REAL" ? "实机 ROS2 位姿 → UDP 状态桥 → ZRDDS → 实测轨迹"
             : stream.sourceSelection === "SIMULATION" ? "C++ 仿真节点 / 通信样例 → ZRDDS Reader → 网关 → 接收轨迹"
-              : stream.sourceSelection === "REPLAY" ? "监控 CSV → 网关 → 历史轨迹" : "本地场景演示 · 无需网关"}
+              : "监控 CSV → 网关 → 历史轨迹"}
         </div>
       </section>
 
       <DefenseGuide onView={setView} />
 
-      {(stream.sourceSelection === "DEMO" || stream.sourceSelection === "SIMULATION") &&
+      {stream.sourceSelection === "SIMULATION" &&
         <section className="showcase-modes" aria-label="三大演示场景">
           <div className="showcase-heading"><div><p className="eyebrow">MISSION SCENARIOS</p>
             <h2>三大场景</h2></div></div>
@@ -352,7 +337,7 @@ export default function App() {
           <div className="scene-heading">
             <div>
               <p className="eyebrow">3D AIRSPACE SITUATION</p>
-              <h2>{surveyedSandTable ? "实测沙盘 · 三机全域巡检" : isDemo ? `${scenario.label} · ${planner}` : stream.sourceSelection === "REAL" ? "实机轨迹 · ENU" : snapshot.simulation ? `${SIM_SCENARIOS[snapshot.simulation.scenario]} · ${planner}` : "局部空域态势"}</h2>
+              <h2>{surveyedSandTable ? "实测沙盘 · 三机全域巡检" : stream.sourceSelection === "REAL" ? "实机轨迹 · ENU" : snapshot.simulation ? `${SIM_SCENARIOS[snapshot.simulation.scenario]} · ${planner}` : "局部空域态势"}</h2>
             </div>
             <div className="scene-tools">
               {environmentMap && <span title={`地图来源 ${environmentMap.source_id}`}>
@@ -365,56 +350,6 @@ export default function App() {
             </div>
           </div>
 
-          {isDemo && (
-            <section className="demo-lab" aria-label="场景与算法演示选择">
-              <div className="demo-lab-heading">
-                <span><Waypoints size={15} /> 标准场景</span>
-                <small>{scenario.description}</small>
-              </div>
-              <label className="scenario-select">
-                <span>场景</span>
-                <select
-                  value={stream.demoScenario}
-                  onChange={(event) => stream.setDemoScenario(
-                    event.target.value as DemoScenarioId,
-                  )}
-                >
-                  {DEMO_SCENARIOS.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="planner-switch" role="group" aria-label="演示算法">
-                {DEMO_PLANNERS.map((option) => (
-                  <button
-                    className={stream.demoPlanner === option.id ? "active" : ""}
-                    key={option.id}
-                    onClick={() => stream.setDemoPlanner(option.id as DemoPlannerId)}
-                    title={option.description}
-                    type="button"
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-              <button
-                className="demo-restart"
-                onClick={stream.restartDemo}
-                type="button"
-              >
-                <RefreshCw size={14} /> 重新开始
-              </button>
-              <p className="demo-disclaimer" title={demoPlanner.description}>
-                {demoPlanner.description} · 确定性可视化演示，非算法评测结果
-              </p>
-              <div className="demo-progress" aria-label={`场景进度 ${Math.round(stream.demoProgress * 100)}%`}>
-                <span style={{ width: `${stream.demoProgress * 100}%` }} />
-              </div>
-            </section>
-          )}
-
           <AirspaceScene
             layers={sceneLayers}
             snapshot={snapshot}
@@ -425,7 +360,7 @@ export default function App() {
             showUncertainty={showUncertainty}
             formation={sceneFormation}
             resetToken={resetToken}
-            viewKey={`${stream.sourceSelection}:${isDemo ? stream.demoScenario : snapshot.source?.session_id ?? "waiting"}:${snapshot.simulation?.run_id ?? ""}:${environmentMap?.map_id ?? "no-map"}:${environmentMap?.revision ?? 0}`}
+            viewKey={`${stream.sourceSelection}:${snapshot.source?.session_id ?? "waiting"}:${snapshot.simulation?.run_id ?? ""}:${environmentMap?.map_id ?? "no-map"}:${environmentMap?.revision ?? 0}`}
           />
 
           {!snapshot.uavs.length && <div className="scene-empty">
@@ -433,7 +368,7 @@ export default function App() {
             <strong>等待{SOURCE_LABELS[stream.sourceSelection]}状态</strong>
             <span>{stream.streamState === "SOURCE_MISMATCH" ? "请核对所选来源与网关配置" : "收到 UAV_STATE 后显示位置与轨迹"}</span>
           </div>}
-          {!isDemo && stream.streamState !== "CONNECTED" && snapshot.uavs.length > 0 &&
+          {stream.streamState !== "CONNECTED" && snapshot.uavs.length > 0 &&
             <div className="scene-status" role="status">{STREAM_LABELS[stream.streamState]} · {stream.paused ? "正在回看历史帧" : "最后记录"}</div>}
 
           <div className="scene-annotations">

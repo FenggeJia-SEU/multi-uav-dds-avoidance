@@ -91,6 +91,20 @@ max_horizontal_position="${safety_values[2]}"
 min_up="${safety_values[3]}"
 max_up="${safety_values[4]}"
 
+readarray -t contract_values < <(python3 - "$profile" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    profile = json.load(stream)
+print(profile["coordinates"]["uplink_position_axes"])
+print(profile["coordinates"]["uplink_velocity_axes"])
+print(profile["runtime"]["command_freshness"]["maximum_ms"])
+PY
+)
+position_axes="${contract_values[0]}"
+velocity_axes="${contract_values[1]}"
+max_validity_ms="${contract_values[2]}"
+
 if [[ -r /opt/ros/humble/setup.bash ]]; then
   # shellcheck disable=SC1091
   source /opt/ros/humble/setup.bash
@@ -134,6 +148,7 @@ adapter=(
   --source-address "$windows_ip"
   --max-horizontal-speed-mps "$max_horizontal_speed"
   --max-vertical-speed-mps "$max_vertical_speed"
+  --max-validity-ms "$max_validity_ms"
   --max-horizontal-position-m "$max_horizontal_position"
   --min-up-m "$min_up"
   --max-up-m "$max_up"
@@ -154,6 +169,8 @@ uplink=(
   --udp-port "$state_port"
   --uav-id "$uav_id"
   --odom-topic "$odom_topic"
+  --position-axes "$position_axes"
+  --velocity-axes "$velocity_axes"
   --expected-frame-id "$expected_frame_id"
 )
 

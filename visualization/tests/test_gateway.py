@@ -139,12 +139,30 @@ class VisualizationGatewayTests(unittest.TestCase):
         self.assertEqual(7, hub.snapshot()[0]["dds"]["topics"][0]["samples_total"])
 
     def make_demo(self):
-        hub = gateway.SnapshotHub(stale_after_ms=300)
-        source = gateway.DemoSource(
-            hub, interval_ms=100,
-            envelope=gateway.safety_envelope())
-        source.started_ms = 1000
-        return source.make_snapshot(0)
+        # Protocol fixture only. Production no longer has a synthetic source.
+        timestamp = 1000
+        return {
+            "schema_version": "1.0", "timestamp_ms": timestamp,
+            "data_mode": "DEMO", "alerts": [],
+            "uavs": [{
+                "uav_id": uav_id, "state_timestamp_ms": timestamp,
+                "state_age_ms": 0, "status": "ONLINE",
+                "position_enu_m": {"east": float(uav_id), "north": 0.0,
+                                   "up": 1.0},
+                "velocity_enu_mps": {"east": 0.0, "north": 0.0,
+                                      "up": 0.0},
+                "latest_command": None,
+            } for uav_id in (1, 2, 3)],
+            "system_status": [{
+                "reporter_id": 9000, "sequence_number": 1,
+                "timestamp_ms": timestamp, "health_level": "HEALTHY",
+                "experiment_running": True, "communication_healthy": True,
+                "active_uav_count": 3, "stale_uav_count": 0,
+                "dropped_state_count": 0, "max_state_age_ms": 0,
+                "max_compute_time_ms": 0.0,
+            }],
+            "safety_envelope": gateway.safety_envelope(),
+        }
 
     def test_demo_snapshot_has_frozen_contract_without_invented_safety(self):
         snapshot = self.make_demo()
@@ -214,20 +232,9 @@ class VisualizationGatewayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "track bounds"):
             gateway.validate_snapshot(snapshot)
 
-    def test_demo_positions_remain_bounded_and_repeat(self):
-        hub = gateway.SnapshotHub(stale_after_ms=300)
-        source = gateway.DemoSource(
-            hub, interval_ms=100,
-            envelope=gateway.safety_envelope())
-        start = source.make_snapshot(0)
-        repeated = source.make_snapshot(200)
-        far_future = source.make_snapshot(200000)
-        self.assertEqual(
-            [uav["position_enu_m"] for uav in start["uavs"]],
-            [uav["position_enu_m"] for uav in repeated["uavs"]])
-        for uav in far_future["uavs"]:
-            self.assertLessEqual(abs(uav["position_enu_m"]["east"]), 8.0)
-            self.assertLessEqual(abs(uav["position_enu_m"]["north"]), 6.0)
+    def test_synthetic_demo_cli_is_removed(self):
+        with self.assertRaises(SystemExit):
+            gateway.parse_args(["demo"])
 
     def test_websocket_handshake_matches_rfc_example(self):
         self.assertEqual(

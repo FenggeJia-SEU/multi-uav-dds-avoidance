@@ -120,7 +120,7 @@ describe("measured receive rate and freshness", () => {
 describe("DDS view evidence labels", () => {
   it("shows topic responsibilities without inventing live data for the local demo", () => {
     const html = render({ ...frame(), data_mode: "DEMO" });
-    expect(html).toContain("本地演示未连接 DDS");
+    expect(html).toContain("旧版合成记录未连接 DDS");
     expect(html).toContain("MISSION_COMMAND");
     expect(html).not.toContain("Domain 81");
     expect(html).not.toContain("10.0 Hz");

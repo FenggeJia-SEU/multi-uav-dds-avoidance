@@ -5,12 +5,25 @@
   "dds_domain_id": 80,
   "mission_id": 2026091301,
   "leader_uav_id": 1,
+  "coordinates": {
+    "fanciswarm_uwb_frame": "X_NORTH_Y_EAST_Z_UP",
+    "dds_frame": "ENU_EAST_NORTH_UP",
+    "uplink_position_axes": "+y,+x,+z",
+    "uplink_velocity_axes": "+y,+x,+z",
+    "downlink_velocity_axes": "+north,+east,+up"
+  },
   "runtime": {
     "duration_ms": 15000,
     "dds_discovery_ms": 3000,
     "loop_period_ms": 50,
     "formation_lease_period_ms": 500,
-    "formation_lease_duration_ms": 1500
+    "formation_lease_duration_ms": 1500,
+    "command_freshness": {
+      "adaptive": true,
+      "minimum_ms": 200,
+      "initial_ms": 300,
+      "maximum_ms": 300
+    }
   },
   "safety": {
     "horizontal_warning_m": 1.5,

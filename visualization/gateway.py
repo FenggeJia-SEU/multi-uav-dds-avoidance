@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only HTTP/WebSocket gateway for multi-UAV visualization data.
 
-Only Python's standard library is used. Live/CSV/demo modes are read-only.
+Only Python's standard library is used. Live/CSV modes are read-only.
 The explicit algorithm and patrol modes can manage only their own software
 simulation processes; neither can control aircraft or select a DDS domain
 through HTTP.
@@ -407,113 +407,6 @@ class SourceThread(threading.Thread):
 
     def stop(self):
         self.stop_event.set()
-
-
-class DemoSource(SourceThread):
-    def __init__(self, hub, interval_ms, envelope):
-        SourceThread.__init__(self, hub, interval_ms)
-        self.envelope = envelope
-        self.tick = 0
-        self.started_ms = now_ms()
-
-    def make_snapshot(self, tick):
-        elapsed_s = tick * self.interval_s
-        timestamp = self.started_ms + int(elapsed_s * 1000)
-        # Keep the service-discovery demo bounded and continuous. It approaches
-        # conflict, separates, and repeats every 20 seconds instead of flying
-        # indefinitely out of any useful visualization volume.
-        cycle_s = 20.0
-        angle = 2.0 * math.pi * (elapsed_s / cycle_s)
-        progress = 0.5 - 0.5 * math.cos(angle)
-        progress_rate = (math.pi / cycle_s) * math.sin(angle)
-        horizontal_travel = 7.6 * progress
-        horizontal_speed = 7.6 * progress_rate
-        north_travel = 3.0 * progress
-        north_speed = 3.0 * progress_rate
-        positions = (
-            (1, -8.0 + horizontal_travel, 0.0, 5.0,
-             horizontal_speed, 0.0, 0.0),
-            (2, 8.0 - horizontal_travel, 0.0, 5.0,
-             -horizontal_speed, 0.0, 0.0),
-            (3, 0.0, -6.0 + north_travel, 7.0,
-             0.0, north_speed, 0.0),
-        )
-        uavs = []
-        for uav_id, east, north, up, ve, vn, vu in positions:
-            uavs.append({
-                "uav_id": uav_id,
-                "state_timestamp_ms": timestamp,
-                "state_age_ms": 0,
-                "status": "ONLINE",
-                "position_enu_m": {"east": east, "north": north, "up": up},
-                "velocity_enu_mps": {"east": ve, "north": vn, "up": vu},
-                "latest_command": None,
-                "monitoring": {
-                    "planner": "DEMO",
-                    "mode": 0,
-                    "risk_level": "NONE",
-                    "tcpa_s": None,
-                    "dcpa_m": None,
-                    "min_separation_m": None,
-                    "drop_count": 0,
-                    "compute_time_ms": 0.0,
-                },
-            })
-
-        separation = abs(positions[1][1] - positions[0][1])
-        alerts = []
-        if separation < 6.0:
-            risk = "CRITICAL" if separation < 2.0 else "WARNING"
-            alerts.append({
-                "self_id": 1,
-                "peer_id": 2,
-                "sequence_number": tick + 1,
-                "alert_timestamp_ms": timestamp,
-                "active": True,
-                "risk_level": risk,
-                "tcpa_s": max(0.0, separation / 2.4),
-                "dcpa_3d_m": 0.0,
-                "horizontal_separation_m": separation,
-                "vertical_separation_m": 0.0,
-            })
-            for uav in uavs[:2]:
-                uav["monitoring"]["risk_level"] = risk
-                uav["monitoring"]["tcpa_s"] = max(0.0, separation / 2.4)
-                uav["monitoring"]["dcpa_m"] = 0.0
-                uav["monitoring"]["min_separation_m"] = separation
-
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "timestamp_ms": timestamp,
-            "data_mode": "DEMO",
-            "uavs": uavs,
-            "alerts": alerts,
-            "system_status": [{
-                "reporter_id": 9000,
-                "sequence_number": tick + 1,
-                "timestamp_ms": timestamp,
-                "health_level": "HEALTHY",
-                "experiment_running": True,
-                "communication_healthy": True,
-                "active_uav_count": 3,
-                "stale_uav_count": 0,
-                "dropped_state_count": 0,
-                "max_state_age_ms": 0,
-                "max_compute_time_ms": 0.0,
-            }],
-            "safety_envelope": copy.deepcopy(self.envelope),
-        }
-
-    def run(self):
-        try:
-            while not self.stop_event.is_set():
-                self.hub.publish(self.make_snapshot(self.tick))
-                self.tick += 1
-                self.stop_event.wait(self.interval_s)
-        except Exception as error:  # pragma: no cover - defensive thread boundary.
-            self.hub.fail(error)
-        finally:
-            self.hub.stop()
 
 
 def _csv_integer(row, field, lower, upper):
@@ -1043,9 +936,6 @@ def parse_args(argv):
                         help="print one normalized snapshot and exit")
 
     subparsers = parser.add_subparsers(dest="mode")
-    demo = subparsers.add_parser("demo", help="deterministic three-UAV demo")
-    add_common_source_arguments(demo)
-
     replay = subparsers.add_parser("csv", help="replay the 20-column monitor CSV")
     replay.add_argument("csv_path")
     replay.add_argument("--speed", type=float, default=1.0)
@@ -1081,7 +971,7 @@ def parse_args(argv):
 
     args = parser.parse_args(argv)
     if args.mode is None:
-        parser.error("a data mode is required: demo, csv, live, algorithm, or patrol")
+        parser.error("a data mode is required: csv, live, algorithm, or patrol")
     if args.host != "127.0.0.1" and args.host != "localhost":
         parser.error("the visualization gateway only permits loopback binding (127.0.0.1 or localhost)")
     if not (1 <= args.port <= 65535):
@@ -1150,8 +1040,6 @@ def make_source(args, hub):
         args.horizontal_safety_m,
         args.vertical_safety_m,
         "gateway CLI" if args.horizontal_safety_m is not None else "NOT_CONFIGURED")
-    if args.mode == "demo":
-        return DemoSource(hub, args.interval_ms, envelope)
     if args.mode == "csv":
         return CsvReplaySource(
             hub, args.csv_path, args.interval_ms, args.speed, args.loop,
@@ -1174,8 +1062,8 @@ def make_source(args, hub):
 
 def main(argv=None):
     args = parse_args(argv)
-    source_kind = ("SIMULATION" if args.mode in ("algorithm", "patrol") else args.source_kind.upper() if args.mode == "live" else
-                   "REPLAY" if args.mode == "csv" else "DEMO")
+    source_kind = ("SIMULATION" if args.mode in ("algorithm", "patrol") else
+                   args.source_kind.upper() if args.mode == "live" else "REPLAY")
     hub = SnapshotHub(300 if args.mode == "algorithm" else args.stale_after_ms, source_kind,
                       max(3000, args.interval_ms * 3))
     try:
@@ -1186,12 +1074,10 @@ def main(argv=None):
 
     if args.once:
         try:
-            if isinstance(source, DemoSource):
-                snapshot = source.make_snapshot(0)
-            elif isinstance(source, CsvReplaySource):
+            if isinstance(source, CsvReplaySource):
                 snapshot = source.make_snapshot(0)
             else:
-                print("[gateway] --once is available for demo and csv modes",
+                print("[gateway] --once is available for csv mode",
                       file=sys.stderr)
                 return 2
             hub.publish(snapshot)

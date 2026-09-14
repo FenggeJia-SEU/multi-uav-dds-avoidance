@@ -47,12 +47,34 @@ def validate_profile(profile):
     if not isinstance(profile.get("mission_id"), int) or profile["mission_id"] <= 0:
         errors.append("mission_id must be positive")
 
+    coordinates = profile.get("coordinates", {})
+    expected_coordinates = {
+        "fanciswarm_uwb_frame": "X_NORTH_Y_EAST_Z_UP",
+        "dds_frame": "ENU_EAST_NORTH_UP",
+        "uplink_position_axes": "+y,+x,+z",
+        "uplink_velocity_axes": "+y,+x,+z",
+        "downlink_velocity_axes": "+north,+east,+up",
+    }
+    for key, expected in expected_coordinates.items():
+        if coordinates.get(key) != expected:
+            errors.append(f"coordinates.{key} must be {expected}")
+
     runtime = profile.get("runtime", {})
     period = runtime.get("formation_lease_period_ms")
     duration = runtime.get("formation_lease_duration_ms")
     if (not isinstance(period, int) or not isinstance(duration, int) or
             period <= 0 or duration <= period or duration > 5000):
         errors.append("formation lease must satisfy 0 < period < duration <= 5000")
+    freshness = runtime.get("command_freshness", {})
+    minimum_age = freshness.get("minimum_ms")
+    initial_age = freshness.get("initial_ms")
+    maximum_age = freshness.get("maximum_ms")
+    if (freshness.get("adaptive") is not True or
+            not all(isinstance(value, int)
+                    for value in (minimum_age, initial_age, maximum_age)) or
+            not 0 < minimum_age <= initial_age <= maximum_age <= 300):
+        errors.append(
+            "adaptive command freshness must satisfy 0 < minimum <= initial <= maximum <= 300 ms")
 
     safety = profile.get("safety", {})
     required_positive = (
@@ -171,6 +193,8 @@ def render_plan(profile, profile_path, windows_ip, repo_root, build_dir, mode):
     safety = profile["safety"]
     task = profile["task"]
     runtime = profile["runtime"]
+    coordinates = profile["coordinates"]
+    freshness = runtime["command_freshness"]
     domain = profile["dds_domain_id"]
     leader = profile["leader_uav_id"]
     followers = {item["uav_id"]: item for item in task["followers"]}
@@ -196,6 +220,8 @@ def render_plan(profile, profile_path, windows_ip, repo_root, build_dir, mode):
                 "--udp-port", aircraft["state_udp_port"],
                 "--uav-id", uav_id,
                 "--odom-topic", aircraft["odometry_topic"],
+                "--position-axes", coordinates["uplink_position_axes"],
+                "--velocity-axes", coordinates["uplink_velocity_axes"],
                 "--expected-frame-id", aircraft["expected_frame_id"]),
             "command_adapter": _command(
                 build / "real_uav_ros2_command_adapter",
@@ -204,6 +230,7 @@ def render_plan(profile, profile_path, windows_ip, repo_root, build_dir, mode):
                 "--source-address", windows_ip,
                 "--max-horizontal-speed-mps", safety["maximum_horizontal_speed_mps"],
                 "--max-vertical-speed-mps", safety["maximum_vertical_speed_mps"],
+                "--max-validity-ms", freshness["maximum_ms"],
                 "--max-horizontal-position-m", safety["maximum_horizontal_position_m"],
                 "--min-up-m", safety["minimum_up_m"],
                 "--max-up-m", safety["maximum_up_m"],
@@ -247,6 +274,9 @@ def render_plan(profile, profile_path, windows_ip, repo_root, build_dir, mode):
                 "--destination-port", aircraft["command_udp_port"],
                 "--max-horizontal-speed-mps", safety["maximum_horizontal_speed_mps"],
                 "--max-vertical-speed-mps", safety["maximum_vertical_speed_mps"],
+                "--min-age-ms", freshness["minimum_ms"],
+                "--initial-age-ms", freshness["initial_ms"],
+                "--max-age-ms", freshness["maximum_ms"],
                 "--domain-id", domain, "--duration-ms", runtime["duration_ms"] + 5000)
         else:
             sink = _command(
@@ -254,6 +284,9 @@ def render_plan(profile, profile_path, windows_ip, repo_root, build_dir, mode):
                 "--uav-id", uav_id,
                 "--max-horizontal-speed-mps", safety["maximum_horizontal_speed_mps"],
                 "--max-vertical-speed-mps", safety["maximum_vertical_speed_mps"],
+                "--min-age-ms", freshness["minimum_ms"],
+                "--initial-age-ms", freshness["initial_ms"],
+                "--max-age-ms", freshness["maximum_ms"],
                 "--domain-id", domain, "--duration-ms", runtime["duration_ms"] + 5000)
         plan["windows"].append({"name": f"egress-uav{uav_id}", "argv": sink})
         bridge = _command(
@@ -344,6 +377,8 @@ def verify_evidence(profile, profile_path, session_dir, mode):
                               ("[TASK] guidance_status=formation_tracking" in avoidance)),
             "egress": (("[UDP] sent command timestamp=" in egress) if mode == "flight"
                        else ("[DRY-RUN]" in egress or "command" in egress.lower())),
+            "adaptive_freshness": ("adaptive_validity=true" in egress and
+                                   "validity_window_ms=" in egress),
             "pi_udp_receive": "[UDP] accepted source=" in pi_log,
             "pi_adapter_fresh": "[ADAPTER] status=published resolution=fresh" in pi_log,
             "pi_shutdown_stop": (("[SAFETY] shutdown_stop=published" in pi_log)

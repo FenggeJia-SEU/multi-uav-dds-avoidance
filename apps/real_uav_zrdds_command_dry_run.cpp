@@ -32,6 +32,8 @@ struct AppConfig
 	multi_uav::core::UavId uav_id = 0;
 	std::uint32_t domain_id =
 		multi_uav::platform::kDefaultRealUavDdsDomainId;
+	multi_uav::core::TimestampMs min_age_ms = 200;
+	multi_uav::core::TimestampMs initial_age_ms = 300;
 	multi_uav::core::TimestampMs max_age_ms = 300;
 	multi_uav::core::TimestampMs max_future_ms = 100;
 	double max_horizontal_speed_mps = 0.0;
@@ -48,7 +50,9 @@ void printUsage()
 		<< "--max-vertical-speed-mps <m/s> [options]\n"
 		<< "Options:\n"
 		<< "  --domain-id <0..230>    DDS domain (default 80)\n"
-		<< "  --max-age-ms <ms>       Command age limit 1..300 "
+		<< "  --min-age-ms <ms>       Adaptive validity floor (default 200)\n"
+		<< "  --initial-age-ms <ms>   Initial validity window (default 300)\n"
+		<< "  --max-age-ms <ms>       Adaptive validity ceiling 1..300 "
 		<< "(default 300)\n"
 		<< "  --max-future-ms <ms>    Future-clock limit 0..100 "
 		<< "(default 100)\n"
@@ -153,6 +157,26 @@ ArgumentParseResult parseArguments(int argc, char** argv, AppConfig& config)
 				return ArgumentParseResult::Error;
 			}
 		}
+		else if (argument == "--min-age-ms")
+		{
+			if (!parseUnsigned(value, parsed) || parsed == 0 ||
+				parsed > kMaximumCommandAgeMs)
+			{
+				std::cerr << "Invalid minimum age" << std::endl;
+				return ArgumentParseResult::Error;
+			}
+			config.min_age_ms = parsed;
+		}
+		else if (argument == "--initial-age-ms")
+		{
+			if (!parseUnsigned(value, parsed) || parsed == 0 ||
+				parsed > kMaximumCommandAgeMs)
+			{
+				std::cerr << "Invalid initial age" << std::endl;
+				return ArgumentParseResult::Error;
+			}
+			config.initial_age_ms = parsed;
+		}
 		else if (argument == "--max-age-ms")
 		{
 			if (!parseUnsigned(value, parsed) || parsed == 0 ||
@@ -212,6 +236,13 @@ ArgumentParseResult parseArguments(int argc, char** argv, AppConfig& config)
 	if (!(config.max_vertical_speed_mps > 0.0))
 	{
 		std::cerr << "--max-vertical-speed-mps is required" << std::endl;
+		return ArgumentParseResult::Error;
+	}
+	if (config.min_age_ms > config.initial_age_ms ||
+		config.initial_age_ms > config.max_age_ms)
+	{
+		std::cerr << "Command ages must satisfy min <= initial <= max"
+			<< std::endl;
 		return ArgumentParseResult::Error;
 	}
 
@@ -284,6 +315,8 @@ int main(int argc, char** argv)
 	ConsoleDatagramSink sink;
 	multi_uav::platform::RealUavUdpCommandEgressConfig egress_config;
 	egress_config.expected_uav_id = config.uav_id;
+	egress_config.min_command_age_ms = config.min_age_ms;
+	egress_config.initial_command_age_ms = config.initial_age_ms;
 	egress_config.max_command_age_ms = config.max_age_ms;
 	egress_config.max_future_skew_ms = config.max_future_ms;
 	egress_config.max_horizontal_speed_mps =
@@ -302,7 +335,9 @@ int main(int argc, char** argv)
 		<< ". No UDP socket or flight-control output is active." << std::endl;
 	std::cout << "limits: horizontal=" << config.max_horizontal_speed_mps
 		<< " m/s, vertical=" << config.max_vertical_speed_mps
-		<< " m/s, age=" << config.max_age_ms
+		<< " m/s, adaptive_validity=true min_age=" << config.min_age_ms
+		<< " ms, initial_age=" << config.initial_age_ms
+		<< " ms, max_age=" << config.max_age_ms
 		<< " ms, future=" << config.max_future_ms << " ms" << std::endl;
 
 	std::uint64_t forwarded_count = 0;
@@ -331,6 +366,10 @@ int main(int argc, char** argv)
 		{
 		case multi_uav::platform::RealUavCommandForwarderStatus::Forwarded:
 			++forwarded_count;
+			std::cout << "[DRY-RUN] forwarded command timestamp="
+				<< result.command_timestamp_ms
+				<< " validity_window_ms=" << result.validity_window_ms
+				<< std::endl;
 			break;
 		case multi_uav::platform::RealUavCommandForwarderStatus::Rejected:
 			++rejected_count;
