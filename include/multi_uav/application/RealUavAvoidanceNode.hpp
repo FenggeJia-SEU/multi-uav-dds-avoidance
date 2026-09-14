@@ -4,6 +4,9 @@
 #include <vector>
 
 #include "multi_uav/application/UavStateIngestionService.hpp"
+#include "multi_uav/application/CommunicationMissionCommandSource.hpp"
+#include "multi_uav/application/MissionCommandApplication.hpp"
+#include "multi_uav/application/RealUavTaskGuidance.hpp"
 #include "multi_uav/avoidance/AvoidanceService.hpp"
 #include "multi_uav/avoidance/DelayAwareOrcaPlanner.hpp"
 #include "multi_uav/avoidance/PredictionAssistedAvoidancePlanner.hpp"
@@ -49,6 +52,10 @@ namespace multi_uav
 			double perception_prediction_horizon_s = 2.0;
 			std::uint64_t fire_mission_id = 1;
 			core::TimestampMs fire_command_lifetime_ms = 5000;
+			// Legacy compositions remain immediately active. The deployment
+			// profile opts in so START/PAUSE/RESUME/ABORT gates every command.
+			bool require_mission_start = false;
+			RealUavTaskGuidanceConfig task_guidance;
 		};
 
 		struct RealUavAvoidanceStepReport
@@ -61,6 +68,13 @@ namespace multi_uav
 			bool planning_succeeded = false;
 			bool conservative_stop_published = false;
 			bool command_published = false;
+			MissionCommandStepStatus mission_command_status =
+				MissionCommandStepStatus::NoCommand;
+			MissionExecutionState mission_state = MissionExecutionState::Running;
+			std::uint64_t mission_id = 0;
+			bool formation_command_received = false;
+			bool formation_command_accepted = false;
+			RealUavTaskGuidanceResult guidance;
 			bool trajectory_prediction_ready = false;
 			bool trajectory_prediction_intervention = false;
 			std::size_t trajectory_predicted_conflicts = 0;
@@ -125,6 +139,9 @@ namespace multi_uav
 			detection::UavStateCache state_cache_;
 			monitoring::SystemStatusDataCollector monitoring_collector_;
 			UavStateIngestionService ingestion_service_;
+			CommunicationMissionCommandSource mission_source_;
+			MissionCommandApplication mission_application_;
+			RealUavTaskGuidance task_guidance_;
 			detection::ConflictDetectionService detection_service_;
 			avoidance::DelayAwareOrcaPlanner planner_;
 			avoidance::PredictionAssistedAvoidancePlanner

@@ -1,0 +1,84 @@
+{
+  "schema_version": "real-uav-deployment/1",
+  "deployment_name": "fanciswarm-three-uav-lab",
+  "flight_claim_status": "requires_hardware_run",
+  "dds_domain_id": 80,
+  "mission_id": 2026091301,
+  "leader_uav_id": 1,
+  "runtime": {
+    "duration_ms": 15000,
+    "dds_discovery_ms": 3000,
+    "loop_period_ms": 50,
+    "formation_lease_period_ms": 500,
+    "formation_lease_duration_ms": 1500
+  },
+  "safety": {
+    "horizontal_warning_m": 1.5,
+    "minimum_planning_distance_m": 1.0,
+    "vertical_warning_m": 1.0,
+    "maximum_planning_distance_m": 12.0,
+    "maximum_horizontal_speed_mps": 0.35,
+    "maximum_vertical_speed_mps": 0.25,
+    "maximum_horizontal_position_m": 20.0,
+    "minimum_up_m": -0.2,
+    "maximum_up_m": 3.0,
+    "maximum_state_age_ms": 300
+  },
+  "task": {
+    "leader_relative_goal_enu_m": [0.0, 0.8, 0.0],
+    "position_gain_per_s": 0.8,
+    "guidance_speed_mps": 0.3,
+    "arrival_tolerance_m": 0.15,
+    "followers": [
+      {"uav_id": 2, "offset_enu_m": [-1.2, 1.2, 0.0]},
+      {"uav_id": 3, "offset_enu_m": [-1.2, -1.2, 0.0]}
+    ]
+  },
+  "aircraft": [
+    {
+      "uav_id": 1,
+      "role": "leader",
+      "raspberry_pi_ip": "192.168.1.133",
+      "flight_controller_ip": "192.168.1.126",
+      "controller_id": 9001,
+      "state_udp_port": 15001,
+      "command_udp_port": 16001,
+      "ros_domain_id": 10,
+      "container": "fanciswarm",
+      "odometry_topic": "/odom_global_001",
+      "mission_topic": "/mission_001",
+      "expected_frame_id": "map",
+      "ros_interface_status": "pattern-derived-requires-preflight"
+    },
+    {
+      "uav_id": 2,
+      "role": "follower",
+      "raspberry_pi_ip": "192.168.1.143",
+      "flight_controller_ip": null,
+      "controller_id": 9002,
+      "state_udp_port": 15002,
+      "command_udp_port": 16002,
+      "ros_domain_id": 0,
+      "container": "fanciswarm",
+      "odometry_topic": "/odom_global_002",
+      "mission_topic": "/mission_002",
+      "expected_frame_id": "map",
+      "ros_interface_status": "pattern-derived-requires-preflight"
+    },
+    {
+      "uav_id": 3,
+      "role": "follower",
+      "raspberry_pi_ip": "192.168.1.144",
+      "flight_controller_ip": null,
+      "controller_id": 9003,
+      "state_udp_port": 15003,
+      "command_udp_port": 16003,
+      "ros_domain_id": 0,
+      "container": "fanciswarm",
+      "odometry_topic": "/odom_global_003",
+      "mission_topic": "/mission_003",
+      "expected_frame_id": "map",
+      "ros_interface_status": "confirmed-on-uav3"
+    }
+  ]
+}

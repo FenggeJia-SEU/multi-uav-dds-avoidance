@@ -1185,7 +1185,7 @@ namespace multi_uav
                             c.valid_until_ms = d.valid_until_ms; c.active = d.active != 0;
                             c.offset.east_m = d.offset_east_m; c.offset.north_m = d.offset_north_m;
                             c.offset.up_m = d.offset_up_m; c.max_speed_mps = d.max_speed_mps;
-                            owner->formation_inbox.enqueue(c,owner->local_uav_id);
+                            owner->formation_inbox.enqueue(c);
                         }
                     }
                     typed->return_loan(samples,infos);
@@ -3519,7 +3519,16 @@ namespace multi_uav
             std::lock_guard<std::mutex> lifecycle(impl_->lifecycle_mutex);
             if (!impl_->running) return false;
             std::lock_guard<std::mutex> lock(impl_->formation_mutex);
-            return impl_->formation_inbox.take(leader,now,output);
+            return impl_->formation_inbox.takeFor(
+                impl_->local_uav_id,leader,now,output);
+        }
+        bool ZrddsCommunication::takeLatestFormationCommandFor(
+                core::UavId target, core::UavId leader, core::TimestampMs now,
+                core::FormationCommand& output) {
+            std::lock_guard<std::mutex> lifecycle(impl_->lifecycle_mutex);
+            if (!impl_->running) return false;
+            std::lock_guard<std::mutex> lock(impl_->formation_mutex);
+            return impl_->formation_inbox.takeFor(target,leader,now,output);
         }
 
 		bool ZrddsCommunication::publishMissionCommand(

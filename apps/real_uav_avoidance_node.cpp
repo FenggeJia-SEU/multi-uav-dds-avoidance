@@ -57,6 +57,15 @@ namespace
 			<< "  --camera-ground-up-m <m>             default: 0\n"
 			<< "  --perception-confidence <0..1>       default: 0.5\n"
 			<< "  --trajectory-prediction <on|off>     default: off\n"
+			<< "  --guidance <pass-through|relative-goal|formation>\n"
+			<< "  --require-mission-start              gate motion on DDS mission state\n"
+			<< "  --goal-east-m <m>                    relative ENU displacement\n"
+			<< "  --goal-north-m <m>                   relative ENU displacement\n"
+			<< "  --goal-up-m <m>                      relative ENU displacement\n"
+			<< "  --leader-id <id>                     required for formation\n"
+			<< "  --guidance-position-gain <1/s>       default: 0.8\n"
+			<< "  --guidance-max-speed-mps <m/s>       default: 0.5\n"
+			<< "  --arrival-tolerance-m <m>            default: 0.15\n"
 			<< "  --loop-period-ms <ms>                default: 50\n"
 			<< "  --duration-ms <ms>                   default: run until Ctrl+C\n"
 			<< "\nDDS AVOIDANCE_COMMAND output only; no UDP, ROS 2 or flight control."
@@ -157,6 +166,11 @@ namespace
 				printUsage();
 				return false;
 			}
+			if (argument == "--require-mission-start")
+			{
+				config.node.require_mission_start = true;
+				continue;
+			}
 
 			std::string value;
 			if (!takeValue(index, argc, argv, value))
@@ -256,6 +270,54 @@ namespace
 				if (!parseOnOff(
 						value, config.node.enable_trajectory_prediction)) return false;
 			}
+			else if (argument == "--guidance")
+			{
+				if (value == "pass-through")
+					config.node.task_guidance.mode =
+						application::RealUavGuidanceMode::PassThrough;
+				else if (value == "relative-goal")
+					config.node.task_guidance.mode =
+						application::RealUavGuidanceMode::RelativeGoal;
+				else if (value == "formation")
+					config.node.task_guidance.mode =
+						application::RealUavGuidanceMode::FormationFollower;
+				else return false;
+			}
+			else if (argument == "--goal-east-m")
+			{
+				if (!parseDouble(value,
+					config.node.task_guidance.relative_goal.east_m)) return false;
+			}
+			else if (argument == "--goal-north-m")
+			{
+				if (!parseDouble(value,
+					config.node.task_guidance.relative_goal.north_m)) return false;
+			}
+			else if (argument == "--goal-up-m")
+			{
+				if (!parseDouble(value,
+					config.node.task_guidance.relative_goal.up_m)) return false;
+			}
+			else if (argument == "--leader-id")
+			{
+				if (!parseUavId(value,
+					config.node.task_guidance.formation_leader_id)) return false;
+			}
+			else if (argument == "--guidance-position-gain")
+			{
+				if (!parseDouble(value,
+					config.node.task_guidance.position_gain)) return false;
+			}
+			else if (argument == "--guidance-max-speed-mps")
+			{
+				if (!parseDouble(value,
+					config.node.task_guidance.max_speed_mps)) return false;
+			}
+			else if (argument == "--arrival-tolerance-m")
+			{
+				if (!parseDouble(value,
+					config.node.task_guidance.arrival_tolerance_m)) return false;
+			}
 			else if (argument == "--max-state-age-ms")
 			{
 				std::uint64_t parsed = 0;
@@ -316,6 +378,19 @@ namespace
 			<< (config.enable_perception_avoidance ? "enabled" : "disabled") << '\n'
 			<< "[SAFETY] trajectory_prediction_assistance="
 			<< (config.enable_trajectory_prediction ? "enabled" : "disabled") << '\n'
+			<< "[TASK] guidance_mode="
+			<< application::realUavGuidanceModeName(
+				config.task_guidance.mode) << '\n'
+			<< "[TASK] mission_start_required="
+			<< (config.require_mission_start ? 1 : 0) << '\n'
+			<< "[TASK] relative_goal_enu_m=("
+			<< config.task_guidance.relative_goal.east_m << ','
+			<< config.task_guidance.relative_goal.north_m << ','
+			<< config.task_guidance.relative_goal.up_m << ")\n"
+			<< "[TASK] formation_leader_id="
+			<< config.task_guidance.formation_leader_id << '\n'
+			<< "[TASK] guidance_speed_mps="
+			<< config.task_guidance.max_speed_mps << '\n'
 			<< "[SAFETY] perception_clearance_m="
 			<< config.perception_clearance_m << '\n'
 			<< "[SAFETY] camera_fov_rad="
@@ -330,6 +405,19 @@ namespace
 			<< "[SAFETY] coordinate_frame=ENU units=m,mps\n"
 			<< "[SAFETY] output=DDS_AVOIDANCE_COMMAND_ONLY"
 			<< std::endl;
+	}
+
+	const char* missionStateName(application::MissionExecutionState state)
+	{
+		switch (state)
+		{
+		case application::MissionExecutionState::Idle: return "IDLE";
+		case application::MissionExecutionState::Running: return "RUNNING";
+		case application::MissionExecutionState::Paused: return "PAUSED";
+		case application::MissionExecutionState::ReturningHome: return "RETURNING_HOME";
+		case application::MissionExecutionState::Aborted: return "ABORTED";
+		default: return "UNKNOWN";
+		}
 	}
 }
 
@@ -365,6 +453,12 @@ int main(int argc, char** argv)
 		const std::chrono::steady_clock::time_point started =
 			std::chrono::steady_clock::now();
 		bool last_degraded = false;
+		bool has_last_guidance = false;
+		application::RealUavGuidanceStatus last_guidance =
+			application::RealUavGuidanceStatus::MissionHold;
+		application::MissionExecutionState last_mission_state =
+			application::MissionExecutionState::Idle;
+		std::uint64_t cycle_index = 0;
 		while (g_stop_requested == 0)
 		{
 			const std::chrono::steady_clock::time_point cycle_started =
@@ -379,6 +473,7 @@ int main(int argc, char** argv)
 
 			const application::RealUavAvoidanceStepReport report =
 				node.step(wallClockMs());
+			++cycle_index;
 			const bool degraded = report.state_deadline_degraded ||
 				report.state_liveliness_lost;
 			if (degraded != last_degraded)
@@ -387,11 +482,55 @@ int main(int argc, char** argv)
 					<< (degraded ? "active" : "cleared") << std::endl;
 				last_degraded = degraded;
 			}
-			if (report.command_published && report.command.active)
+			if (!has_last_guidance || report.guidance.status != last_guidance)
+			{
+				std::cout << "[TASK] guidance_status="
+					<< application::realUavGuidanceStatusName(
+						report.guidance.status)
+					<< " error_m=" << report.guidance.error_m
+					<< " target_valid=" << (report.guidance.target_valid ? 1 : 0)
+					<< " target_enu_m=("
+					<< report.guidance.target_position.east_m << ','
+					<< report.guidance.target_position.north_m << ','
+					<< report.guidance.target_position.up_m << ')'
+					<< std::endl;
+				last_guidance = report.guidance.status;
+				has_last_guidance = true;
+			}
+			if (report.mission_state != last_mission_state)
+			{
+				std::cout << "[MISSION] state="
+					<< missionStateName(report.mission_state)
+					<< " mission_id=" << report.mission_id << std::endl;
+				last_mission_state = report.mission_state;
+			}
+			if (report.formation_command_received)
+			{
+				std::cout << "[FORMATION] lease_received=1 accepted="
+					<< (report.formation_command_accepted ? 1 : 0)
+					<< std::endl;
+			}
+			if (report.detection.has_aligned_self_state &&
+				(cycle_index == 1 || cycle_index % 20 == 0))
+			{
+				const core::UavState& state =
+					report.detection.aligned_self_state;
+				std::cout << "[STATE] uav_id=" << state.uav_id
+					<< " source_timestamp_ms=" << state.timestamp_ms
+					<< " position_enu_m=(" << state.position.east_m << ','
+					<< state.position.north_m << ',' << state.position.up_m << ')'
+					<< " velocity_enu_mps=(" << state.velocity.east_mps << ','
+					<< state.velocity.north_mps << ',' << state.velocity.up_mps << ')'
+					<< " guidance_error_m=" << report.guidance.error_m
+					<< std::endl;
+			}
+			if (report.command_published &&
+				!report.conservative_stop_published)
 			{
 				std::cout << "[COMMAND] uav_id=" << report.command.uav_id
 					<< " timestamp_ms=" << report.command.timestamp_ms
-					<< " active=1 velocity_enu_mps=("
+					<< " active=" << (report.command.active ? 1 : 0)
+					<< " velocity_enu_mps=("
 					<< report.command.desired_velocity.east_mps << ','
 					<< report.command.desired_velocity.north_mps << ','
 					<< report.command.desired_velocity.up_mps << ')'
@@ -402,10 +541,16 @@ int main(int argc, char** argv)
 			else if (report.command_published &&
 				report.conservative_stop_published)
 			{
+				const bool unusable_peer =
+					!report.detection.stale_peer_ids.empty() ||
+					!report.detection.future_peer_ids.empty();
 				std::cout << "[COMMAND] uav_id=" << report.command.uav_id
 					<< " timestamp_ms=" << report.command.timestamp_ms
 					<< " active=0 velocity_enu_mps=(0,0,0)"
-					<< " reason=unusable_peer_state"
+					<< " reason="
+					<< (unusable_peer ? "unusable_peer_state" :
+						application::realUavGuidanceStatusName(
+							report.guidance.status))
 					<< std::endl;
 			}
 			if (report.perception_avoidance.active)

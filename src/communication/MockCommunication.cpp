@@ -105,13 +105,21 @@ namespace multi_uav
             std::lock_guard<std::mutex> lock(bus_mutex_);
             if (!running_ || c.leader_uav_id != local_uav_id_ || !core::validFormationCommand(c)) return false;
             for (auto* node : nodes_) if (node && node->running_)
-                node->formation_inbox_.enqueue(c,node->local_uav_id_);
+                node->formation_inbox_.enqueue(c);
             return true;
         }
         bool MockCommunication::takeLatestFormationCommand(core::UavId leader, core::TimestampMs now,
                                                            core::FormationCommand& output) {
             std::lock_guard<std::mutex> lock(bus_mutex_);
-            return running_ && formation_inbox_.take(leader,now,output);
+            return running_ && formation_inbox_.takeFor(
+                local_uav_id_,leader,now,output);
+        }
+        bool MockCommunication::takeLatestFormationCommandFor(
+                core::UavId target, core::UavId leader,
+                core::TimestampMs now, core::FormationCommand& output) {
+            std::lock_guard<std::mutex> lock(bus_mutex_);
+            return running_ && formation_inbox_.takeFor(
+                target,leader,now,output);
         }
 
 		bool MockCommunication::start(core::UavId local_uav_id)

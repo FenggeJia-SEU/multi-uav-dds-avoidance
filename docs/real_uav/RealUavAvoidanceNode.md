@@ -24,9 +24,14 @@ the final command and all stale-state, communication-health, perception and
 fire-abort gates remain in force. See
 [`../prediction/PredictionAssistedAvoidance.md`](../prediction/PredictionAssistedAvoidance.md).
 
-The target UAV's latest ENU velocity is used as the preferred velocity for the
-current cycle. This prevents PR8 from inventing a mission-level velocity. A
-future mission-velocity integration must be reviewed as a separate change.
+Legacy composition still uses the target UAV's latest ENU velocity as the
+preferred velocity. The final deployment opts into `--require-mission-start`
+and explicitly selects one reviewed task source: UAV1 captures its fresh
+mission-start position and tracks a bounded relative ENU goal; UAV2/UAV3 use
+fresh measured-leader state plus a renewed `FORMATION_COMMAND` slot. That task
+velocity replaces the legacy pass-through preference but still passes through
+perception constraints and Delay-aware ORCA before DDS output. Missing mission,
+expired formation lease or unavailable leader produces an explicit zero command.
 
 ## Applied real-UAV parameters
 
@@ -59,7 +64,9 @@ that profile through the shared configuration factories, then adds its runtime
 timing and speed limits. Existing experiment defaults are not changed.
 
 At startup the executable prints every effective safety value, the ENU unit
-contract, prediction-assistance state and the DDS-only output boundary. Save
+contract, task mode, mission gate, goal/leader, prediction-assistance state and
+the DDS-only output boundary. During execution it periodically records measured
+ENU state, target/error, task transitions and output commands. Save
 this output with the test evidence. Prediction is disabled unless the operator
 explicitly selects `--trajectory-prediction on`; do not enable it on a real
 aircraft solely because the software tests pass.
@@ -110,6 +117,13 @@ The Mock test covers the exact 1.5 m CPA boundary, the 1.0 m floor, unsafe
 configuration rejection, self-state expiration, stale-peer conservative stop,
 Deadline/Liveliness expansion, default-off compatibility, opt-in prediction
 history and `AVOIDANCE_COMMAND` publication.
+
+`real_uav_task_guidance_tests` covers mission hold, relative-goal capture,
+arrival, return-to-start, measured-leader formation, leader loss and invalid
+configuration. `real_uav_task_closed_loop_tests` proves that DDS mission and
+formation input reaches the final avoidance command and that PAUSE returns the
+chain to a conservative zero command. Hardware evidence is separately checked
+by `tools/real_uav_deployment.py`; Mock results are not reported as flight.
 
 The ZRDDS integration test uses production readers and writers for the complete
 state-to-command path:

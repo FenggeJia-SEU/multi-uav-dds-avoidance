@@ -43,6 +43,13 @@ namespace multi_uav
             virtual bool publishFormationCommand(const core::FormationCommand&) { return false; }
             virtual bool takeLatestFormationCommand(core::UavId, core::TimestampMs,
                                                      core::FormationCommand&) { return false; }
+            // A controller process can represent a physical follower while
+            // retaining its own endpoint ID. Implementations must apply the
+            // same target, leader, freshness and deduplication checks as the
+            // local-endpoint overload above.
+            virtual bool takeLatestFormationCommandFor(
+                core::UavId, core::UavId, core::TimestampMs,
+                core::FormationCommand&) { return false; }
 			/**
 			 * @brief ÐéÎö¹¹º¯Êý¡£
 			 *
