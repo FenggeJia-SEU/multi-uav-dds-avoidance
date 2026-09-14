@@ -63,6 +63,7 @@ RealUavCommandForwarderStepResult RealUavCommandForwarder::step(
 
 	if (result.egress_status == RealUavUdpCommandEgressStatus::Accepted)
 	{
+		result.validity_window_ms = egress_.currentValidityWindowMs();
 		result.status = RealUavCommandForwarderStatus::Forwarded;
 		has_pending_command_ = false;
 		pending_command_ = core::AvoidanceCommand();

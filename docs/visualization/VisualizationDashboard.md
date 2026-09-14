@@ -5,8 +5,8 @@ PR5 adds a DDS formation view with scripted triangle/line/column transitions, cr
 DDS Topic / QoS / event observability and the isolated-domain demonstration: [DdsObservability.md](DdsObservability.md).
 
 The **预测与预警** view now prefers the C++ motion-history world model for live
-ZRDDS input and retains the original constant-velocity browser fallback for
-legacy/demo sources. It displays forecasts, CPA,
+ZRDDS input and retains constant-velocity analysis for imported legacy records.
+It displays forecasts, CPA,
 age-dependent uncertainty bounds and subsequent-trajectory evidence. See
 [TrajectoryPrediction.md](TrajectoryPrediction.md) for the DDS freshness rules,
 measurement definitions and pending hardware checks. These observer forecasts
@@ -26,16 +26,12 @@ dashboard has no DDS writer, command endpoint, or flight-control action.
 - Fleet freshness, system health, communication state and recent timing trends.
 - A bounded browser history with pause, seek and return-to-live: 900 frames for
   PR3 algorithm experiments, 180 frames for other sources.
-- Explicit `LIVE`, `REPLAY` and `DEMO` source labels.
-- Explicit source selection: local demo, DDS simulation, real telemetry, or CSV replay.
-- Local demo opens without a gateway. Remote views never fall back to synthetic data.
+- Explicit `LIVE` and `REPLAY` source labels.
+- Explicit source selection: DDS simulation, real telemetry, or CSV replay.
+- The dashboard starts in real-telemetry mode and never generates fallback UAVs.
 - Remote gateway reconnection is retried every three seconds. A connected socket
   alone is not considered valid telemetry or healthy DDS.
-- A deterministic local scenario laboratory covering head-on, crossing,
-  overtaking, three-UAV convergence, and vertical crossing presentations.
-- APF, VO, RVO, ORCA, and Delay-aware ORCA presentation switches. These
-  produce bounded, representative paths for UI demonstrations; they are not
-  benchmark results and do not execute the C++ planners in the browser.
+- ZRDDS-backed algorithm and patrol experiments for interactive scenarios.
 - Explicit right-handed ENU mapping (`X = East`, `-Z = North`, `Y = Up`),
   colour-coded ENU axes, and camera fitting to current positions and targets.
 
@@ -59,12 +55,8 @@ npm ci
 Pop-Location
 ```
 
-Local demonstration does not need a gateway. To separately inspect the gateway
-demo protocol (the dashboard will reject it in real/simulation views):
-
-```powershell
-python .\visualization\gateway.py demo
-```
+The dashboard has no local synthetic source. Start a ZRDDS-backed gateway for
+simulation/real telemetry, or load a CSV/recording for replay.
 
 Start the dashboard in a second terminal:
 
@@ -87,13 +79,8 @@ Changing the selection or endpoint clears the prior history.
 
 - Drag to orbit the 3D camera, use the wheel to zoom, and right-drag to pan.
 - Select a fleet card to highlight one UAV and its recent trajectory.
-- In `DEMO`, choose one of the five standard scenarios and five planner
-  presentations. Each run moves for 18 seconds, holds at the goals for three
-  seconds, then clears its trajectory and restarts within the same bounded
-  airspace. `重新开始` resets the selected run immediately.
 - Use `暂停` and the bottom timeline for local review. `回到最新` resumes the
   newest incoming frame; it does not send anything to the gateway.
-- `本地演示 · 合成数据` explicitly identifies browser-generated data.
 - Real/simulation views show an empty airspace until matching telemetry arrives.
 - Disconnects and upstream stalls preserve the last position and mark it stale.
   Reconnection and gateway session changes start a new trajectory. Missing, stale
@@ -112,9 +99,7 @@ Changing the selection or endpoint clears the prior history.
 - `状态年龄` is observation time minus source time, not measured network latency.
 
 `LIVE` and `REPLAY` continue to display gateway-provided planner labels,
-positions, commands, monitoring values, and alerts. The scenario laboratory is
-shown only for `DEMO`, and it adds no write path to DDS, the gateway, or flight
-control.
+positions, commands, monitoring values, and alerts.
 
 ## Frontend validation
 
@@ -153,19 +138,16 @@ path. Use the actual aircraft's verified topic and axes.
 Do not run simulated and real publishers with overlapping identities in the
 same DDS domain: PR1's source label is not DDS domain isolation or per-UAV
 provenance verification. With no aircraft connected, the real view correctly
-stays empty. The local scenario lab remains a presentation; C++ algorithm
-execution and DDS observability are subsequent optimization PRs.
+stays empty.
 
 ## No-aircraft acceptance
 
-1. Open the dashboard: local scenarios work with no gateway.
-2. Select real telemetry with no gateway: wait/disconnect message; no demo UAVs.
-3. Run `python visualization/gateway.py demo`, then connect the real view to it:
-   source mismatch; no generated UAVs accepted.
-4. Select CSV replay and run a CSV gateway: recorded trajectories display.
-5. Pause, wait for incoming frames, and verify the selected timestamp stays fixed;
+1. Open the dashboard without a gateway: the default real view stays empty.
+2. Select DDS simulation without a gateway: wait/disconnect message; no UAVs.
+3. Select CSV replay and run a CSV gateway: recorded trajectories display.
+4. Pause, wait for incoming frames, and verify the selected timestamp stays fixed;
    return to latest to resume. Stop the gateway: preserve the last record.
-6. Native ZRDDS and actual ROS 2 telemetry acceptance must be completed on Windows
+5. Native ZRDDS and actual ROS 2 telemetry acceptance must be completed on Windows
    and the aircraft respectively. This PR's Linux tests do not substitute for them.
 
 PR3 的 C++ 原生 DDS 算法实验、无避障对照与完整轨迹回看见 [DdsAlgorithmSimulation.md](DdsAlgorithmSimulation.md)。

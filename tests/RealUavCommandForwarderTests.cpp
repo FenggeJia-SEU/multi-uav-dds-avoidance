@@ -113,6 +113,8 @@ void testValidCommandIsForwardedExactlyOnce()
 		"forward result exposes accepted egress status");
 	require(first.command_timestamp_ms == 1000,
 		"forward result exposes source timestamp");
+	require(first.validity_window_ms == 300,
+		"forward result exposes the actual command validity window");
 	require(sink.datagrams.size() == 1 && sink.datagrams[0] ==
 		"AVOIDANCE_COMMAND_V1,41,1000,1300,1,1.000000,0.500000,0.250000",
 		"forwarder emits exact V1 record");

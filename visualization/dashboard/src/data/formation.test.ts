@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import fixture from "../../../tests/fixtures/formation-controller.json";
 import { formationHistory, formationView, isFormationMetadata } from "./formation";
 import { comparableResults, isSimulationMetadata, type SimulationMetadata } from "./algorithmSimulation";
-import { isVisualizationSnapshot, makeDemoSnapshot } from "./snapshot";
+import { isVisualizationSnapshot } from "./snapshot";
+import { makeTestSnapshot } from "./testSnapshot";
 import type { VisualizationSnapshot } from "../types";
 
 function metadata(): SimulationMetadata {
@@ -10,7 +11,7 @@ function metadata(): SimulationMetadata {
 }
 function frame(t = fixture.timestamp_ms): VisualizationSnapshot {
   const sim = metadata(); sim.timestamp_ms = t;
-  const value = makeDemoSnapshot(0, t), template = value.uavs[0];
+  const value = makeTestSnapshot(0, t), template = value.uavs[0];
   return { ...value, timestamp_ms: t, data_mode: "LIVE", simulation: sim,
     source: { kind: "SIMULATION", session_id: "session", state: "HEALTHY", stale_after_ms: 300, last_update_age_ms: 0 },
     uavs: sim.vehicles.map(v => ({ ...structuredClone(template), uav_id: v.uav_id, status: "ONLINE", state_timestamp_ms: t-100, state_age_ms: 100,

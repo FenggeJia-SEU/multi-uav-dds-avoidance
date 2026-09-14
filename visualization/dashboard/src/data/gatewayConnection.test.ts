@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connectGateway } from "./gatewayConnection";
-import { makeDemoSnapshot } from "./snapshot";
+import { makeTestSnapshot } from "./testSnapshot";
 import type { VisualizationSnapshot } from "../types";
 
 class FakeSocket {
@@ -12,7 +12,7 @@ class FakeSocket {
   emit(snapshot: VisualizationSnapshot) { this.onmessage?.({ data: JSON.stringify(snapshot) }); }
 }
 function frame(): VisualizationSnapshot {
-  return { ...makeDemoSnapshot(0, 1000), data_mode: "LIVE", source: {
+  return { ...makeTestSnapshot(0, 1000), data_mode: "LIVE", source: {
     kind: "REAL", session_id: "fake", state: "HEALTHY", last_update_age_ms: 0, stale_after_ms: 1000,
   } };
 }
@@ -31,7 +31,7 @@ describe("gateway lifecycle", () => {
     const { sockets, callbacks, stop } = setup();
     sockets[0].onopen?.();
     expect(callbacks.onState).toHaveBeenLastCalledWith("WAITING", expect.any(String));
-    sockets[0].emit(makeDemoSnapshot(0, 1));
+    sockets[0].emit(makeTestSnapshot(0, 1));
     expect(callbacks.onSnapshot).not.toHaveBeenCalled();
     expect(callbacks.onState).toHaveBeenLastCalledWith("SOURCE_MISMATCH", expect.any(String));
     sockets[0].emit(frame());

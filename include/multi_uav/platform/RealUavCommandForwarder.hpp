@@ -29,6 +29,7 @@ struct RealUavCommandForwarderStepResult
 	RealUavUdpCommandEgressStatus egress_status =
 		RealUavUdpCommandEgressStatus::Accepted;
 	core::TimestampMs command_timestamp_ms = 0;
+	core::TimestampMs validity_window_ms = 0;
 };
 
 /**

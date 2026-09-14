@@ -45,6 +45,28 @@ class RealUavDeploymentTests(unittest.TestCase):
                             for item in flight["windows"]))
         self.assertTrue(any("real_uav_zrdds_udp_command_sender.exe" in item["argv"][0]
                             for item in zero["windows"]))
+        self.assertEqual("+y,+x,+z",
+                         flight["raspberry_pi"][0]["state_uplink"][
+                             flight["raspberry_pi"][0]["state_uplink"].index(
+                                 "--position-axes") + 1])
+        self.assertEqual("+y,+x,+z",
+                         flight["raspberry_pi"][0]["state_uplink"][
+                             flight["raspberry_pi"][0]["state_uplink"].index(
+                                 "--velocity-axes") + 1])
+        egress = next(item["argv"] for item in flight["windows"]
+                      if item["name"] == "egress-uav1")
+        self.assertEqual("200", egress[egress.index("--min-age-ms") + 1])
+        self.assertEqual("300", egress[egress.index("--max-age-ms") + 1])
+
+    def test_coordinate_contract_and_freshness_bounds_are_mandatory(self):
+        wrong_axis = json.loads(json.dumps(self.profile))
+        wrong_axis["coordinates"]["uplink_position_axes"] = "+x,+y,+z"
+        self.assertTrue(any("uplink_position_axes" in error
+                            for error in deployment.validate_profile(wrong_axis)))
+        unsafe_age = json.loads(json.dumps(self.profile))
+        unsafe_age["runtime"]["command_freshness"]["maximum_ms"] = 301
+        self.assertTrue(any("command freshness" in error
+                            for error in deployment.validate_profile(unsafe_age)))
 
     def test_unsafe_formation_is_rejected(self):
         unsafe = json.loads(json.dumps(self.profile))
@@ -81,7 +103,10 @@ class RealUavDeploymentTests(unittest.TestCase):
                 f"[COMMAND] uav_id={uav_id} velocity_enu_mps=(0,0.2,0)\n",
                 encoding="utf-8")
             (directory / f"egress-uav{uav_id}.out.log").write_text(
-                "[UDP] sent command timestamp=1\n", encoding="utf-8")
+                "[SAFETY] adaptive_validity=true min_age_ms=200 "
+                "initial_age_ms=300 max_age_ms=300\n"
+                "[UDP] sent command timestamp=1 validity_window_ms=200\n",
+                encoding="utf-8")
             (directory / f"pi-uav{uav_id}.log").write_text(
                 "[UDP] accepted source=192.168.1.10:1\n"
                 "[ADAPTER] status=published resolution=fresh\n"

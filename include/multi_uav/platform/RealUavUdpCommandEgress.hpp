@@ -44,10 +44,13 @@ const char* toString(RealUavUdpCommandEgressStatus status);
 struct RealUavUdpCommandEgressConfig
 {
 	core::UavId expected_uav_id = 0;
+	core::TimestampMs min_command_age_ms = 200;
+	core::TimestampMs initial_command_age_ms = 300;
 	core::TimestampMs max_command_age_ms = 300;
 	core::TimestampMs max_future_skew_ms = 100;
 	double max_horizontal_speed_mps = 0.0;
 	double max_vertical_speed_mps = 0.0;
+	bool adaptive_command_age = true;
 };
 
 /**
@@ -59,7 +62,9 @@ struct RealUavUdpCommandEgressConfig
  *
  * This class owns no socket and performs no ROS 2, serial, arming or flight
  * control operation. The monotonic timestamp baseline advances only after the
- * injected datagram sink reports a successful send.
+ * injected datagram sink reports a successful send. When adaptive command age
+ * is enabled, the V1 valid_until field follows an EWMA of successful source
+ * intervals and jitter while remaining inside configured safety bounds.
  */
 class RealUavUdpCommandEgress
 {
@@ -76,12 +81,24 @@ public:
 
 	bool hasSentTimestamp() const;
 	core::TimestampMs lastSentTimestamp() const;
+	core::TimestampMs currentValidityWindowMs() const;
 
 private:
+	core::TimestampMs projectedValidityWindowMs(
+		core::TimestampMs command_timestamp_ms,
+		core::TimestampMs now_ms,
+		double& projected_period_ms,
+		double& projected_jitter_ms,
+		bool& projected_has_period) const;
+
 	RealUavUdpCommandEgressConfig config_;
 	IRealUavUdpCommandDatagramSink& sink_;
 	bool has_sent_timestamp_;
 	core::TimestampMs last_sent_timestamp_;
+	bool has_period_estimate_;
+	double smoothed_period_ms_;
+	double smoothed_jitter_ms_;
+	core::TimestampMs current_validity_window_ms_;
 };
 
 } // namespace platform

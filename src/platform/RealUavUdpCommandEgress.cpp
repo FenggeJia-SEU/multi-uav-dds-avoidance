@@ -1,5 +1,6 @@
 #include "multi_uav/platform/RealUavUdpCommandEgress.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -24,7 +25,9 @@ bool isFiniteVelocity(const core::Velocity3D& velocity)
 bool isValidConfig(const RealUavUdpCommandEgressConfig& config)
 {
 	return config.expected_uav_id != 0 &&
-		config.max_command_age_ms != 0 &&
+		config.min_command_age_ms != 0 &&
+		config.min_command_age_ms <= config.initial_command_age_ms &&
+		config.initial_command_age_ms <= config.max_command_age_ms &&
 		std::isfinite(config.max_horizontal_speed_mps) &&
 		config.max_horizontal_speed_mps > 0.0 &&
 		std::isfinite(config.max_vertical_speed_mps) &&
@@ -95,8 +98,63 @@ RealUavUdpCommandEgress::RealUavUdpCommandEgress(
 	: config_(config),
 	  sink_(sink),
 	  has_sent_timestamp_(false),
-	  last_sent_timestamp_(0)
+	  last_sent_timestamp_(0),
+	  has_period_estimate_(false),
+	  smoothed_period_ms_(0.0),
+	  smoothed_jitter_ms_(0.0),
+	  current_validity_window_ms_(config.initial_command_age_ms)
 {
+}
+
+core::TimestampMs RealUavUdpCommandEgress::projectedValidityWindowMs(
+	core::TimestampMs command_timestamp_ms,
+	core::TimestampMs now_ms,
+	double& projected_period_ms,
+	double& projected_jitter_ms,
+	bool& projected_has_period) const
+{
+	projected_period_ms = smoothed_period_ms_;
+	projected_jitter_ms = smoothed_jitter_ms_;
+	projected_has_period = has_period_estimate_;
+	if (!config_.adaptive_command_age || !has_sent_timestamp_)
+	{
+		return config_.adaptive_command_age
+			? config_.initial_command_age_ms
+			: config_.max_command_age_ms;
+	}
+
+	const double interval_ms = static_cast<double>(
+		command_timestamp_ms - last_sent_timestamp_);
+	if (!projected_has_period)
+	{
+		projected_period_ms = interval_ms;
+		projected_jitter_ms = 0.0;
+		projected_has_period = true;
+	}
+	else
+	{
+		// A slow EWMA avoids widening the flight watchdog after one outlier.
+		const double deviation_ms = std::fabs(
+			interval_ms - projected_period_ms);
+		projected_period_ms = 0.875 * projected_period_ms +
+			0.125 * interval_ms;
+		projected_jitter_ms = 0.75 * projected_jitter_ms +
+			0.25 * deviation_ms;
+	}
+
+	const double observed_age_ms = now_ms > command_timestamp_ms
+		? static_cast<double>(now_ms - command_timestamp_ms)
+		: 0.0;
+	// Three observed periods, source jitter and current transport/queue age
+	// tolerate measured variation while the configured ceiling stays fail-safe.
+	const double requested_ms = std::ceil(
+		3.0 * projected_period_ms + 2.0 * projected_jitter_ms +
+		observed_age_ms);
+	const double bounded_ms = std::max(
+		static_cast<double>(config_.min_command_age_ms),
+		std::min(static_cast<double>(config_.max_command_age_ms),
+			requested_ms));
+	return static_cast<core::TimestampMs>(bounded_ms);
 }
 
 RealUavUdpCommandEgressStatus RealUavUdpCommandEgress::processCommand(
@@ -113,17 +171,34 @@ RealUavUdpCommandEgressStatus RealUavUdpCommandEgress::processCommand(
 		return RealUavUdpCommandEgressStatus::UnexpectedUavId;
 	}
 
-	if (command.timestamp_ms == 0 ||
-		command.timestamp_ms >
-			std::numeric_limits<core::TimestampMs>::max() -
-			config_.max_command_age_ms)
+	if (command.timestamp_ms == 0)
+	{
+		return RealUavUdpCommandEgressStatus::InvalidTimestamp;
+	}
+
+	if (has_sent_timestamp_ && command.timestamp_ms <= last_sent_timestamp_)
+	{
+		return RealUavUdpCommandEgressStatus::NonMonotonicTimestamp;
+	}
+
+	double projected_period_ms = 0.0;
+	double projected_jitter_ms = 0.0;
+	bool projected_has_period = false;
+	const core::TimestampMs validity_window_ms = projectedValidityWindowMs(
+		command.timestamp_ms,
+		now_ms,
+		projected_period_ms,
+		projected_jitter_ms,
+		projected_has_period);
+	if (command.timestamp_ms >
+		std::numeric_limits<core::TimestampMs>::max() - validity_window_ms)
 	{
 		return RealUavUdpCommandEgressStatus::InvalidTimestamp;
 	}
 
 	if (command.timestamp_ms <= now_ms)
 	{
-		if (now_ms - command.timestamp_ms > config_.max_command_age_ms)
+		if (now_ms - command.timestamp_ms > validity_window_ms)
 		{
 			return RealUavUdpCommandEgressStatus::StaleCommand;
 		}
@@ -131,11 +206,6 @@ RealUavUdpCommandEgressStatus RealUavUdpCommandEgress::processCommand(
 	else if (command.timestamp_ms - now_ms > config_.max_future_skew_ms)
 	{
 		return RealUavUdpCommandEgressStatus::FutureCommand;
-	}
-
-	if (has_sent_timestamp_ && command.timestamp_ms <= last_sent_timestamp_)
-	{
-		return RealUavUdpCommandEgressStatus::NonMonotonicTimestamp;
 	}
 
 	if (!isFiniteVelocity(command.desired_velocity))
@@ -158,7 +228,7 @@ RealUavUdpCommandEgressStatus RealUavUdpCommandEgress::processCommand(
 	}
 
 	const core::TimestampMs valid_until_ms =
-		command.timestamp_ms + config_.max_command_age_ms;
+		command.timestamp_ms + validity_window_ms;
 	const std::string datagram = serializeCommand(command, valid_until_ms);
 	if (datagram.size() > kRealUavUdpCommandMaxPacketBytes)
 	{
@@ -172,6 +242,10 @@ RealUavUdpCommandEgressStatus RealUavUdpCommandEgress::processCommand(
 
 	has_sent_timestamp_ = true;
 	last_sent_timestamp_ = command.timestamp_ms;
+	has_period_estimate_ = projected_has_period;
+	smoothed_period_ms_ = projected_period_ms;
+	smoothed_jitter_ms_ = projected_jitter_ms;
+	current_validity_window_ms_ = validity_window_ms;
 	return RealUavUdpCommandEgressStatus::Accepted;
 }
 
@@ -179,6 +253,10 @@ void RealUavUdpCommandEgress::reset()
 {
 	has_sent_timestamp_ = false;
 	last_sent_timestamp_ = 0;
+	has_period_estimate_ = false;
+	smoothed_period_ms_ = 0.0;
+	smoothed_jitter_ms_ = 0.0;
+	current_validity_window_ms_ = config_.initial_command_age_ms;
 }
 
 bool RealUavUdpCommandEgress::hasSentTimestamp() const
@@ -189,6 +267,11 @@ bool RealUavUdpCommandEgress::hasSentTimestamp() const
 core::TimestampMs RealUavUdpCommandEgress::lastSentTimestamp() const
 {
 	return last_sent_timestamp_;
+}
+
+core::TimestampMs RealUavUdpCommandEgress::currentValidityWindowMs() const
+{
+	return current_validity_window_ms_;
 }
 
 } // namespace platform

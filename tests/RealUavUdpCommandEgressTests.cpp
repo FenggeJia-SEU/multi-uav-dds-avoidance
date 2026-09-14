@@ -154,6 +154,14 @@ void testVelocityAndConfigurationGates()
 	config.max_command_age_ms = 0;
 	requireInvalidConfiguration(config, "positive command age required");
 	config = validConfig();
+	config.min_command_age_ms = 301;
+	requireInvalidConfiguration(config,
+		"minimum command age cannot exceed initial age");
+	config = validConfig();
+	config.initial_command_age_ms = 301;
+	requireInvalidConfiguration(config,
+		"initial command age cannot exceed maximum age");
+	config = validConfig();
 	config.max_horizontal_speed_mps = 0.0;
 	requireInvalidConfiguration(config,
 		"positive horizontal speed limit required");
@@ -231,6 +239,48 @@ void testValidityTimestampOverflowIsRejected()
 		"valid-until overflow rejected");
 }
 
+void testValidityWindowAdaptsToObservedCadenceWithinSafetyBounds()
+{
+	RecordingSink sink;
+	RealUavUdpCommandEgressConfig config = validConfig();
+	config.min_command_age_ms = 180;
+	config.initial_command_age_ms = 300;
+	config.max_command_age_ms = 300;
+	RealUavUdpCommandEgress egress(config, sink);
+
+	for (TimestampMs timestamp = 1000; timestamp <= 1400; timestamp += 50)
+	{
+		require(egress.processCommand(commandAt(timestamp), timestamp) ==
+			RealUavUdpCommandEgressStatus::Accepted,
+			"regular 20 Hz command accepted");
+	}
+	require(egress.currentValidityWindowMs() == 180,
+		"regular 20 Hz cadence tightens validity to configured floor");
+	require(sink.datagrams.back().find(",1400,1580,") != std::string::npos,
+		"wire valid-until uses adaptive window");
+
+	require(egress.processCommand(commandAt(1450), 1550) ==
+		RealUavUdpCommandEgressStatus::Accepted,
+		"bounded observed transport age is accepted");
+	require(egress.currentValidityWindowMs() > 180 &&
+		egress.currentValidityWindowMs() <= 300,
+		"observed transport age widens validity within the ceiling");
+
+	for (TimestampMs timestamp = 1550; timestamp <= 1950; timestamp += 100)
+	{
+		require(egress.processCommand(commandAt(timestamp), timestamp) ==
+			RealUavUdpCommandEgressStatus::Accepted,
+			"slower command cadence accepted");
+	}
+	require(egress.currentValidityWindowMs() > 180 &&
+		egress.currentValidityWindowMs() <= 300,
+		"slower cadence widens validity without exceeding DDS ceiling");
+
+	egress.reset();
+	require(egress.currentValidityWindowMs() == 300,
+		"reset restores conservative initial validity");
+}
+
 } // namespace
 
 int main()
@@ -240,6 +290,7 @@ int main()
 	testVelocityAndConfigurationGates();
 	testSendFailureDoesNotAdvanceOrderingBaseline();
 	testValidityTimestampOverflowIsRejected();
+	testValidityWindowAdaptsToObservedCadenceWithinSafetyBounds();
 	std::cout << "[PASS] real UAV UDP command egress tests" << std::endl;
 	return 0;
 }

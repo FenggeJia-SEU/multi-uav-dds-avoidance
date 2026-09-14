@@ -30,6 +30,22 @@ def metadata():
 def formation_metadata():
     return json.loads((ROOT / "tests/fixtures/formation-controller.json").read_text())
 
+def live_feed_snapshot(uav_ids=(1, 2, 3)):
+    timestamp = int(time.time() * 1000)
+    return {
+        "schema_version": "1.0", "timestamp_ms": timestamp,
+        "data_mode": "LIVE", "alerts": [], "system_status": [],
+        "uavs": [{
+            "uav_id": uav_id, "state_timestamp_ms": timestamp,
+            "state_age_ms": 0, "status": "ONLINE",
+            "position_enu_m": {"east": float(index), "north": 0.0,
+                               "up": 1.0},
+            "velocity_enu_mps": {"east": 0.0, "north": 0.0, "up": 0.0},
+            "latest_command": None,
+        } for index, uav_id in enumerate(uav_ids)],
+        "safety_envelope": gateway.safety_envelope(),
+    }
+
 class SimulationControlTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -136,8 +152,7 @@ class SimulationControlTests(unittest.TestCase):
     def test_formation_sideband_cannot_overwrite_dds_positions(self):
         self.source._scenario = "formation-recovery"; self.source._epoch = "formation"
         self.source._current = dict(formation_metadata(),run_id="formation",transport="ZRDDS",domain_id=84)
-        snapshot = gateway.DemoSource(self.hub,100,gateway.safety_envelope()).make_snapshot(0)
-        snapshot["data_mode"] = "LIVE"
+        snapshot = live_feed_snapshot()
         template = snapshot["uavs"][0]
         snapshot["uavs"] = [dict(copy.deepcopy(template),uav_id=i) for i in range(64001,64005)]
         actual = [copy.deepcopy(u["position_enu_m"]) for u in snapshot["uavs"]]
@@ -208,8 +223,7 @@ class SimulationControlTests(unittest.TestCase):
     def test_only_feed_positions_reach_browser_and_metadata_only_adds_goals(self):
         self.source._scenario = "head-on"; self.source._epoch = "run"
         self.source._current = dict(metadata(), run_id="run", transport="ZRDDS", domain_id=84)
-        item = gateway.DemoSource(self.hub, 100, gateway.safety_envelope()).make_snapshot(0)
-        item["data_mode"] = "LIVE"
+        item = live_feed_snapshot()
         item["uavs"][0]["uav_id"] = 64001
         expected = copy.deepcopy(item["uavs"][0]["position_enu_m"])
         item["uavs"].append(dict(item["uavs"][0], uav_id=1))

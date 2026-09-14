@@ -34,6 +34,24 @@ UWB /odom_global_00N
 新鲜状态成为任务原点，2/3 号机只在收到新鲜领机状态和有效编队租约时跟踪。任务暂停、
 终止、租约过期、领机失联、任一已见邻机状态过期、时钟回退或非法数值都会发布保守零速度。
 
+## 坐标契约
+
+FanciSwarm/UWB 的物理坐标约定为 **X 正向北、Y 正向东、Z 正向上**。项目内部 DDS、规划器和
+配置数组统一使用 ENU 字段顺序 `(East, North, Up)`，因此状态上行必须执行
+`east=vendor_y, north=vendor_x, up=vendor_z`，即位置和速度均显式传入
+`--position-axes +y,+x,+z --velocity-axes +y,+x,+z`。下行则由适配器执行
+`vendor_vx=north, vendor_vy=east, vendor_vz=up`。这些值已写入 profile 并由校验器强制检查，
+不再依赖脚本默认值；改回 `+x,+y,+z` 会直接导致部署配置测试失败。
+
+## 自适应命令有效期
+
+DDS `AVOIDANCE_COMMAND` 的 300 ms Lifespan 保留为不可突破的传输安全上限。Windows egress
+不再给每个 UDP 指令固定加 300 ms，而是以连续成功指令的时间间隔和抖动做 EWMA，并计入
+当前实测排队/传输年龄：有效期为 `3 × 周期估计 + 2 × 抖动估计 + 当前命令年龄`，再夹在
+profile 的 `minimum_ms..maximum_ms` 内。本实验配置
+为初始 300 ms、下限 200 ms、上限 300 ms；20 Hz 稳定运行时会收紧，调度抖动时有限放宽，
+任何情况下都不能超过 DDS 上限。树莓派仍逐包校验 `valid_until_ms` 并在过期后输出保守零速度。
+
 ## 现场清单与待确认项
 
 | UAV | 角色 | 飞控 IP | 树莓派 IP | ROS_DOMAIN_ID | Odometry / mission | 状态 |
@@ -59,6 +77,7 @@ UAV1/2 的 ROS Topic 及桥接编号不得仅凭表格假定：脚本启动前�
 | 最终水平速度上限 | `0.35 m/s` |
 | 水平告警 / 规划下限 / 垂直告警 | `1.5 / 1.0 / 1.0 m` |
 | 编队租约 | 每 500 ms 更新，有效 1500 ms |
+| 命令有效期 | 自适应 200–300 ms，初始 300 ms |
 | 任务时长 | 15 s，结束广播 ABORT 并发送禁用租约 |
 
 三个名义槽位的最小水平间距约 1.697 m，大于 1.5 m 告警距离。配置校验器会检查 IP、ID、
@@ -181,6 +200,7 @@ python tools\real_uav_deployment.py verify-evidence `
 - 至少两条实测 `[STATE]`，三维位移不少于 0.10 m；
 - 避障节点产生 `AVOIDANCE_COMMAND`，固定端点 UDP sender 实际发送；
 - Pi 只接受配置的 Windows 源地址，适配器发布 fresh command；
+- egress 日志同时记录 `adaptive_validity=true` 与每条指令实际 `validity_window_ms`；
 - supervisor 记录 START、ABORT 和禁用租约；Pi 记录 shutdown conservative stop；
 - 全链路没有 unexpected source、拒包或发送失败标记。
 

@@ -2,7 +2,7 @@
 
 PR5 新增的两种编队场景、自动队形切换及归队指标见 [DDS 编队仿真](DdsFormationSimulation.md)，沿用本文的原生进程与 Topic 链路。
 
-本轮把已有 C++ 规划器和运动学节点组成可交互实验。浏览器选择场景和算法，网关启动原生 ZRDDS 进程；轨迹、速度、指令、告警和 Topic/QoS 观测均来自 `visualization_dds_feed` 的 DDS Reader。原先本地 DEMO 仍是合成演示；`algorithm_simulation_benchmark` 使用 Mock，只用于可移植算法回归，不能作为真实 DDS 证据。
+本轮把已有 C++ 规划器和运动学节点组成可交互实验。浏览器选择场景和算法，网关启动原生 ZRDDS 进程；轨迹、速度、指令、告警和 Topic/QoS 观测均来自 `visualization_dds_feed` 的 DDS Reader。本地合成 DEMO 已删除；`algorithm_simulation_benchmark` 使用 Mock，只用于可移植算法回归，不能作为真实 DDS 证据。
 
 ## 运行链路与课程亮点
 
@@ -61,7 +61,7 @@ PR5 新增的两种编队场景、自动队形切换及归队指标见 [DDS 编�
 python visualization/gateway.py --host 127.0.0.1 --port 8765 algorithm --node-executable "<algorithm_simulation_node.exe>" --feed-executable "<visualization_dds_feed.exe>" --log-dir "D:\DDS_Project\pr3-evidence\runs"
 ```
 
-`live`、`csv`、`demo` 网关仍不允许 POST 控制。实机来源保持 PR1 只读遥测路径，不启用仿真控制。网关只绑定本机，算法控制 API 仅接受固定场景/算法和 start/stop，单次请求限 4096 字节。结束仅终止本次启动的子进程，不按进程名批量终止任何程序。运行日志保留在指定目录，临时 licence 不复制进证据目录。
+`live`、`csv` 网关仍不允许 POST 控制。实机来源保持 PR1 只读遥测路径，不启用仿真控制。网关只绑定本机，算法控制 API 仅接受固定场景/算法和 start/stop，单次请求限 4096 字节。结束仅终止本次启动的子进程，不按进程名批量终止任何程序。运行日志保留在指定目录，临时 licence 不复制进证据目录。
 
 ## 验证与答辩步骤
 
@@ -73,7 +73,7 @@ python visualization/gateway.py --host 127.0.0.1 --port 8765 algorithm --node-ex
 4. 切到 DDS 通信页，展示五类 Topic 的样本计数以及 Deadline / Liveliness 观测。观测器创建的端点也在统计中，不能将其数值直接称为无人机数量。
 5. 选 APF，允许运行到超时：显示算法局部停滞的限制，不以动画强行引导它通过。
 6. 运行中暂停时间轴、拖动、继续；显示暂停不应暂停实际仿真。停止并重启实验，应有新会话且无跨轮连线。
-7. 停掉网关，应显示断连且不回退到合成 DEMO。重新启动后可以恢复服务。
+7. 停掉网关，应显示断连且不生成替代 UAV。重新启动后可以恢复服务。
 
 自动验证入口：`algorithm_simulation_tests`；Python `test_simulation_control.py`；Vitest `algorithmSimulation.test.ts`；原生 `algorithm_simulation_native_dds`。最后一项在独立 Domain 85 启动真实 DDS 多进程，验证无避障、ORCA、预测辅助 ORCA、五类 Topic、轨迹/指令/告警/SYSTEM_STATUS 和预测决策证据，并终止控制器检查两机看门狗停稳。它不需要无人机硬件，但需要 Windows ZRDDS；无 SDK 的 Linux 测试不得替代这项验收。
 

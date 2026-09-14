@@ -2,9 +2,10 @@ import type { SimulationMetadata } from "./data/algorithmSimulation";
 import type { DdsDiagnostics } from "./data/ddsDiagnostics";
 
 export type DataMode = "LIVE" | "REPLAY" | "DEMO";
-export type SourceSelection = "DEMO" | "SIMULATION" | "REAL" | "REPLAY";
+export type SourceSelection = "SIMULATION" | "REAL" | "REPLAY";
+export type SourceKind = SourceSelection | "DEMO" | "UNSPECIFIED";
 export interface SourceMetadata {
-  kind: SourceSelection | "UNSPECIFIED";
+  kind: SourceKind;
   session_id: string;
   generation?: number;
   state: "STARTING" | "HEALTHY" | "STALE" | "FAILED" | "STOPPED";
@@ -160,5 +161,5 @@ export interface VisualizationSnapshot {
   simulation?: SimulationMetadata;
 }
 
-export type StreamState = "LOCAL_DEMO" | "CONNECTING" | "WAITING" | "CONNECTED"
+export type StreamState = "CONNECTING" | "WAITING" | "CONNECTED"
   | "DISCONNECTED" | "STALLED" | "SOURCE_MISMATCH" | "SOURCE_FAILED" | "REPLAY_ENDED" | "SIMULATION_ENDED" | "FILE_REPLAY";

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createRecording, parseRecording, playbackReducer, initialPlayback, validateRecording } from "./recording";
-import { makeDemoSnapshot } from "./snapshot";
+import { makeTestSnapshot } from "./testSnapshot";
 import { predictTrajectory, DEFAULT_PREDICTION } from "./trajectoryPrediction";
 import fixture from "../../../tests/fixtures/algorithm-controller.json";
 import type { VisualizationSnapshot } from "../types";
-function demoFrames() { return [0,100,350,1000].map((t,i) => makeDemoSnapshot(i,100000+t)); }
+function demoFrames() { return [0,100,350,1000].map((t,i) => makeTestSnapshot(i,100000+t)); }
 function record() { return parseRecording(createRecording(demoFrames(),123456)); }
 function nativeFrames(): VisualizationSnapshot[] {
   return demoFrames().map(f => ({ ...f, data_mode: "LIVE", source: { kind: "SIMULATION", session_id: "one", state: "HEALTHY", stale_after_ms: 300, last_update_age_ms: 0 },

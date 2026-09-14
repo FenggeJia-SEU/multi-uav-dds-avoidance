@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { defaultEnvironmentMaps, displayedEnvironmentMap, isSurveyedSandTableMap,
   surveyedSandTableCooperativePatrolRoutes,
   surveyedSandTableFireIncident } from "./environmentMap";
-import { makeDemoSnapshot } from "./snapshot";
+import { makeTestSnapshot } from "./testSnapshot";
 
 describe("surveyed sand-table map", () => {
   it("keeps compound dimensions, a through E-W road and two N-S endpoint closures", () => {
@@ -45,7 +45,7 @@ describe("surveyed sand-table map", () => {
   });
 
   it("selects the newest complete map revision", () => {
-    const snapshot = makeDemoSnapshot(0, 123);
+    const snapshot = makeTestSnapshot(0, 123);
     const revision3 = { ...defaultEnvironmentMaps(124)[0], revision: 3 };
     snapshot.environment_maps = [defaultEnvironmentMaps(123)[0], revision3];
     expect(displayedEnvironmentMap(snapshot)?.revision).toBe(3);
