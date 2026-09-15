@@ -37,6 +37,39 @@ inline const char* communicationTopicName(CommunicationTopic topic)
     }
 }
 
+struct LivelinessTransition
+{
+    bool changed = false;
+    bool alive = true;
+    std::uint64_t count = 0;
+};
+
+// Translate DDS aggregate count deltas into the one latched state exposed by
+// the transport-neutral health and diagnostics interfaces. A lost Writer wins
+// when discovery and loss share one callback. Removing an old not-alive record
+// and a callback with no deltas are bookkeeping only, not state transitions.
+inline LivelinessTransition classifyLivelinessTransition(
+    int alive_count_change, int not_alive_count_change)
+{
+    const auto magnitude = [](int value) {
+        const std::int64_t wide = value;
+        return static_cast<std::uint64_t>(wide < 0 ? -wide : wide);
+    };
+    LivelinessTransition result;
+    if (not_alive_count_change > 0 || alive_count_change < 0) {
+        result.changed = true;
+        result.alive = false;
+        result.count = std::max(
+            alive_count_change < 0 ? magnitude(alive_count_change) : std::uint64_t(0),
+            not_alive_count_change > 0 ? magnitude(not_alive_count_change) : std::uint64_t(0));
+    } else if (alive_count_change > 0) {
+        result.changed = true;
+        result.alive = true;
+        result.count = magnitude(alive_count_change);
+    }
+    return result;
+}
+
 // Values copied from the actual QoS arguments supplied when creating entities.
 // They describe local configuration, not a negotiated remote Writer profile.
 struct EndpointQosProfile
@@ -173,7 +206,11 @@ public:
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto* entry = find(topic);
-        if (!entry || !entry->qos_events_supported) return;
+        // Some DDS implementations can invoke the status callback while both
+        // change fields are zero. That is an observation refresh, not a
+        // Writer transition, so it must not overwrite the latched state or
+        // create a diagnostic event.
+        if (!entry || !entry->qos_events_supported || !changes) return;
         entry->liveliness_known = true;
         entry->liveliness_alive = alive;
         entry->alive_writers = std::max(0, alive_count);

@@ -16,6 +16,17 @@ int main(int argc, char** argv)
 {
     using namespace multi_uav;
     using namespace communication;
+    const auto no_transition = classifyLivelinessTransition(0, 0);
+    const auto stale_record_removed = classifyLivelinessTransition(0, -1);
+    const auto writer_lost = classifyLivelinessTransition(-1, 1);
+    const auto writer_recovered = classifyLivelinessTransition(1, -1);
+    require(!no_transition.changed && !stale_record_removed.changed,
+        "DDS bookkeeping callbacks must not become Liveliness transitions");
+    require(writer_lost.changed && !writer_lost.alive && writer_lost.count == 1,
+        "Writer loss delta was classified incorrectly");
+    require(writer_recovered.changed && writer_recovered.alive
+        && writer_recovered.count == 1,
+        "Writer recovery delta was classified incorrectly");
     CommunicationDiagnosticsStore recorder;
     require(!recorder.snapshot(0, 0).available, "unstarted source cannot be available");
     recorder.reset(81, 9001, 100);
@@ -35,6 +46,17 @@ int main(int argc, char** argv)
     recorder.deadline(CommunicationTopic::UAV_STATE, 3, 1000);
     recorder.deadline(CommunicationTopic::MISSION_COMMAND, 5, 1000);
     recorder.liveliness(CommunicationTopic::UAV_STATE, false, 1, 1, 1, 1001);
+    const auto before_zero_delta = recorder.snapshot(1001, 201);
+    recorder.liveliness(CommunicationTopic::UAV_STATE, true, 2, 0, 0, 1002);
+    const auto after_zero_delta = recorder.snapshot(1002, 202);
+    require(after_zero_delta.events.size() == before_zero_delta.events.size()
+        && after_zero_delta.topics[0].liveliness_changes_total
+            == before_zero_delta.topics[0].liveliness_changes_total
+        && after_zero_delta.topics[0].liveliness_alive
+            == before_zero_delta.topics[0].liveliness_alive
+        && after_zero_delta.topics[0].alive_writers
+            == before_zero_delta.topics[0].alive_writers,
+        "zero-delta liveliness callbacks must not fabricate a transition");
     const auto first = recorder.snapshot(1200, 400);
     const auto again = recorder.snapshot(1100, 500); // wall clock moved backwards
     require(first.topics[0].deadline_missed_total == 3

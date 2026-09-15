@@ -218,13 +218,6 @@ namespace
 		}
 	}
 
-	std::uint64_t changeMagnitude(int value)
-	{
-		const std::int64_t wide_value = value;
-		return static_cast<std::uint64_t>(
-			wide_value < 0 ? -wide_value : wide_value);
-	}
-
 	bool isValidReceivedState(const multi_uav::core::UavState& state)
 	{
 		return state.uav_id != 0 &&
@@ -1597,30 +1590,19 @@ namespace multi_uav
 				int alive_count_change,
 				int not_alive_count_change)
 			{
-				// ZRDDS may either move a departed Writer into the not-alive
-				// set or remove it from the alive set during discovery cleanup.
-				// Both deltas are evidence that a previously alive peer was lost.
-				const bool loss_reported =
-					not_alive_count_change > 0 ||
-					alive_count_change < 0;
-				const bool recovery_reported =
-					alive_count_change > 0;
-				const bool initial_alive_state =
-					alive_count > 0 && not_alive_count == 0;
+				const LivelinessTransition transition =
+					classifyLivelinessTransition(
+						alive_count_change,
+						not_alive_count_change);
 
-				const std::uint64_t alive_change =
-					changeMagnitude(alive_count_change);
-				const std::uint64_t not_alive_change =
-					changeMagnitude(not_alive_count_change);
-
-				std::uint64_t transition_count =
-					alive_change > not_alive_change
-					? alive_change
-					: not_alive_change;
-
-				if (transition_count == 0)
+				// A zero-delta callback is not a transition. Likewise, a negative
+				// not_alive_count_change only removes an old DDS discovery record;
+				// it is neither a Writer loss nor a recovery. Ignoring both cases
+				// prevents a live publisher from alternating between false loss and
+				// recovery events in the observation panel.
+				if (!transition.changed)
 				{
-					transition_count = 1;
+					return;
 				}
 
 				std::lock_guard<std::mutex> lock(health_mutex);
@@ -1631,11 +1613,11 @@ namespace multi_uav
 					{
 						// A newly lost writer wins if DDS reports loss and
 						// recovery in the same aggregate callback.
-						if (loss_reported)
+						if (!transition.alive)
 						{
 							status.alive = false;
 						}
-						else if (recovery_reported)
+						else
 						{
 							// A positive alive delta represents either a
 							// recovered writer or a new writer session. ZRDDS
@@ -1643,33 +1625,23 @@ namespace multi_uav
 							// the aggregate count must not block recovery.
 							status.alive = true;
 						}
-						else if (alive_count == 0)
-						{
-							status.alive = false;
-						}
-						// A negative not_alive delta only removes an old
-						// DDS record; it is not evidence of writer recovery.
-						addSaturated(status.change_count, transition_count);
+						addSaturated(status.change_count, transition.count);
 						// The application stamps the observation with its own now_ms.
 						status.last_change_timestamp = 0;
 						diagnostics.liveliness(topic_kind, status.alive, alive_count, not_alive_count,
-							transition_count, diagnosticsWallClockMs());
+							transition.count, diagnosticsWallClockMs());
 						return;
 					}
 				}
 
 				LivelinessStatus status;
 				status.topic = topic_kind;
-				status.alive = loss_reported
-					? false
-					: recovery_reported
-						? true
-						: initial_alive_state;
-				status.change_count = transition_count;
+				status.alive = transition.alive;
+				status.change_count = transition.count;
 				status.last_change_timestamp = 0;
 				pending_health_snapshot.liveliness_status.push_back(status);
 				diagnostics.liveliness(topic_kind, status.alive, alive_count, not_alive_count,
-					transition_count, diagnosticsWallClockMs());
+					transition.count, diagnosticsWallClockMs());
 			}
 
 			/**
