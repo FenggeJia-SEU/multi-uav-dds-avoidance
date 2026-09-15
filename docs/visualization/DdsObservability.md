@@ -19,6 +19,7 @@
 - 观测全部八类 Topic：`UAV_STATE`、`COLLISION_ALERT`、`AVOIDANCE_COMMAND`、`MISSION_COMMAND`、`SYSTEM_STATUS`、`FORMATION_COMMAND`、`ENVIRONMENT_MAP`、`OBJECT_DETECTION`。
 - 本项目目前仅在 `UAV_STATE`、`SYSTEM_STATUS` 上注册 Deadline / Liveliness 回调。其余五类显示“未采集”，协议用 `null` 表示，不以 `0` 冒充已观测。
 - `MISSION_COMMAND` 即使发给其他 UAV，也计入 Reader 样本数；原有目标过滤和命令消费逻辑保持有效。
+- Liveliness 回调只有在 `alive_count_change` 或 `not_alive_count_change` 表示真实失联/恢复时才形成事件；零变化回调以及旧 `not_alive` 发现记录被清理不形成状态转换。
 - 诊断接口 `ICommunicationDiagnosticsSource::getCommunicationDiagnostics()` 返回副本，不消耗原有 `ICommunicationHealthSource` 的增量和业务接收队列。
 - 事件最多保留最近 64 条，有递增 ID；样本 / 事件累计直到通信实例重新启动才重置。超过 JavaScript 精确整数范围的累计显示“≈”，速率停止估计。
 - 无样本显示“未收到”；无限 Deadline 的按需 Topic 显示“按需发布”。零速率本身不是故障。
@@ -110,7 +111,7 @@ Set-Location D:\DDS_Project\multi-uav-dds-avoidance\out\build\x64-Debug-v140-ZRD
 
 1. Domain 81 / Observer 9001；已启动发布端的 Topic 样本累计增长；按需 Topic 没有发布端时保持 0 是正常现象。
 2. 每 16 秒循环：发布 6 秒、停发 4 秒、恢复发布 6 秒。终端显示 `PUBLISH / SILENCE / RECOVER`。
-3. 停发时，样本累计停止、接收年龄增长，UAV_STATE / SYSTEM_STATUS 出现 Deadline 未满足事件；Liveliness 可能仍存活，这是 AUTOMATIC 策略的预期区别。
+3. 停发时，样本累计停止、接收年龄增长，UAV_STATE / SYSTEM_STATUS 出现 Deadline 未满足事件；样例进程仍存活，因此 AUTOMATIC Liveliness 不应报失联。若出现失联/恢复交替，应保留截图并按异常处理。
 4. 恢复后样本累计继续、近期接收恢复，历史 Deadline 累计保留。
 5. 切回空域视图，UAV-65001 是圆形通信样例轨迹，停发后过期，恢复后继续。这里没有运行避障算法，SystemStatus 健康等级特意为 UNKNOWN，不能用它证明算法或实机健康。
 6. 点选 MISSION_COMMAND：有 Reader 接收样本；Deadline / Liveliness 回调为“未采集”。无限 Deadline 显示“按需发布”。

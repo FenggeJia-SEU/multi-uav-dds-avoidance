@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
@@ -86,6 +87,13 @@ int main()
             && first.topics[0].reader_qos.reliability == "BEST_EFFORT"
             && first.topics[0].writer_qos.lifespan_ms == 500,
             "DDS configuration projection does not match UAV_STATE entity creation arguments");
+        std::uint64_t event_baseline = 0;
+        for (const auto& event : first.events)
+            event_baseline = std::max(event_baseline, event.id);
+        for (const auto& topic : first.topics)
+            if (topic.qos_events_supported && topic.liveliness_known)
+                require(topic.liveliness_alive,
+                    "a live publisher was reported lost before the silence phase");
         for (const auto& topic : other_domain.getCommunicationDiagnostics().topics)
             require(topic.samples_total == 0, "traffic crossed DDS domain boundary");
         bool deadline = false;
@@ -100,6 +108,15 @@ int main()
         require(health_delta_preserved, "diagnostic polling stole the application's health deltas");
         require(observer.getCommunicationDiagnostics().topics[0].deadline_missed_total > 0,
             "taking application health reset diagnostic history");
+        const auto after_silence = observer.getCommunicationDiagnostics();
+        for (const auto& topic : after_silence.topics)
+            if (topic.qos_events_supported && topic.liveliness_known)
+                require(topic.liveliness_alive,
+                    "publication silence while the process is alive fabricated Liveliness loss");
+        for (const auto& event : after_silence.events)
+            if (event.id > event_baseline && event.kind == "LIVELINESS_CHANGED")
+                require(event.alive,
+                    "publication silence emitted a false Liveliness-loss event");
         observer.stop();
         require(!observer.getCommunicationDiagnostics().available, "stop must invalidate diagnostic session");
         std::cout << "DDS diagnostics: eight topics, local QoS, non-consuming reads, domain isolation, Deadline passed\n";
