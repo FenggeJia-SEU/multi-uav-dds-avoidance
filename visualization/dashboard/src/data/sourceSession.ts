@@ -1,8 +1,9 @@
 import type { EnuVector, SourceKind, SourceSelection, StreamState, VisualizationSnapshot } from "../types";
+import { isSurveyedSandTableMap } from "./environmentMap";
 import { appendSnapshot } from "./snapshot";
 
 export const SOURCE_LABELS: Record<SourceSelection, string> = {
-  SIMULATION: "DDS 仿真", REAL: "实机遥测", REPLAY: "回放",
+  SIMULATION: "DDS 仿真", REAL: "实机遥测",
 };
 export const STREAM_LABELS: Record<StreamState, string> = {
   FILE_REPLAY: "离线文件回放",
@@ -10,13 +11,13 @@ export const STREAM_LABELS: Record<StreamState, string> = {
   WAITING: "网关已连接 · 等待数据", CONNECTED: "正在接收数据",
   DISCONNECTED: "网关断开 · 自动重连", STALLED: "数据更新超时",
   SOURCE_MISMATCH: "数据源不匹配", SOURCE_FAILED: "上游数据源已停止",
-  REPLAY_ENDED: "CSV 回放已结束", SIMULATION_ENDED: "仿真已结束 · 保留本轮轨迹",
+  SIMULATION_ENDED: "仿真已结束 · 保留本轮轨迹",
 };
 
 export function emptySnapshot(selection: SourceSelection): VisualizationSnapshot {
   return {
     schema_version: "1.0", timestamp_ms: 0,
-    data_mode: selection === "REPLAY" ? "REPLAY" : "LIVE",
+    data_mode: "LIVE",
     uavs: [], alerts: [], system_status: [],
     safety_envelope: { configured: false, horizontal_m: null, vertical_m: null, source: "NOT_CONFIGURED" },
   };
@@ -27,9 +28,6 @@ export function matchesSource(snapshot: VisualizationSnapshot, selection: Source
     return snapshot.data_mode === "DEMO" && (!snapshot.source || snapshot.source.kind === "DEMO");
   }
   if (selection === "UNSPECIFIED") return false;
-  if (selection === "REPLAY") {
-    return snapshot.data_mode === selection && (!snapshot.source || snapshot.source.kind === selection);
-  }
   return snapshot.data_mode === "LIVE" && snapshot.source?.kind === selection;
 }
 
@@ -38,7 +36,7 @@ export function sourceStreamState(snapshot: VisualizationSnapshot): StreamState 
     case "FAILED": return "SOURCE_FAILED";
     case "STOPPED": if (snapshot.source.kind === "SIMULATION" && snapshot.simulation
       && ["COMPLETED", "TIMED_OUT", "STOPPED"].includes(snapshot.simulation.phase)) return "SIMULATION_ENDED";
-      return snapshot.data_mode === "REPLAY" ? "REPLAY_ENDED" : "SOURCE_FAILED";
+      return "SOURCE_FAILED";
     case "STALE": return "STALLED";
     case "STARTING": return "WAITING";
     default: return "CONNECTED";
@@ -75,8 +73,10 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
   const repeated = previous && (snapshot.source?.generation !== undefined
     ? snapshot.source.generation === previous.source?.generation
     : snapshot.timestamp_ms === previous.timestamp_ms);
+  const extendedHistory = !!snapshot.simulation ||
+    (snapshot.environment_maps ?? []).some(isSurveyedSandTableMap);
   const live = reset ? [snapshot] : repeated ? [...state.live.slice(0, -1), snapshot]
-    : appendSnapshot(state.live, snapshot, snapshot.simulation ? 900 : undefined);
+    : appendSnapshot(state.live, snapshot, extendedHistory ? 900 : undefined);
   // A paused view owns an immutable bounded copy; eviction cannot advance it.
   return { live, frozen: state.frozen, cursor: state.frozen ? state.cursor : live.length - 1 };
 }
@@ -95,7 +95,6 @@ export function ageLiveSnapshot(snapshot: VisualizationSnapshot, elapsedMs: numb
 // Never equate a browser WebSocket with DDS health or choose an arbitrary reporter.
 export function observedHealth(snapshot: VisualizationSnapshot, state: StreamState, elapsedMs = 0) {
   if (snapshot.data_mode === "DEMO") return "演示值";
-  if (snapshot.data_mode === "REPLAY") return "历史记录";
   if (state !== "CONNECTED") return "未知";
   const statuses = snapshot.system_status;
   if (!statuses.length || statuses.some((status) => status.timestamp_ms > snapshot.timestamp_ms

@@ -50,7 +50,7 @@ export function DdsPanel({ snapshot, frames, streamState, paused, receivedAgeMs 
       <span className={`dds-observation ${observation.toLowerCase()}`} role="status"><Radio size={16} />{liveLabel}</span>
     </div>
     {observation === "UNAVAILABLE" && <div className="dds-notice">
-      <strong>{snapshot.data_mode === "DEMO" ? "旧版合成记录未连接 DDS" : snapshot.data_mode === "REPLAY" ? "CSV 回放未记录 DDS 诊断" : "等待带 DDS 诊断的网关快照"}</strong>
+      <strong>{snapshot.data_mode === "DEMO" ? "测试夹具未连接 DDS" : "等待带 DDS 诊断的网关快照"}</strong>
       <p>下方仍可查看八类 Topic 的职责。运行新版 DDS feed 后会显示实际接收数据；无实机时可使用独立域 81 的通信样例，再选择“DDS 仿真”。</p>
     </div>}
     {observation === "STALE" && <div className="dds-notice"><strong>显示最后一次观测；当前接收速率与存活状态未知。</strong><p>网关连接正常也不代表 DDS 发布端健康。请检查 feed 进程与数据来源。</p></div>}

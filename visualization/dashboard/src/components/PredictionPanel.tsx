@@ -19,7 +19,7 @@ export function PredictionPanel({ prediction: p, evidence: e, settings, snapshot
   showForecast, showUncertainty, onSettings, onSelectPair, onShowForecast, onShowUncertainty }: Props) {
   const focused = p.vehicles.find(v => v.uavId === selectedUavId) ?? p.vehicles[0];
   const model = UNCERTAINTY_MODELS[settings.model];
-  const inputLabel = snapshot.data_mode === "DEMO" ? "合成演示输入" : snapshot.data_mode === "REPLAY" ? "CSV 历史输入" : "DDS 接收遥测";
+  const inputLabel = snapshot.data_mode === "DEMO" ? "测试夹具输入" : "DDS 接收遥测";
   const topic = snapshot.dds?.available ? snapshot.dds.topics.find(t => t.name === "UAV_STATE") : undefined;
   const modelLabel = p.source === "CPP_WORLD_MODEL"
     ? "C++ 历史轨迹世界模型" : "兼容回退：浏览器匀速观察";

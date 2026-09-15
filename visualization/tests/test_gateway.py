@@ -1,10 +1,8 @@
-import csv
 import importlib.util
 import json
 import os
 import socket
 import sys
-import tempfile
 import threading
 import time
 import unittest
@@ -71,19 +69,12 @@ class VisualizationGatewayTests(unittest.TestCase):
             hub.publish(self.make_demo())
             self.assertEqual("HEALTHY", hub.health()["status"])
 
-    def test_feed_failure_and_replay_completion_remain_visible_in_snapshot(self):
+    def test_feed_failure_remains_visible_in_snapshot(self):
         hub = gateway.SnapshotHub(source_kind="REAL")
         hub.publish(self.make_demo())
         hub.fail("feed exited")
         hub.stop()
         self.assertEqual("FAILED", hub.snapshot()[0]["source"]["state"])
-        replay = gateway.SnapshotHub(source_kind="REPLAY")
-        snapshot = self.make_demo()
-        snapshot["data_mode"] = "REPLAY"
-        replay.publish(snapshot)
-        replay.stop("replay completed")
-        self.assertEqual("STOPPED", replay.snapshot()[0]["source"]["state"])
-        self.assertEqual(snapshot["timestamp_ms"], replay.snapshot()[0]["timestamp_ms"])
 
     def test_live_source_cli_is_explicit_and_old_cli_remains_unspecified(self):
         self.assertEqual("real", gateway.parse_args([
@@ -236,6 +227,10 @@ class VisualizationGatewayTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             gateway.parse_args(["demo"])
 
+    def test_csv_trajectory_replay_cli_is_removed(self):
+        with self.assertRaises(SystemExit):
+            gateway.parse_args(["csv", "old-trajectory.csv"])
+
     def test_websocket_handshake_matches_rfc_example(self):
         self.assertEqual(
             "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
@@ -266,41 +261,6 @@ class VisualizationGatewayTests(unittest.TestCase):
             snapshot, 1299, 300)["perception_obstacles"]))
         self.assertEqual([], gateway.refresh_live_staleness(
             snapshot, 1300, 300)["perception_obstacles"])
-
-    def test_csv_requires_the_monitoring_contract_and_preserves_unknowns(self):
-        row = {column: "0" for column in gateway.CSV_REQUIRED_COLUMNS}
-        row.update({
-            "timestamp_ms": "1000", "uav_id": "3",
-            "pos_east_m": "1.5", "pos_north_m": "2", "pos_up_m": "3",
-            "vel_east_mps": "0.1", "vel_north_mps": "0.2",
-            "vel_up_mps": "0.3", "target_east_m": "-999",
-            "target_north_m": "-999", "target_up_m": "-999",
-            "planner": "UNKNOWN", "mode": "255", "conflict": "255",
-            "tcpa_s": "-1", "dcpa_m": "-1", "min_separation_m": "-1",
-            "state_age_ms": "301", "drop": "-1", "compute_time_ms": "-1",
-        })
-        handle, path = tempfile.mkstemp(suffix=".csv")
-        os.close(handle)
-        try:
-            with open(path, "w", newline="", encoding="utf-8") as csv_file:
-                writer = csv.DictWriter(csv_file, fieldnames=sorted(row))
-                writer.writeheader()
-                writer.writerow(row)
-            hub = gateway.SnapshotHub(stale_after_ms=300)
-            source = gateway.CsvReplaySource(
-                hub, path, 100, 1.0, False,
-                gateway.safety_envelope(), stale_after_ms=300)
-            snapshot = source.make_snapshot(0)
-            self.assertEqual("REPLAY", snapshot["data_mode"])
-            self.assertEqual("STALE", snapshot["uavs"][0]["status"])
-            self.assertEqual("UNKNOWN",
-                             snapshot["uavs"][0]["monitoring"]["risk_level"])
-            self.assertIsNone(snapshot["uavs"][0]["target_position_enu_m"])
-            self.assertIsNone(snapshot["uavs"][0]["monitoring"]["tcpa_s"])
-            self.assertIsNone(snapshot["uavs"][0]["monitoring"]["drop_count"])
-            self.assertEqual([], snapshot["alerts"])
-        finally:
-            os.unlink(path)
 
     def test_http_snapshot_and_read_only_policy(self):
         hub = gateway.SnapshotHub(stale_after_ms=300)

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { parseSnapshot } from "./snapshot";
 import { makeTestSnapshot } from "./testSnapshot";
 import { ageLiveSnapshot, emptySnapshot, historyReducer, initialHistory, matchesSource,
-  observedHealth, sourceStreamState, trajectorySegments } from "./sourceSession";
+  observedHealth, SOURCE_LABELS, sourceStreamState, trajectorySegments } from "./sourceSession";
+import { defaultEnvironmentMaps } from "./environmentMap";
 import type { VisualizationSnapshot } from "../types";
 
 export function realFrame(timestamp = 1000, session = "test-session"): VisualizationSnapshot {
@@ -11,14 +12,15 @@ export function realFrame(timestamp = 1000, session = "test-session"): Visualiza
 }
 
 describe("source identity and truthful status", () => {
-  it("requires explicitly declared real or simulated origin and retains legacy CSV support", () => {
+  it("offers only live DDS sources in the source switch", () => {
+    expect(Object.keys(SOURCE_LABELS)).toEqual(["SIMULATION", "REAL"]);
+  });
+  it("requires explicitly declared real or simulated origin", () => {
     expect(matchesSource(realFrame(), "REAL")).toBe(true);
     expect(matchesSource(realFrame(), "SIMULATION")).toBe(false);
     expect(matchesSource(makeTestSnapshot(0, 1), "REAL")).toBe(false);
     const legacy = realFrame(); delete legacy.source;
     expect(matchesSource(legacy, "REAL")).toBe(false);
-    legacy.data_mode = "REPLAY";
-    expect(matchesSource(legacy, "REPLAY")).toBe(true);
     const mislabeled = realFrame(); mislabeled.data_mode = "DEMO";
     expect(matchesSource(mislabeled, "REAL")).toBe(false);
   });
@@ -32,11 +34,9 @@ describe("source identity and truthful status", () => {
     expect(emptySnapshot("REAL").uavs).toEqual([]);
     expect(emptySnapshot("SIMULATION").data_mode).toBe("LIVE");
   });
-  it("distinguishes a stopped replay, a failed feed and stale source heartbeats", () => {
+  it("distinguishes a failed feed and stale source heartbeats", () => {
     const snapshot = realFrame(); snapshot.source!.state = "STOPPED";
     expect(sourceStreamState(snapshot)).toBe("SOURCE_FAILED");
-    snapshot.data_mode = "REPLAY";
-    expect(sourceStreamState(snapshot)).toBe("REPLAY_ENDED");
     snapshot.source!.state = "STALE";
     expect(sourceStreamState(snapshot)).toBe("STALLED");
   });
@@ -47,8 +47,6 @@ describe("source identity and truthful status", () => {
     expect(aged.uavs[0].position_enu_m).toEqual(snapshot.uavs[0].position_enu_m);
     expect(snapshot.uavs[0].status).toBe("ONLINE");
     expect(ageLiveSnapshot(snapshot, 1, true).uavs[0].status).toBe("STALE");
-    snapshot.data_mode = "REPLAY";
-    expect(ageLiveSnapshot(snapshot, 10000)).toBe(snapshot);
   });
   it("does not treat a socket connection or an expired/future report as healthy DDS", () => {
     const snapshot = realFrame(); snapshot.system_status = [];
@@ -87,6 +85,17 @@ describe("bounded history and measured trajectories", () => {
     state = historyReducer(state, { type: "resume" });
     expect(state.frozen).toBeNull();
     expect(state.live[state.cursor].timestamp_ms).toBe(1250);
+  });
+  it("retains up to 900 frames for a surveyed sand-table patrol replay", () => {
+    let state = initialHistory;
+    for (let i = 0; i < 950; i++) {
+      const snapshot = realFrame(1000 + i);
+      snapshot.source!.kind = "SIMULATION";
+      snapshot.environment_maps = defaultEnvironmentMaps(snapshot.timestamp_ms);
+      state = historyReducer(state, { type: "receive", snapshot });
+    }
+    expect(state.live).toHaveLength(900);
+    expect(state.live[0].timestamp_ms).toBe(1050);
   });
   it("clears trajectories after restart, reconnect, backwards replay time or a selection reset", () => {
     let state = historyReducer(initialHistory, { type: "receive", snapshot: realFrame(1000) });

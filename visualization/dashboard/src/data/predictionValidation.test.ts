@@ -115,8 +115,8 @@ describe("sampled intrusion and warning lead-time evidence", () => {
     expect(e.entries).toHaveLength(0);
     expect(e.interruptedWarnings).toBe(1); expect(e.pendingWarnings).toBe(0);
   });
-  it("does not infer intrusion thresholds for an unconfigured CSV input", () => {
-    const frames = flight(4000, f => { f.data_mode = "REPLAY";
+  it("does not infer intrusion thresholds for an unconfigured historical input", () => {
+    const frames = flight(4000, f => {
       f.safety_envelope = { configured: false, horizontal_m: null, vertical_m: null, source: "NOT_CONFIGURED" }; });
     expect(validate(frames)).toMatchObject({ entries: [], pendingWarnings: 0, matched: 6, rmseM: 0 });
   });

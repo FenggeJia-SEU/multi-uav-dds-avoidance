@@ -1,23 +1,95 @@
 import type { SourceKind, VisualizationSnapshot } from "../types";
+import { isSurveyedSandTableMap } from "./environmentMap";
 import { isVisualizationSnapshot } from "./snapshot";
 import { DEFAULT_PREDICTION, type PredictionSettings } from "./trajectoryPrediction";
 import { matchesSource } from "./sourceSession";
 
 export const MAX_RECORDING_BYTES = 32 * 1024 * 1024;
 export const MAX_RECORDING_FRAMES = 900;
+
+export type RecordingProvenance = "DDS_PATROL_SIMULATION" | "DDS_ALGORITHM_SIMULATION"
+  | "DDS_SIMULATION" | "REAL_TELEMETRY";
+
+export const RECORDING_PROVENANCE_LABELS: Record<RecordingProvenance, string> = {
+  DDS_PATROL_SIMULATION: "DDS 三机巡检仿真记录",
+  DDS_ALGORITHM_SIMULATION: "DDS 算法 / 编队仿真记录",
+  DDS_SIMULATION: "DDS 通信仿真记录",
+  REAL_TELEMETRY: "真实实机遥测记录",
+};
+
+const RECORDING_FILE_PREFIX: Record<RecordingProvenance, string> = {
+  DDS_PATROL_SIMULATION: "dds-patrol-simulation-recording",
+  DDS_ALGORITHM_SIMULATION: "dds-algorithm-simulation-recording",
+  DDS_SIMULATION: "dds-simulation-recording",
+  REAL_TELEMETRY: "dds-real-telemetry-recording",
+};
+
 export interface Recording {
   format: "dds-dashboard-recording/1";
   created_at_ms: number;
   source: SourceKind;
+  provenance: RecordingProvenance;
   scope: "VISIBLE_BUFFER";
   prediction: PredictionSettings;
   frames: VisualizationSnapshot[];
 }
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+function sourceFromFrames(frames: VisualizationSnapshot[]): SourceKind | undefined {
+  const first = frames[0];
+  return first?.data_mode === "LIVE" ? first.source?.kind : first?.data_mode;
+}
+
+function isDdsPatrolRecording(frames: VisualizationSnapshot[]): boolean {
+  const uavIds = new Set(frames.flatMap(frame => frame.uavs.map(uav => uav.uav_id)));
+  const surveyedMap = frames.some(frame =>
+    (frame.environment_maps ?? []).some(isSurveyedSandTableMap));
+  const patrolDomain = frames.some(frame => frame.dds?.available && frame.dds.domain_id === 93);
+  return surveyedMap && patrolDomain && [7201, 7202, 7203].every(id => uavIds.has(id));
+}
+
+export function classifyRecordingProvenance(
+  frames: VisualizationSnapshot[],
+  declaredSource: SourceKind | undefined = sourceFromFrames(frames),
+): RecordingProvenance | undefined {
+  if (declaredSource === "REAL") return "REAL_TELEMETRY";
+  if (declaredSource !== "SIMULATION") return undefined;
+  if (isDdsPatrolRecording(frames)) return "DDS_PATROL_SIMULATION";
+  if (frames.some(frame => frame.simulation?.transport === "ZRDDS"))
+    return "DDS_ALGORITHM_SIMULATION";
+  return "DDS_SIMULATION";
+}
+
+export function recordingFilename(provenance: RecordingProvenance, createdAt = Date.now()): string {
+  return `${RECORDING_FILE_PREFIX[provenance]}-${createdAt}.json`;
+}
+
+export function recordingProvenanceChain(provenance: RecordingProvenance | undefined): string {
+  switch (provenance) {
+    case "DDS_PATROL_SIMULATION": return "Domain 93 三机巡检 → ZRDDS 观测 → 离线文件 → 历史回放";
+    case "DDS_ALGORITHM_SIMULATION": return "DDS 算法 / 编队仿真 → ZRDDS 观测 → 离线文件 → 历史回放";
+    case "DDS_SIMULATION": return "DDS 通信仿真 → ZRDDS 观测 → 离线文件 → 历史回放";
+    case "REAL_TELEMETRY": return "实机 ROS2 位姿 → UDP 状态桥 → ZRDDS → 离线遥测回放";
+    default: return "记录文件 → 本机历史分析";
+  }
+}
+
+export function recordingProvenanceNote(provenance: RecordingProvenance | undefined): string {
+  if (provenance === "DDS_PATROL_SIMULATION")
+    return "来自 Domain 93 的三机沙盘 DDS 软件巡检；它是仿真记录，不是实飞。";
+  if (provenance === "DDS_ALGORITHM_SIMULATION")
+    return "来自 ZRDDS 算法 / 编队仿真；用于算法复现，不是沙盘巡检或实飞。";
+  if (provenance === "DDS_SIMULATION")
+    return "来自 ZRDDS 通信仿真；未满足三机沙盘巡检记录的地图、机号与 Domain 93 特征。";
+  if (provenance === "REAL_TELEMETRY")
+    return "来自 REAL 数据源的历史遥测；来源标记本身不替代现场日志，也不单独证明完成实飞。";
+  return "记录来源尚未识别，不能作为巡检或实飞证据。";
+}
+
 export function validateRecording(value: unknown): Recording {
   if (!object(value) || value.format !== "dds-dashboard-recording/1" || value.scope !== "VISIBLE_BUFFER"
     || typeof value.created_at_ms !== "number" || !Number.isSafeInteger(value.created_at_ms) || value.created_at_ms <= 0
-    || !["DEMO", "SIMULATION", "REAL", "REPLAY"].includes(String(value.source))
+    || !["SIMULATION", "REAL"].includes(String(value.source))
     || !Array.isArray(value.frames) || value.frames.length === 0 || value.frames.length > MAX_RECORDING_FRAMES)
     throw new Error("不是受支持的记录文件，或帧数超过 900");
   if (!object(value.prediction) || ![2,4,6].includes(Number(value.prediction.horizonS))
@@ -53,16 +125,19 @@ export function validateRecording(value: unknown): Recording {
   }
   if (frames[frames.length-1].timestamp_ms-frames[0].timestamp_ms > 30*60*1000)
     throw new Error("单份记录跨度不能超过 30 分钟");
+  const provenance = classifyRecordingProvenance(frames, value.source as SourceKind);
+  if (!provenance || (value.provenance !== undefined && value.provenance !== provenance))
+    throw new Error("记录的来源类型与帧内容不一致");
   return { format: value.format, created_at_ms: value.created_at_ms, scope: value.scope,
-    source: value.source as SourceKind, frames, prediction: { horizonS: value.prediction.horizonS, model: value.prediction.model as PredictionSettings["model"] } };
+    source: value.source as SourceKind, provenance, frames,
+    prediction: { horizonS: value.prediction.horizonS, model: value.prediction.model as PredictionSettings["model"] } };
 }
 export function parseRecording(text: string): Recording {
   if (new Blob([text]).size > MAX_RECORDING_BYTES) throw new Error("记录文件超过 32 MiB");
   return validateRecording(JSON.parse(text) as unknown);
 }
 export function createRecording(frames: VisualizationSnapshot[], createdAt = Date.now(), prediction = DEFAULT_PREDICTION): string {
-  const first = frames[0];
-  const source = first?.data_mode === "LIVE" ? first.source?.kind : first?.data_mode;
+  const source = sourceFromFrames(frames);
   const record = validateRecording({ format: "dds-dashboard-recording/1", created_at_ms: createdAt,
     source, scope: "VISIBLE_BUFFER", frames, prediction });
   const text = JSON.stringify(record);
@@ -77,10 +152,15 @@ export function downloadText(name: string, text: string, type = "application/jso
 }
 export interface Playback { recording: Recording | null; cursor: number; positionMs: number; playing: boolean; speed: number }
 export const initialPlayback: Playback = { recording: null, cursor: 0, positionMs: 0, playing: false, speed: 1 };
-export type PlaybackAction = { type: "load"; recording: Recording } | { type: "close" } | { type: "toggle" }
+export type PlaybackAction = { type: "load"; recording: Recording; autoplay?: boolean } | { type: "close" } | { type: "toggle" }
   | { type: "seek"; cursor: number } | { type: "tick"; elapsedMs: number } | { type: "speed"; speed: number };
 export function playbackReducer(state: Playback, action: PlaybackAction): Playback {
-  if (action.type === "load") return { ...initialPlayback, recording: action.recording };
+  if (action.type === "load") {
+    const frames = action.recording.frames;
+    const duration = frames[frames.length-1].timestamp_ms-frames[0].timestamp_ms;
+    return { ...initialPlayback, recording: action.recording,
+      playing: action.autoplay === true && duration > 0 };
+  }
   if (action.type === "close") return initialPlayback;
   if (action.type === "speed") return [0.5,1,2].includes(action.speed) ? { ...state, speed: action.speed } : state;
   const frames = state.recording?.frames;

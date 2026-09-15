@@ -5,7 +5,8 @@ PR5 adds a DDS formation view with scripted triangle/line/column transitions, cr
 DDS Topic / QoS / event observability and the isolated-domain demonstration: [DdsObservability.md](DdsObservability.md).
 
 The **预测与预警** view now prefers the C++ motion-history world model for live
-ZRDDS input and retains constant-velocity analysis for imported legacy records.
+ZRDDS input and retains constant-velocity analysis for validated DDS/telemetry
+JSON recordings without that optional model.
 It displays forecasts, CPA,
 age-dependent uncertainty bounds and subsequent-trajectory evidence. See
 [TrajectoryPrediction.md](TrajectoryPrediction.md) for the DDS freshness rules,
@@ -25,9 +26,12 @@ dashboard has no DDS writer, command endpoint, or flight-control action.
 - Active pair-conflict links with TCPA/DCPA alert cards.
 - Fleet freshness, system health, communication state and recent timing trends.
 - A bounded browser history with pause, seek and return-to-live: 900 frames for
-  PR3 algorithm experiments, 180 frames for other sources.
-- Explicit `LIVE` and `REPLAY` source labels.
-- Explicit source selection: DDS simulation, real telemetry, or CSV replay.
+  DDS algorithm experiments and the surveyed sand-table patrol, 180 frames for
+  other live sources.
+- Explicit DDS simulation and real-telemetry source selection. Offline replay
+  is a separate playback state and preserves the recording's exact provenance.
+- One-click **回放本轮** for the snapshots actually received in the current DDS
+  session. It starts at the first buffered frame and follows recorded timestamps.
 - The dashboard starts in real-telemetry mode and never generates fallback UAVs.
 - Remote gateway reconnection is retried every three seconds. A connected socket
   alone is not considered valid telemetry or healthy DDS.
@@ -55,8 +59,9 @@ npm ci
 Pop-Location
 ```
 
-The dashboard has no local synthetic source. Start a ZRDDS-backed gateway for
-simulation/real telemetry, or load a CSV/recording for replay.
+The dashboard has no local synthetic or CSV trajectory source. Start a
+ZRDDS-backed gateway for simulation/real telemetry, then use **回放本轮**, or
+open a previously exported dashboard JSON recording.
 
 Start the dashboard in a second terminal:
 
@@ -70,8 +75,8 @@ Open `http://127.0.0.1:4173`. The default WebSocket endpoint is
 `ws://127.0.0.1:8765/ws`. To use another loopback gateway, copy `.env.example`
 to `.env.local`, change `VITE_GATEWAY_WS_URL`, then restart Vite.
 
-Select the desired source on the page. CSV replay and live ZRDDS use the gateway
-commands documented in [`VisualizationGateway.md`](VisualizationGateway.md).
+Select the desired DDS source on the page. Gateway commands are documented in
+[`VisualizationGateway.md`](VisualizationGateway.md).
 The gateway address is editable on the page; submit **连接 / 重连** to apply it.
 Changing the selection or endpoint clears the prior history.
 
@@ -79,6 +84,9 @@ Changing the selection or endpoint clears the prior history.
 
 - Drag to orbit the 3D camera, use the wheel to zoom, and right-drag to pan.
 - Select a fleet card to highlight one UAV and its recent trajectory.
+- After a DDS patrol has produced at least two frames, click **回放本轮** to
+  replay the buffered patrol immediately. Export/open the JSON only when the
+  same recording must be kept or moved to another machine.
 - Use `暂停` and the bottom timeline for local review. `回到最新` resumes the
   newest incoming frame; it does not send anything to the gateway.
 - Real/simulation views show an empty airspace until matching telemetry arrives.
@@ -88,7 +96,8 @@ Changing the selection or endpoint clears the prior history.
 - Pause keeps a fixed bounded history copy, while incoming data continues into a
   separate bounded live buffer. Return-to-latest displays that buffer.
 - Other sources hold 180 frames; the scene uses the latest 120 displayed frames.
-  PR3 algorithm experiments retain and display up to 900 frames.
+  PR3 algorithm experiments and the surveyed patrol retain and display up to
+  900 frames.
   This is recent trajectory review, not full-flight recording.
 - Repeated gateway heartbeats update freshness without consuming history slots.
 - Camera auto-fit waits for the first nonempty snapshot.
@@ -98,8 +107,8 @@ Changing the selection or endpoint clears the prior history.
   decision. WebSocket connectivity does not prove DDS health.
 - `状态年龄` is observation time minus source time, not measured network latency.
 
-`LIVE` and `REPLAY` continue to display gateway-provided planner labels,
-positions, commands, monitoring values, and alerts.
+Live observation and offline JSON replay display the recorded planner labels,
+positions, commands, monitoring values, maps, detections and alerts.
 
 ## Frontend validation
 
@@ -144,7 +153,9 @@ stays empty.
 
 1. Open the dashboard without a gateway: the default real view stays empty.
 2. Select DDS simulation without a gateway: wait/disconnect message; no UAVs.
-3. Select CSV replay and run a CSV gateway: recorded trajectories display.
+3. Run a Domain 93 patrol, wait for the three trajectories, then click
+   **回放本轮**. It must start from the first retained DDS frame and preserve the
+   surveyed map, UAV 7201–7203, detections and task state.
 4. Pause, wait for incoming frames, and verify the selected timestamp stays fixed;
    return to latest to resume. Stop the gateway: preserve the last record.
 5. Native ZRDDS and actual ROS 2 telemetry acceptance must be completed on Windows
@@ -154,4 +165,4 @@ PR3 的 C++ 原生 DDS 算法实验、无避障对照与完整轨迹回看见 [D
 
 PR6：[DDS 故障对照与离线记录](DefenseExperiments.md) · [答辩流程与实机待验收汇总](DefenseRunbook.md)。
 
-成员成果吸收：[场景图层、参考平面投影与 CSV 校验](MemberFrontendAdoption.md)。
+成员成果吸收：[场景图层与参考平面投影](MemberFrontendAdoption.md)。

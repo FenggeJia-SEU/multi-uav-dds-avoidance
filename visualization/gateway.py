@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only HTTP/WebSocket gateway for multi-UAV visualization data.
 
-Only Python's standard library is used. Live/CSV modes are read-only.
+Only Python's standard library is used. Live mode is read-only.
 The explicit algorithm and patrol modes can manage only their own software
 simulation processes; neither can control aircraft or select a DDS domain
 through HTTP.
@@ -12,7 +12,6 @@ from __future__ import print_function
 import argparse
 import base64
 import copy
-import csv
 import hashlib
 import json
 import math
@@ -26,7 +25,6 @@ import threading
 import tempfile
 import time
 import uuid
-import warnings
 from urllib.parse import urlsplit
 
 try:
@@ -36,15 +34,7 @@ except ImportError:  # pragma: no cover - Python 3 is required by the CLI.
 
 
 SCHEMA_VERSION = "1.0"
-VALID_DATA_MODES = frozenset(("LIVE", "REPLAY", "DEMO"))
-CSV_REQUIRED_COLUMNS = frozenset((
-    "timestamp_ms", "uav_id",
-    "pos_east_m", "pos_north_m", "pos_up_m",
-    "vel_east_mps", "vel_north_mps", "vel_up_mps",
-    "target_east_m", "target_north_m", "target_up_m",
-    "planner", "mode", "conflict", "tcpa_s", "dcpa_m",
-    "min_separation_m", "state_age_ms", "drop", "compute_time_ms",
-))
+VALID_DATA_MODES = frozenset(("LIVE", "DEMO"))
 
 
 def now_ms():
@@ -409,188 +399,6 @@ class SourceThread(threading.Thread):
         self.stop_event.set()
 
 
-def _csv_integer(row, field, lower, upper):
-    value = _integer(row[field], field)
-    if value < lower or value > upper:
-        raise ValueError("{} must be in [{}, {}]".format(field, lower, upper))
-    return value
-
-
-def validate_csv_row(row):
-    """Validate every field before playback can publish any row."""
-    # JavaScript must be able to represent every millisecond exactly.
-    _csv_integer(row, "timestamp_ms", 0, 2 ** 53 - 1)
-    _csv_integer(row, "uav_id", 1, 2 ** 32 - 1)
-    _csv_integer(row, "state_age_ms", 0, 2 ** 53 - 1)
-    _csv_integer(row, "mode", 0, 255)
-    conflict = _csv_integer(row, "conflict", 0, 255)
-    if conflict not in (0, 1, 2, 255):
-        raise ValueError("conflict must be 0, 1, 2 or 255 (UNKNOWN)")
-    _csv_integer(row, "drop", -1, 2 ** 53 - 1)
-    if not row["planner"].strip():
-        raise ValueError("planner must not be empty; use UNKNOWN when unavailable")
-    for field in ("pos_east_m", "pos_north_m", "pos_up_m",
-                  "vel_east_mps", "vel_north_mps", "vel_up_mps",
-                  "target_east_m", "target_north_m", "target_up_m"):
-        _finite_float(row[field], field)
-    for field in ("tcpa_s", "dcpa_m", "min_separation_m", "compute_time_ms"):
-        value = _finite_float(row[field], field)
-        if value < 0.0 and value != -1.0:
-            raise ValueError("{} must be non-negative or -1 (UNKNOWN)".format(field))
-
-
-def load_csv_groups(csv_path):
-    with open(csv_path, "r", newline="", encoding="utf-8-sig") as csv_file:
-        reader = csv.DictReader(csv_file, strict=True)
-        try:
-            fields = reader.fieldnames or []
-            columns = set(fields)
-            if len(columns) != len(fields):
-                raise ValueError("CSV row 1: duplicate column name")
-            missing = sorted(CSV_REQUIRED_COLUMNS - columns)
-            if missing:
-                raise ValueError("CSV row 1: missing required columns: {}".format(", ".join(missing)))
-            groups = {}
-            seen = {}
-            previous_timestamp = None
-            reorder_count = 0
-            for row in reader:
-                row_number = reader.line_num
-                if None in row:
-                    raise ValueError("CSV row {}: extra values without a column name".format(row_number))
-                absent = [key for key, value in row.items() if value is None]
-                if absent:
-                    raise ValueError("CSV row {}: missing value for {}".format(row_number, absent[0]))
-                try:
-                    validate_csv_row(row)
-                except ValueError as error:
-                    raise ValueError("CSV row {}: {}".format(row_number, error))
-                timestamp = _integer(row["timestamp_ms"], "timestamp_ms")
-                uav_id = _integer(row["uav_id"], "uav_id")
-                identity = (timestamp, uav_id)
-                if identity in seen:
-                    raise ValueError("CSV row {}: duplicate timestamp_ms/uav_id ({}, {}); first at row {}".format(
-                        row_number, timestamp, uav_id, seen[identity]))
-                seen[identity] = row_number
-                if previous_timestamp is not None and timestamp < previous_timestamp:
-                    reorder_count += 1
-                previous_timestamp = timestamp
-                groups.setdefault(timestamp, []).append(row)
-        except csv.Error as error:
-            raise ValueError("CSV row {}: malformed CSV: {}".format(reader.line_num, error))
-    if not groups:
-        raise ValueError("CSV contains no data rows")
-    if reorder_count:
-        warnings.warn("CSV timestamp_ms moved backwards {} time(s); rows reordered by timestamp_ms for replay".format(
-            reorder_count), RuntimeWarning, stacklevel=2)
-    return [(timestamp, groups[timestamp]) for timestamp in sorted(groups)]
-
-
-def _risk_name(value):
-    return {0: "NONE", 1: "WARNING", 2: "CRITICAL"}.get(value, "UNKNOWN")
-
-
-def csv_row_to_uav(row, replay_timestamp, stale_after_ms=1000):
-    del replay_timestamp
-    state_timestamp = _integer(row["timestamp_ms"], "timestamp_ms")
-    state_age = _integer(row["state_age_ms"], "state_age_ms")
-    target = {
-        "east": _finite_float(row["target_east_m"], "target_east_m"),
-        "north": _finite_float(row["target_north_m"], "target_north_m"),
-        "up": _finite_float(row["target_up_m"], "target_up_m"),
-    }
-    if all(value == -999.0 for value in target.values()):
-        target = None
-
-    tcpa = _finite_float(row["tcpa_s"], "tcpa_s")
-    dcpa = _finite_float(row["dcpa_m"], "dcpa_m")
-    min_separation = _finite_float(
-        row["min_separation_m"], "min_separation_m")
-    drop_count = _integer(row["drop"], "drop")
-    compute_time = _finite_float(row["compute_time_ms"], "compute_time_ms")
-    return {
-        "uav_id": _integer(row["uav_id"], "uav_id"),
-        "state_timestamp_ms": state_timestamp,
-        "state_age_ms": max(0, state_age),
-        "status": "STALE" if state_age > stale_after_ms else "ONLINE",
-        "position_enu_m": {
-            "east": _finite_float(row["pos_east_m"], "pos_east_m"),
-            "north": _finite_float(row["pos_north_m"], "pos_north_m"),
-            "up": _finite_float(row["pos_up_m"], "pos_up_m"),
-        },
-        "velocity_enu_mps": {
-            "east": _finite_float(row["vel_east_mps"], "vel_east_mps"),
-            "north": _finite_float(row["vel_north_mps"], "vel_north_mps"),
-            "up": _finite_float(row["vel_up_mps"], "vel_up_mps"),
-        },
-        "target_position_enu_m": target,
-        "latest_command": None,
-        "monitoring": {
-            "planner": row["planner"],
-            "mode": _integer(row["mode"], "mode"),
-            "risk_level": _risk_name(_integer(row["conflict"], "conflict")),
-            "tcpa_s": None if tcpa < 0.0 else tcpa,
-            "dcpa_m": None if dcpa < 0.0 else dcpa,
-            "min_separation_m": (
-                None if min_separation < 0.0 else min_separation),
-            "drop_count": None if drop_count < 0 else drop_count,
-            "compute_time_ms": None if compute_time < 0.0 else compute_time,
-        },
-    }
-
-
-class CsvReplaySource(SourceThread):
-    def __init__(self, hub, csv_path, interval_ms, speed, loop, envelope,
-                 stale_after_ms=1000):
-        SourceThread.__init__(self, hub, interval_ms)
-        self.groups = load_csv_groups(csv_path)
-        self.speed = speed
-        self.loop = loop
-        self.envelope = envelope
-        self.stale_after_ms = stale_after_ms
-        self.latest_by_uav = {}
-
-    def make_snapshot(self, group_index):
-        timestamp, rows = self.groups[group_index]
-        for row in rows:
-            uav = csv_row_to_uav(row, timestamp, self.stale_after_ms)
-            self.latest_by_uav[uav["uav_id"]] = uav
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "timestamp_ms": timestamp,
-            "data_mode": "REPLAY",
-            "uavs": [copy.deepcopy(self.latest_by_uav[key])
-                     for key in sorted(self.latest_by_uav)],
-            # The 20-column monitoring CSV has no peer_id. Do not invent pair
-            # alerts; per-UAV risk remains available under monitoring.
-            "alerts": [],
-            "system_status": [],
-            "safety_envelope": copy.deepcopy(self.envelope),
-        }
-
-    def run(self):
-        try:
-            index = 0
-            while not self.stop_event.is_set():
-                self.hub.publish(self.make_snapshot(index))
-                next_index = index + 1
-                if next_index >= len(self.groups):
-                    if not self.loop:
-                        break
-                    next_index = 0
-                    self.latest_by_uav.clear()
-                current_timestamp = self.groups[index][0]
-                next_timestamp = self.groups[next_index][0]
-                recorded_delay = max(0.0, (next_timestamp - current_timestamp) / 1000.0)
-                delay = min(max(recorded_delay / self.speed, self.interval_s), 5.0)
-                index = next_index
-                self.stop_event.wait(delay)
-        except Exception as error:  # pragma: no cover - defensive thread boundary.
-            self.hub.fail(error)
-        finally:
-            self.hub.stop("replay completed")
-
-
 class LiveFeedSource(SourceThread):
     def __init__(self, hub, command):
         SourceThread.__init__(self, hub, 100)
@@ -932,16 +740,7 @@ def parse_args(argv):
     parser.add_argument("--port", type=int, default=8765,
                         help="listen port (default: 8765)")
     parser.add_argument("--stale-after-ms", type=int, default=1000)
-    parser.add_argument("--once", action="store_true",
-                        help="print one normalized snapshot and exit")
-
     subparsers = parser.add_subparsers(dest="mode")
-    replay = subparsers.add_parser("csv", help="replay the 20-column monitor CSV")
-    replay.add_argument("csv_path")
-    replay.add_argument("--speed", type=float, default=1.0)
-    replay.add_argument("--loop", action="store_true")
-    add_common_source_arguments(replay)
-
     live = subparsers.add_parser("live", help="consume visualization_dds_feed")
     live.add_argument("--feed-executable", required=True)
     live.add_argument("--domain-id", type=int, default=80)
@@ -971,7 +770,7 @@ def parse_args(argv):
 
     args = parser.parse_args(argv)
     if args.mode is None:
-        parser.error("a data mode is required: csv, live, algorithm, or patrol")
+        parser.error("a data mode is required: live, algorithm, or patrol")
     if args.host != "127.0.0.1" and args.host != "localhost":
         parser.error("the visualization gateway only permits loopback binding (127.0.0.1 or localhost)")
     if not (1 <= args.port <= 65535):
@@ -983,17 +782,13 @@ def parse_args(argv):
     if ((args.horizontal_safety_m is None) !=
             (args.vertical_safety_m is None)):
         parser.error("horizontal and vertical safety values must be supplied together")
-    if args.mode == "csv" and args.speed <= 0:
-        parser.error("--speed must be positive")
     if args.mode == "live" and args.monitor_id <= 0:
         parser.error("--monitor-id must be positive")
     if args.mode == "live" and not 0 <= args.domain_id <= 230:
         parser.error("--domain-id must be in [0, 230]")
-    if args.mode == "algorithm" and (args.once or args.horizontal_safety_m is not None or args.interval_ms != 100):
-        parser.error("algorithm uses its fixed comparison configuration; --once/custom safety/interval are unavailable")
+    if args.mode == "algorithm" and (args.horizontal_safety_m is not None or args.interval_ms != 100):
+        parser.error("algorithm uses its fixed comparison configuration; custom safety/interval are unavailable")
     if args.mode == "patrol":
-        if args.once:
-            parser.error("patrol does not support --once")
         if not 0 <= args.domain_id <= 230:
             parser.error("--domain-id must be in [0, 230]")
         if args.monitor_id <= 0:
@@ -1036,15 +831,6 @@ def make_source(args, hub):
             hub, args.map_executable, args.patrol_executable, args.domain_id,
             patrol_log_dir, args.start_delay_ms, source.restart_process)
         return source
-    envelope = safety_envelope(
-        args.horizontal_safety_m,
-        args.vertical_safety_m,
-        "gateway CLI" if args.horizontal_safety_m is not None else "NOT_CONFIGURED")
-    if args.mode == "csv":
-        return CsvReplaySource(
-            hub, args.csv_path, args.interval_ms, args.speed, args.loop,
-            envelope, args.stale_after_ms)
-
     command = [
         os.path.abspath(args.feed_executable),
         "--monitor-id", str(args.monitor_id),
@@ -1063,7 +849,7 @@ def make_source(args, hub):
 def main(argv=None):
     args = parse_args(argv)
     source_kind = ("SIMULATION" if args.mode in ("algorithm", "patrol") else
-                   args.source_kind.upper() if args.mode == "live" else "REPLAY")
+                   args.source_kind.upper())
     hub = SnapshotHub(300 if args.mode == "algorithm" else args.stale_after_ms, source_kind,
                       max(3000, args.interval_ms * 3))
     try:
@@ -1071,22 +857,6 @@ def main(argv=None):
     except (OSError, ValueError) as error:
         print("[gateway] {}".format(error), file=sys.stderr)
         return 2
-
-    if args.once:
-        try:
-            if isinstance(source, CsvReplaySource):
-                snapshot = source.make_snapshot(0)
-            else:
-                print("[gateway] --once is available for csv mode",
-                      file=sys.stderr)
-                return 2
-            hub.publish(snapshot)
-            snapshot, _ = hub.snapshot()
-            print(json.dumps(snapshot, separators=(",", ":"), allow_nan=False))
-            return 0
-        except (OSError, ValueError) as error:
-            print("[gateway] {}".format(error), file=sys.stderr)
-            return 2
 
     try:
         server = create_server(args.host, args.port, hub,
