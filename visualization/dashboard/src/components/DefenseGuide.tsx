@@ -6,7 +6,7 @@ const steps: { title: string; view: View; task: string; evidence: string }[] = [
   { title: "03 故障恢复", view: "DDS", task: "保持迎面对遇 / ORCA，切换状态中断 3 s，运行后观察第 4–7 秒及恢复阶段。", evidence: "记录状态不齐周期和真实回调；配置是 Writer 前注入，不能称为实测网络丢包率。" },
   { title: "04 预测预警", view: "PREDICTION", task: "回到正常发布运行一次，暂停并拖动时间轴，查看 CPA、误差包络与后续轨迹验证。", evidence: "区分前端只读预测与 DDS COLLISION_ALERT；保留误差和未命中的结果。" },
   { title: "05 编队展示", view: "FORMATION", task: "运行编队队形切换，再运行编队穿越避障，对照队位误差与恢复次数。", evidence: "实际位置来自 DDS；白色队位是参考目标。队形切换和避障后归队分别演示。" },
-  { title: "06 记录复现", view: "PREDICTION", task: "到本轮末帧导出 JSON，导出实验 CSV；打开 JSON，用 0.5×、1×、2×播放。", evidence: "离线模式不连接网关；导出是有限缓冲区，保留原始来源声明但不证明文件真实性。" },
+  { title: "06 记录复现", view: "PREDICTION", task: "先点“回放本轮”直接重放 DDS 轨迹；需要留存时导出/打开 JSON，用 0.5×、1×、2×播放。结果 CSV 只作指标表。", evidence: "离线模式不连接网关；回放是有限缓冲区，保留原始来源声明但不证明文件真实性。" },
 ];
 export function DefenseGuide({ onView }: { onView: (view: View) => void }) {
   const [step, setStep] = useState(0);

@@ -41,10 +41,7 @@ it("withdraws current pair predictions on disconnect and labels historical analy
   expect(render(predictionFrame(), false)).not.toContain("预计侵入");
   expect(render(predictionFrame(), false, true)).toContain("历史帧分析");
 });
-it("labels synthetic and CSV input without presenting it as DDS measurement", () => {
+it("labels a test fixture without presenting it as DDS measurement", () => {
   const frame = predictionFrame(); frame.data_mode = "DEMO";
-  expect(render(frame)).toContain("合成演示输入"); expect(render(frame)).not.toContain("DDS 接收遥测");
-  frame.data_mode = "REPLAY";
-  frame.safety_envelope = { configured: false, horizontal_m: null, vertical_m: null, source: "NOT_CONFIGURED" };
-  expect(render(frame)).toContain("CSV 历史输入"); expect(render(frame)).toContain("不判定侵入风险");
+  expect(render(frame)).toContain("测试夹具输入"); expect(render(frame)).not.toContain("DDS 接收遥测");
 });

@@ -132,11 +132,10 @@ describe("DDS age, provenance and uncertainty", () => {
     const frame = predictionFrame(10000, 12); frame.uavs[1].position_enu_m.north = 4;
     expect(predictTrajectory(frame).pairs[0]).toMatchObject({ entryS: null, risk: "POSSIBLE" });
   });
-  it("does not invent safety thresholds for DEMO/CSV or interpret them as live DDS", () => {
+  it("does not invent safety thresholds for a test fixture", () => {
     const frame = predictionFrame(); frame.data_mode = "DEMO"; delete frame.source;
     frame.safety_envelope = { configured: false, horizontal_m: null, vertical_m: null, source: "NOT_CONFIGURED" };
     expect(predictTrajectory(frame).pairs[0]).toMatchObject({ tcpaS: 3, risk: "UNKNOWN", entryS: null });
-    frame.data_mode = "REPLAY";
     expect(predictTrajectory(frame, DEFAULT_PREDICTION, { elapsedMs: 999999 }).vehicles).toHaveLength(2);
   });
   it("bounds the user settings and treats an empty fleet as unavailable", () => {

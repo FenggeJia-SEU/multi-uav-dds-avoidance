@@ -41,15 +41,16 @@
   reported as a flight; no fabricated flight record is committed.
 - Automated CTest coverage includes unit, closed-loop, communication and multi-node simulation integration tests.
 - A loopback-only, read-only visualization gateway exposes one frozen JSON
-  schema over HTTP/WebSocket and supports live ZRDDS and CSV replay. It does
-  not fabricate a local aircraft source.
+  schema over HTTP/WebSocket and supports live ZRDDS observation plus managed
+  DDS algorithm/patrol sessions. It does not fabricate a local aircraft source
+  or accept CSV files as trajectory input.
 - A read-only React/TypeScript dashboard renders the gateway stream as a 3D ENU
   airspace view with fleet health, conflict alerts, metrics and local history.
 - A bounded C++14 trajectory world model consumes recent `UAV_STATE` history,
   estimates velocity and acceleration trends, and projects a 7 s time-indexed
   path with fit evidence. The existing read-only DDS feed carries this optional
-  result to the dashboard; CSV and old recordings retain their
-  browser constant-velocity fallback. That feed remains observation-only and
+  result to the dashboard; validated DDS/telemetry JSON recordings retain the
+  browser constant-velocity fallback when the backend model is absent. That feed remains observation-only and
   never publishes an avoidance command.
 - An opt-in prediction-assistance layer now reuses that bounded history model
   to detect future convergence and compare early horizontal preferences. Every

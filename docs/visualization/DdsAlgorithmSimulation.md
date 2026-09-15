@@ -61,7 +61,7 @@ PR5 新增的两种编队场景、自动队形切换及归队指标见 [DDS 编�
 python visualization/gateway.py --host 127.0.0.1 --port 8765 algorithm --node-executable "<algorithm_simulation_node.exe>" --feed-executable "<visualization_dds_feed.exe>" --log-dir "D:\DDS_Project\pr3-evidence\runs"
 ```
 
-`live`、`csv` 网关仍不允许 POST 控制。实机来源保持 PR1 只读遥测路径，不启用仿真控制。网关只绑定本机，算法控制 API 仅接受固定场景/算法和 start/stop，单次请求限 4096 字节。结束仅终止本次启动的子进程，不按进程名批量终止任何程序。运行日志保留在指定目录，临时 licence 不复制进证据目录。
+`live` 网关仍不允许 POST 控制，CSV 轨迹网关已删除。实机来源保持 PR1 只读遥测路径，不启用仿真控制。网关只绑定本机，算法控制 API 仅接受固定场景/算法和 start/stop，单次请求限 4096 字节。结束仅终止本次启动的子进程，不按进程名批量终止任何程序。运行日志保留在指定目录，临时 licence 不复制进证据目录。
 
 ## 验证与答辩步骤
 

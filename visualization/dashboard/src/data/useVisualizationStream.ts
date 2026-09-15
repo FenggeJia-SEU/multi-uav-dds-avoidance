@@ -69,8 +69,8 @@ export function useVisualizationStream() {
   const setSourceSelection = useCallback((selection: SourceSelection) => {
     replay({ type: "close" }); setSelection(selection);
   }, []);
-  const loadRecording = useCallback((recording: Recording) => {
-    replay({ type: "load", recording }); setSelection("REPLAY");
+  const loadRecording = useCallback((recording: Recording, autoplay = false) => {
+    replay({ type: "load", recording, autoplay });
   }, []);
   const setReplaySpeed = useCallback((speed: number) => replay({ type: "speed", speed }), []);
   const togglePaused = useCallback(() => fileReplay ? replay({ type: "toggle" })
@@ -80,7 +80,8 @@ export function useVisualizationStream() {
   const jumpToLatest = useCallback(() => fileReplay ? replay({ type: "seek", cursor: frames.length-1 })
     : dispatch({ type: "resume" }), [fileReplay, frames.length]);
 
-  return { fileReplay, recordingSource: playback.recording?.source, replaySpeed: playback.speed, setReplaySpeed, loadRecording,
+  return { fileReplay, recordingProvenance: playback.recording?.provenance,
+    replaySpeed: playback.speed, setReplaySpeed, loadRecording,
     snapshot, frames, cursor, paused, streamState, gatewayUrl, invalidFrameCount,
     togglePaused, seek, jumpToLatest, sourceSelection, setSourceSelection, connectToGateway,
     connectionDetail, receivedAgeMs };

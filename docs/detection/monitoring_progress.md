@@ -5,7 +5,7 @@
 
 ## 1. 模块目的与定位
 监控与可视化模块主要负责：
-* 数据记录与持久化：实时接收/模拟多无人机运行状态，计算 State Age（数据新鲜度/延迟），并以标准格式落地为 20 字段 CSV 文件，用于事后回放与分析。
+* 数据记录与持久化：实时接收/模拟多无人机运行状态，计算 State Age（数据新鲜度/延迟），并以标准格式落地为 20 字段 CSV 文件，用于事后指标分析；网页轨迹回放使用 DDS 快照 JSON。
 * 状态监控节点：提供 `SystemMonitorNode` 监控节点。其架构设计为：通信状态由上层统一 `take` 一次，再把同一批 `UavState` 分发给 Detection 和 `SystemMonitorNode`；`SystemMonitorNode` 本身不直接消费通信队列或调用 `takeReceivedStates()`。
 * Mock 数据生成：在 DDS 通信与真实节点未完全就位前，提供高逼真的多机 3D 螺旋/圆形飞行轨迹模拟数据。
 * 系统性能与安全指标评估：对飞行历史数据中的安全距离、数据延迟及通信质量进行统计评估。
@@ -53,7 +53,7 @@ include/multi_uav/monitoring/mock_provider.hpp: MockProvider 模拟数据生成�
 
 include/multi_uav/monitoring/metrics_calculator.hpp: MetricsCalculator 性能评估器，计算包数量、最小安全距离，并显式标注 [MOCK PLACEHOLDER] 占位指标。
 
-visualization/plot_replay.py: 3D 轨迹回放脚本，基于 Python/Matplotlib，采用 UTF-8 无签名编码，支持命令行动态传入 CSV 路径。
+历史版本曾包含 `visualization/plot_replay.py` CSV/Matplotlib 轨迹脚本；最终前端已删除该入口，正常回放由网页直接重放本轮 DDS 快照或受校验 JSON 记录。
 
 tests/test_mock_logger.cpp: 验证 Mock 状态生成、300 条数据生成及 20 字段 CSV 正确落盘。
 
@@ -72,7 +72,7 @@ CTest 测试注册补全（修改项）：
   执行 ctest -N 可正常检索并运行 test_mock_logger 单元测试。
 
 编码规范与跨平台兼容（修改项）：
-  统一 plot_replay.py 为真正的 UTF-8 无签名编码，防止跨平台/跨 Windows 环境打开时产生乱码。
+  （历史记录）曾统一旧 `plot_replay.py` 的 UTF-8 编码；该脚本现已删除。
 
 前期 Review 存量修复（历史项）：
   mock_provider.hpp 补全 <cmath> 头文件，解决 sin/cos 编译缺失。
@@ -85,7 +85,7 @@ CSV 落盘与断言严格化（修改项）：
   - 增加冲突落盘准确性校验：按逗号解析每一行，精准提取第 14 列（Index 13，即 `conflict` 字段），严格断言落盘数据中 `conflict == 1` 的记录数恰好只有 1 条。
 
 可视化脚本坐标系安全校验（修改项）：
-  - 修改 visualization/plot_replay.py 强化输入 CSV 的 Schema 拦截逻辑。明确定义 ENU（pos_east_m, pos_north_m, pos_up_m`）与 XYZ（`pos_x, pos_y, pos_z`）两套坐标系校验规则，严禁坐标系混搭；若格式非法或混搭直接打印 Error 并异常退出。
+  - （历史记录）旧 `plot_replay.py` 曾强化 CSV Schema 拦截；该轨迹入口现已删除，CSV 仅保留为指标/测试数据。
 
 编译与全量 CTest 验证（验证项）：
   - 开启 `-DENABLE_ZRDDS=ON` 宏并完成 Debug 增量编译，全量运行 19 项单元与集成测试（包含 `zrdds_communication_integration_tests`），测试通过率 100%。
@@ -111,7 +111,7 @@ CMake 构建逻辑重构与许可证自动化注入（修改项）：
 
 [2026-08-31] 深度 Review 修复与 CMake Helper 重构
 默认值收拢：将 `target_position` 默认无效坐标 `(-999.0, -999.0, -999.0)` 集中由 `UAVStatus` 结构体自身初始化。
-冲突限定：MetricsCalculator 及 plot_replay.py 严格限定仅对 `conflict == 1 || conflict == 2` 进行统计与高亮渲染。
+冲突限定：MetricsCalculator 严格限定仅对 `conflict == 1 || conflict == 2` 进行统计；网页高亮来自受校验 DDS 快照中的告警。
 CMake 部署：新增 `configure_zrdds_license` Helper，覆盖所有 ZRDDS 相关 target，保证单独构建时不依赖外部产物。
 
 [2026-09-01] 队长审查意见修复与 Composition Root 正式集成
@@ -134,7 +134,7 @@ CTest 自动化测试：
   - **ENABLE_ZRDDS=ON**：当前 CTest 注册 46 项（包含 43 项基础逻辑测试 + 3 项 ZRDDS 真实通信集成测试）；ZRDDS 结果取决于本机许可证环境。
 
 3D 轨迹回放与可视化验证：
-  执行命令：python visualization/plot_replay.py system_monitoring_run.csv
+  当前轨迹回放：运行 DDS 任务后在网页点击“回放本轮”；如需长期保存，导出并重新打开页面生成的 JSON 记录。`system_monitoring_run.csv` 只用于指标分析。
   验证通过：正确解析 ENU 20 字段坐标系，针对非法/混搭坐标系可精准拦截抛错；仅对 conflict == 1 || conflict == 2 的预警与紧急规避节点进行红色 X 散点高亮渲染。
 
 ## 6. 与其他模块对接接口规范

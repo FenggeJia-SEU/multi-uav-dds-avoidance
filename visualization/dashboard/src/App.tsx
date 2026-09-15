@@ -38,6 +38,7 @@ import {
 } from "./data/snapshot";
 import type { RiskLevel, SourceSelection } from "./types";
 import { SOURCE_LABELS, STREAM_LABELS, observedHealth } from "./data/sourceSession";
+import { RECORDING_PROVENANCE_LABELS, recordingProvenanceChain } from "./data/recording";
 import { displayedEnvironmentMap, isSurveyedSandTableMap,
   surveyedSandTableCooperativeGoal } from "./data/environmentMap";
 import { INSPECTION_CLASS_LABELS,
@@ -94,9 +95,11 @@ export default function App() {
     }
   }, [selectedUavId, snapshot.uavs]);
 
+  const extendedHistory = !!snapshot.simulation ||
+    (snapshot.environment_maps ?? []).some(isSurveyedSandTableMap);
   const displayedFrames = useMemo(
-    () => stream.frames.slice(0, stream.cursor + 1).slice(snapshot.simulation ? -900 : -120),
-    [stream.cursor, stream.frames, snapshot.simulation],
+    () => stream.frames.slice(0, stream.cursor + 1).slice(extendedHistory ? -900 : -120),
+    [stream.cursor, stream.frames, extendedHistory],
   );
   const analysisFrames = useMemo(() => stream.frames.slice(0, stream.cursor + 1), [stream.frames, stream.cursor]);
   const rawSnapshot = analysisFrames[analysisFrames.length - 1] ?? snapshot;
@@ -136,6 +139,9 @@ export default function App() {
   )?.monitoring?.min_separation_m;
   const environmentMap = displayedEnvironmentMap(snapshot);
   const surveyedSandTable = isSurveyedSandTableMap(environmentMap);
+  const realScene = stream.fileReplay
+    ? stream.recordingProvenance === "REAL_TELEMETRY"
+    : stream.sourceSelection === "REAL";
   const patrolUavs = surveyedSandTable
     ? snapshot.uavs.filter((uav) => uav.uav_id >= 7201 && uav.uav_id <= 7203)
         .sort((lhs, rhs) => lhs.uav_id - rhs.uav_id) : [];
@@ -159,7 +165,7 @@ export default function App() {
   };
 
   return (
-    <main className={`dashboard-shell${stream.sourceSelection === "SIMULATION" ? " has-algorithm-lab" : ""}`}>
+    <main className={`dashboard-shell${stream.sourceSelection === "SIMULATION" && !stream.fileReplay ? " has-algorithm-lab" : ""}`}>
       <div className="ambient-grid" aria-hidden="true" />
 
       <header className="topbar">
@@ -178,7 +184,9 @@ export default function App() {
           </div>
           <div className="top-stat">
             <span>数据源</span>
-            <strong>{stream.fileReplay ? "离线记录" : SOURCE_LABELS[stream.sourceSelection]}</strong>
+            <strong>{stream.fileReplay && stream.recordingProvenance
+              ? RECORDING_PROVENANCE_LABELS[stream.recordingProvenance]
+              : stream.fileReplay ? "离线记录" : SOURCE_LABELS[stream.sourceSelection]}</strong>
           </div>
           <div className="top-stat planner-stat">
             <span>当前算法</span>
@@ -205,8 +213,8 @@ export default function App() {
       <section className="source-panel" aria-label="数据源设置">
         <div className="source-switch" role="group" aria-label="选择数据源">
           {(Object.keys(SOURCE_LABELS) as SourceSelection[]).map((source) => (
-            <button key={source} type="button" aria-pressed={stream.sourceSelection === source}
-              className={stream.sourceSelection === source ? "active" : ""}
+            <button key={source} type="button" aria-pressed={!stream.fileReplay && stream.sourceSelection === source}
+              className={!stream.fileReplay && stream.sourceSelection === source ? "active" : ""}
               onClick={() => stream.setSourceSelection(source)}>{SOURCE_LABELS[source]}</button>
           ))}
         </div>
@@ -224,15 +232,14 @@ export default function App() {
         </div>
         <p className="source-detail" role="status">{stream.connectionDetail}</p>
         <div className="source-provenance">
-          {stream.fileReplay ? "记录文件 → 本机历史分析" : stream.sourceSelection === "REAL" ? "实机 ROS2 位姿 → UDP 状态桥 → ZRDDS → 实测轨迹"
-            : stream.sourceSelection === "SIMULATION" ? "C++ 仿真节点 / 通信样例 → ZRDDS Reader → 网关 → 接收轨迹"
-              : "监控 CSV → 网关 → 历史轨迹"}
+          {stream.fileReplay ? recordingProvenanceChain(stream.recordingProvenance) : stream.sourceSelection === "REAL" ? "实机 ROS2 位姿 → UDP 状态桥 → ZRDDS → 实测轨迹"
+            : "C++ 仿真节点 / 通信样例 → ZRDDS Reader → 网关 → 接收轨迹"}
         </div>
       </section>
 
       <DefenseGuide onView={setView} />
 
-      {stream.sourceSelection === "SIMULATION" &&
+      {stream.sourceSelection === "SIMULATION" && !stream.fileReplay &&
         <section className="showcase-modes" aria-label="三大演示场景">
           <div className="showcase-heading"><div><p className="eyebrow">MISSION SCENARIOS</p>
             <h2>三大场景</h2></div></div>
@@ -252,7 +259,7 @@ export default function App() {
           </div>
         </section>}
 
-      {stream.sourceSelection === "SIMULATION" && (showcaseMode === "PATROL"
+      {stream.sourceSelection === "SIMULATION" && !stream.fileReplay && (showcaseMode === "PATROL"
         ? <PatrolControlPanel gatewayUrl={stream.gatewayUrl} uavs={patrolUavs}
           movingCount={patrolMovingCount} reachedCount={patrolReachedCount}
           perceptionObstacles={snapshot.perception_obstacles ?? []}
@@ -337,7 +344,7 @@ export default function App() {
           <div className="scene-heading">
             <div>
               <p className="eyebrow">3D AIRSPACE SITUATION</p>
-              <h2>{surveyedSandTable ? "实测沙盘 · 三机全域巡检" : stream.sourceSelection === "REAL" ? "实机轨迹 · ENU" : snapshot.simulation ? `${SIM_SCENARIOS[snapshot.simulation.scenario]} · ${planner}` : "局部空域态势"}</h2>
+              <h2>{surveyedSandTable ? "实测沙盘 · 三机全域巡检" : realScene ? "实机轨迹 · ENU" : snapshot.simulation ? `${SIM_SCENARIOS[snapshot.simulation.scenario]} · ${planner}` : "局部空域态势"}</h2>
             </div>
             <div className="scene-tools">
               {environmentMap && <span title={`地图来源 ${environmentMap.source_id}`}>
@@ -398,7 +405,7 @@ export default function App() {
         <aside className={`right-rail${view === "PREDICTION" || view === "FORMATION" ? " prediction-rail" : ""}`}>
           {view === "FORMATION" ? <FormationPanel view={formation} snapshot={snapshot} frames={analysisFrames}
             showSlots={showSlots} onShowSlots={setShowSlots} /> : view === "PREDICTION" ? <PredictionPanel prediction={prediction} evidence={evidence}
-            settings={predictionSettings} snapshot={rawSnapshot} historical={historical || rawSnapshot.data_mode === "REPLAY"}
+            settings={predictionSettings} snapshot={rawSnapshot} historical={historical}
             selectedPair={selectedPair?.key ?? null} selectedUavId={selectedUavId}
             showForecast={showForecast} showUncertainty={showUncertainty}
             onSettings={setPredictionSettings} onSelectPair={setSelectedPairKey}
@@ -481,9 +488,9 @@ export default function App() {
       </section>}
 
       <section className="secondary-tools" aria-label="实验记录">
-        <RecordingPanel frames={analysisFrames} fileReplay={stream.fileReplay} source={stream.recordingSource}
-          speed={stream.replaySpeed} prediction={predictionSettings} onSpeed={stream.setReplaySpeed} onLoad={recording => {
-            setPredictionSettings(recording.prediction); stream.loadRecording(recording);
+        <RecordingPanel frames={analysisFrames} fileReplay={stream.fileReplay} provenance={stream.recordingProvenance}
+          speed={stream.replaySpeed} prediction={predictionSettings} onSpeed={stream.setReplaySpeed} onLoad={(recording, autoplay) => {
+            setPredictionSettings(recording.prediction); stream.loadRecording(recording, autoplay);
           }} />
       </section>
 
