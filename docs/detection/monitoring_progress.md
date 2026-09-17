@@ -1,4 +1,7 @@
-## 监控与可视化模块（Monitoring & Visualization）开发进度记录
+# 监控与可视化模块开发记录（历史）
+
+> 本文记录 2026-08-25 至 2026-09-01 的阶段性重构过程。当前架构、运行入口和测试范围请以根目录 `README.md`、`docs/README.md`、代码与当前构建输出为准。
+
 文档版本：V0.7
 更新时间：2026-09-01
 分支名称：feature/system-monitor-refactor
@@ -123,15 +126,14 @@ CMake 部署：新增 `configure_zrdds_license` Helper，覆盖所有 ZRDDS 相�
 
 文档与测试注册更新（规范项）：
   - 合并最新 main 主线代码（包含 ScenarioFactory 与 SimulationUavNode 模块）。
-  - 更新 CTest 自动化测试项说明，修正为当前关闭 ZRDDS 时 43 项、开启 ZRDDS 时 46 项（含 3 项 ZRDDS 运行时测试）。
+  - 当时关闭 ZRDDS 注册 43 项、开启 ZRDDS 注册 46 项；该数字仅对应 2026-09-01 的提交快照。
 
 ## 5. 当前测试与验证状态
 编译与构建：VS2017 + x64 + v140 + C++14 + ENABLE_ZRDDS=ON 构建无编译错误；将构建目录置于系统临时目录时，MSBuild 会报告 MSB8029 路径警告。
 
 CTest 自动化测试：
-  全量运行 CTest，测试总数以下述实际注册数量为准：
-  - **ENABLE_ZRDDS=OFF**：当前 CTest 注册 43 项（以全新构建目录 `ctest -N -C Debug` 为准）。
-  - **ENABLE_ZRDDS=ON**：当前 CTest 注册 46 项（包含 43 项基础逻辑测试 + 3 项 ZRDDS 真实通信集成测试）；ZRDDS 结果取决于本机许可证环境。
+  本节原记录中的固定数量已经随功能扩展失效。当前数量以全新构建目录中的
+  `ctest -N -C Debug` 为准；ZRDDS 集成测试还取决于 Windows SDK、DLL 与 licence 环境。
 
 3D 轨迹回放与可视化验证：
   当前轨迹回放：运行 DDS 任务后在网页点击“回放本轮”；如需长期保存，导出并重新打开页面生成的 JSON 记录。`system_monitoring_run.csv` 只用于指标分析。
@@ -143,6 +145,9 @@ CTest 自动化测试：
  冲突与算法数据填充：冲突检测模块返回的 tcpa / dcpa 以及避障模块的 planner / compute_time_ms 直接填入 UAVStatus 扩展字段（未获得时保持 UNKNOWN / -1 语义）。
  日志落地：监控线程调用 CsvLogger::logStatus(status) 落地，该函数内部具备 std::mutex 线程锁，保证批量调用安全。
 
-## 7. 下一阶段接续计划（TODOs）
+## 7. 后续维护边界
 
-[ ] 真实 Metrics 统计：将 MetricsCalculator 中的时延与丢包率计算接入真实 DDS 序列号与高精度时间戳统计。
+- `MetricsCalculator` 中未接入真实来源的数据必须继续标记为未知或占位，不得由前端估算值替代。
+- 状态年龄是观测时刻减来源时刻，不等同于单向网络时延。
+- 丢包率需要明确的发布序列、接收序列和重启基线；当前诊断样本计数不能直接解释为丢包数。
+- 当前网页回放、DDS 诊断和实验结果入口见 `docs/visualization/`，不恢复已删除的 CSV 轨迹播放器。

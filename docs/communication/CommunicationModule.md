@@ -1,15 +1,13 @@
 # DDS Communication Module
 
 
-* 更新时间：2026-08-25
+* 更新时间：2026-09-17
 
-* 模块负责人：田晶
-
-* 工作分支：`feature/communication`
+* 文档性质：当前设计说明（第 3～5 节保留早期 ZRDDS 环境验证记录）
 
 * 模块职责：DDS 公共通信底座、ZRDDS 验证与适配、Topic/IDL/QoS 契约维护
 
-* 当前状态：已完成 ZRDDS 2.5.0 官方 C++ Pub/Sub 验证、`UAV_STATE` IDL 设计与生成代码接入，下一阶段进入 `ZrddsCommunication`、QoS 配置与项目级通信 Demo 实现
+* 当前状态：`MockCommunication` 与 `ZrddsCommunication` 均已实现；八类 Topic、QoS 健康事件、通信诊断、仿真、可视化和实机桥接已接入。Windows 原生行为仍需在 ZRDDS 2.5.0 环境中复验。
 
 
 ## 1. 模块目标
@@ -40,56 +38,22 @@
 ## 2. 通信架构
 
 
-当前项目计划采用如下结构：
+当前项目采用如下结构：
 
 
-```text
-
-                  Detection
-
-                     │
-
-                  Avoidance
-
-                     │
-
-                  Simulation
-
-                     │
-
-                 Monitoring
-
-                     │
-
-                     ▼
-
-              ICommunication
-
-                /         \
-
-               /           \
-
-              ▼             ▼
-
- MockCommunication     ZrddsCommunication
-
-       │                      │
-
-       │                      ▼
-
-       │                 ZRDDS 2.5.0
-
-       │
-
-       └──── 无 SDK 基线
-
+```mermaid
+flowchart TD
+    A["应用 · 检测 · 避障 · 仿真 · 监控 · 可视化"] --> B["ICommunication"]
+    B --> C["MockCommunication"]
+    B --> D["ZrddsCommunication"]
+    D --> E["ZRDDS 2.5.0"]
 ```
 
 
 上层模块只通过 `ICommunication` 获取和发布数据，不直接创建 ZRDDS `DataReader`、`DataWriter`。
 
 
-项目整体通信闭环规划为：
+核心通信闭环为：
 
 
 ```text
@@ -167,11 +131,7 @@ feature/communication
 <ZRDDS_ROOT>
 ```
 
-本机验证示例：
-
-```text
-<ZRDDS_ROOT> = C:\Users\晶晶\ZRDDS\ZRDDS-2.5.0
-```
+实际路径通过环境变量 `ZRDDS_HOME` 提供，不在仓库文档或脚本中写死本机绝对路径。
 
 
 * IDL 代码生成工具：
@@ -430,13 +390,6 @@ The intermediate directory contains files shared from another project
 <TEST_WORKSPACE>\zrdds_shape_pubsub
 ```
 
-本机验证时使用的目录为：
-
-```text
-C:\Users\晶晶\Documents\zrdds_shape_pubsub
-```
-
-
 随后单独编译 `ShapeType_publication`。
 
 
@@ -688,7 +641,7 @@ take()
 ```
 
 
-后续 `ZrddsCommunication` 将在这一官方 API 基础上进行封装。
+正式 `ZrddsCommunication` 已在这一官方 API 基础上完成封装；本节保留最初验证过程用于环境复现。
 
 
 ## 6. 项目 Topic / IDL / QoS 设计
@@ -697,31 +650,26 @@ take()
 ### 6.1 当前统一 Topic
 
 
-项目当前规定的核心 Topic：
+项目当前实现八类 Topic：
+
+| Topic | 主要 Publisher | 主要 Subscriber | 职责 |
+| --- | --- | --- | --- |
+| `UAV_STATE` | 每个仿真或平台节点 | 检测、规划、监控、可视化 | ENU 状态共享 |
+| `COLLISION_ALERT` | 冲突检测节点 | 避障、监控、可视化 | 机对冲突与解除 |
+| `AVOIDANCE_COMMAND` | 避障控制器 | 仿真执行器、实机转发器 | 有效期受限速度指令 |
+| `SYSTEM_STATUS` | 监控/控制节点 | 健康策略、可视化 | 节点与实验状态 |
+| `MISSION_COMMAND` | 任务监督节点 | 任务状态机 | 任务生命周期 |
+| `FORMATION_COMMAND` | 编队监督节点 | 跟随机控制器 | 可续期编队槽位 |
+| `ENVIRONMENT_MAP` | 地图发布器 | 巡检节点、可视化 | 版本化沙盘地图 |
+| `OBJECT_DETECTION` | 视觉节点、YOLO 桥 | 感知融合、可视化 | 一帧目标检测结果 |
+
+Topic 字段和 Key 以 `dds/idl/` 为准，业务接口以 `ICommunication` 为准。
 
 
-| Topic               | 主要 Publisher     | 主要 Subscriber      | 当前职责    |
-
-| ------------------- | ---------------- | ------------------ | ------- |
-
-| `UAV_STATE`         | 成员 B / 每个仿真或平台节点 | 队长 / 成员 C / 成员 D   | 无人机状态共享 |
-
-| `COLLISION_ALERT`   | 队长 / 检测服务        | 成员 C / 成员 D        | 冲突告警    |
-
-| `AVOIDANCE_COMMAND` | 成员 C             | 成员 B / 成员 D        | 避障控制命令  |
-
-| `SYSTEM_STATUS`     | 成员 D             | 队长 / 成员 C / 成员 D   | 通信与实验状态 |
-
-| `MISSION_COMMAND`   | 队长               | 成员 B / 成员 C / 成员 D | 任务指令    |
+### 6.2 UAV_STATE 当前 QoS
 
 
-Topic 名称、字段、键字段和版本说明由成员 A 维护，业务语义由队长审核。
-
-
-### 6.2 UAV_STATE 初始 QoS 方向
-
-
-当前分工文档建议：
+当前 `ZrddsCommunication` 配置为：
 
 
 ```text
@@ -748,9 +696,13 @@ Deadline
 Lifespan
 
 
-Reliability：
+Reliability：BEST_EFFORT
 
-后续进行实测和对比
+Deadline：300 ms
+
+Lifespan：500 ms
+
+Liveliness：AUTOMATIC，Lease 1500 ms
 
 ```
 
@@ -758,7 +710,7 @@ Reliability：
 原因是 UAV 状态信息主要关心当前最新状态，而不是大量历史数据。收到的状态还需要结合 `timestamp_ms` 计算 StateAge，并拒绝超期或明显乱序状态。
 
 
-### 6.3 其他 Topic 的 QoS 方向
+### 6.3 其他 Topic 的 QoS 原则
 
 
 `COLLISION_ALERT`：
@@ -789,18 +741,14 @@ KEEP_LAST(1)
 ```
 
 
-项目后续需要继续验证：
+项目已通过独立 QoS 程序和正式通信层测试覆盖：
 
 
-* Reliability
-
-* History / KEEP_LAST
-
-* Deadline
-
-* Lifespan
-
-* Liveliness
+* Reliability 与不兼容匹配；
+* History / KEEP_LAST；
+* Deadline；
+* Lifespan；
+* Liveliness 丢失与恢复。
 
 
 而不是机械地将所有 Topic 全部配置成 `RELIABLE + KEEP_ALL`。
@@ -809,53 +757,8 @@ KEEP_LAST(1)
 ## 7. 与上层模块的接口边界
 
 
-成员 A 负责：
-
-
-```text
-
-DDS 底层对象
-
-Topic
-
-IDL
-
-QoS
-
-ZRDDS Adapter
-
-通信事件
-
-公共通信接口
-
-```
-
-
-其他模块负责自己的业务节点：
-
-
-```text
-
-成员 B：
-
-SimulationUavNode
-
-
-成员 C：
-
-AvoidanceService
-
-
-成员 D：
-
-Monitoring Node
-
-
-队长：
-
-Detection Service / 最终集成
-
-```
+通信层负责 DDS 底层对象、Topic/IDL/QoS、ZRDDS Adapter、通信事件和公共接口。
+仿真、检测、避障、监控、预测、编队与可视化模块只负责各自业务逻辑，通过公共接口交换数据。
 
 
 其他模块不得绕过公共通信接口，直接创建 ZRDDS `DataReader` / `DataWriter`。
@@ -866,66 +769,27 @@ ZRDDS SDK 头文件和类型只允许出现在通信实现层或 PImpl 中。
 
 ## 8. 当前项目状态
 
-
 ### 已完成
 
+- 八类 IDL、Key 与 ZRDDS 生成代码；
+- `ICommunication`、`MockCommunication`、`ZrddsCommunication`；
+- 状态、告警、指令、任务、系统状态、编队、地图和检测结果收发；
+- `UAV_STATE` 与 `SYSTEM_STATUS` 的 Deadline/Liveliness 回调及可消费健康快照；
+- 八类 Topic 的只读诊断快照、QoS 展示和样本统计；
+- Mock 单元测试、Windows ZRDDS 集成测试和 Domain 隔离测试；
+- 仿真、前端、沙盘巡检和实机 UDP/ROS 2 适配链路。
 
-* [x] Git SSH 环境配置
+### 验证边界
 
-* [x] 创建 `feature/communication`
+- `ENABLE_ZRDDS=OFF` 只验证中间件无关逻辑；
+- 原生 DDS 结论必须来自 Windows + ZRDDS 2.5.0 运行结果；
+- Deadline/Liveliness 是端点级信号，不能单独等同于某架无人机丢包；
+- DDS Lifespan 不能替代应用层来源时间戳和状态年龄检查；
+- 可视化诊断是只读旁路，不参与控制决策。
 
-* [x] 确认 ZRDDS 2.5.0 安装环境
+## 9. 维护规则
 
-* [x] 找到 `zrddsgen.exe`
-
-* [x] 完成 ShapeType IDL → C++ 代码生成
-
-* [x] 自动生成 VS2015 x64 Pub/Sub 工程
-
-* [x] Publisher 编译成功
-
-* [x] Subscriber 编译成功
-
-* [x] 解决 PDB 中间目录冲突
-
-* [x] 解决 ZRDDS DLL 运行时缺失问题
-
-* [x] Publisher / Subscriber 双进程实际通信成功
-
-
-### 已完成的项目通信接入
-
-* [x] 检查 `include/multi_uav/core/Types.hpp`
-
-* [x] 根据公共类型确定 `UAV_STATE` IDL 字段
-
-* [x] 建立 `dds/idl/UavState.idl`
-
-* [x] 使用 `zrddsgen.exe` 生成 `UavState` C++ DDS 类型代码
-
-
-### 当前进行中
-
-* [ ] 建立并完善项目 `dds/qos` 配置
-
-* [ ] 实现 `ZrddsCommunication.hpp/.cpp`
-
-* [ ] 实现两个不同 `uav_id` 的 `UAV_STATE` 双进程 Demo
-
-
-## 9. 后续计划
-
-
-按照项目规定的合并顺序，下一阶段工作为：
-
-1. 实现 `ZrddsCommunication`，同时保持 `MockCommunication` 可独立编译。
-2. 建立并完善项目 QoS 配置。
-3. 实现两个独立进程、不同 `uav_id` 的 `UAV_STATE` 通信 Demo。
-4. 验证 `KEEP_LAST`、Reliability、Deadline、Lifespan、Liveliness。
-5. 向成员 B/C/D 交接 Topic、IDL、QoS 和通信接口。
-6. 与检测、避障、仿真和监控模块进行集成。
-
-
-项目要求的推荐路线为：成员 A 先提交 Topic/IDL/QoS 草案和最小通信封装，再逐步与仿真、检测、避障和监控模块完成闭环集成。
-
-
+1. 新增或修改 Topic 时，同步更新 IDL、生成代码、Mock/ZRDDS 实现、诊断枚举和测试。
+2. 上层模块只通过公共接口通信，不直接依赖 ZRDDS SDK 类型。
+3. 不在文档中写死本机安装目录、测试总数或未执行的通过结论。
+4. QoS 行为变化需同时更新本页和 [`QosValidation.md`](QosValidation.md)，并保存实际运行证据。

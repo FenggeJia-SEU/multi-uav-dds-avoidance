@@ -61,7 +61,8 @@ profile 的 `minimum_ms..maximum_ms` 内。本实验配置
 | 3 | 从机 | 本链路不直接访问 | `192.168.1.144` | 0 | `/odom_global_003` / `/mission_003` | 已在 UAV3 环境确认 |
 
 每架树莓派预期容器名为 `fanciswarm`。UAV3 已确认 `/fcu_bridge_003`、
-`/dev/ttyAMA0`、460800 baud、channel 0、`set_goal=false`、`simple_target=true`。
+`/dev/ttyAMA0`、`BANDRATE=115200`、`set_goal=false`、`simple_target=true`；
+串口波特率必须读取现场节点参数复核，不能用厂商默认值替代。
 UAV1/2 的 ROS Topic 及桥接编号不得仅凭表格假定：脚本启动前要求 `ros2 topic type` 分别返回
 `nav_msgs/msg/Odometry` 和 `std_msgs/msg/Float32MultiArray`，不匹配就退出，绝不退回其他 Topic。
 
@@ -207,7 +208,7 @@ python tools\real_uav_deployment.py verify-evidence `
 全部满足时生成 `verification.json`，其 `passed` 和 `flight_claim_eligible` 均为 true。
 建议把本次 session 目录作为答辩附件或发布页资产，不把它伪装成仓库自带测试数据。
 
-## 当前仍需现场提供的信息
+## 现场确认项
 
 开始实飞前只需把以下实机信息确认给维护者并更新 profile：
 

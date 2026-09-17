@@ -1,16 +1,16 @@
-# Real UAV ZRDDS Command to UDP Protocol Core
+# 实机 DDS 指令到 UDP 协议核心
 
 ## Scope and safety boundary
 
-`RealUavUdpCommandEgress` is the second hardware-integration stage. It validates
+`RealUavUdpCommandEgress` validates
 an existing `AvoidanceCommand` and passes one versioned ASCII datagram to an
 injected transport-neutral sink.
 
-This change does **not** create a UDP socket, subscribe to ZRDDS, publish a ROS 2
-message, write a serial port, arm an aircraft or send any flight-control output.
-The existing `real_uav_udp_zrdds_bridge` remains strictly read-only. A later PR
-must provide the safety-gated socket executable after the Raspberry Pi receiver
-and vendor ROS 2 control interface have been confirmed with propellers removed.
+The core deliberately does **not** create a UDP socket, subscribe to ZRDDS,
+publish a ROS 2 message, write a serial port, arm an aircraft or send any
+flight-control output. Production composition is split across
+`RealUavCommandForwarder`, `real_uav_zrdds_udp_command_sender`, the Raspberry Pi
+socket receiver and the separately gated ROS 2 mission adapter.
 
 ## UDP protocol V1
 
@@ -46,7 +46,7 @@ Contract:
   a transient send failure can retry the same command.
 - Numeric formatting always uses the C locale and six decimal places.
 
-## Raspberry Pi receiver requirements for the later socket PR
+## Raspberry Pi receiver and adapter requirements
 
 The transport-neutral parser and fail-closed watchdog for these requirements
 are implemented by `RealUavUdpCommandIngress`; see

@@ -1,6 +1,6 @@
-# 编队 PR2：测量领机、避障优先与自动恢复
+# DDS 编队仿真：测量领机、避障优先与自动恢复
 
-本 PR 在原有 DDS 多进程编队演示上接入编队 PR1 的 `FormationController`，并新增
+本功能在 DDS 多进程编队演示上接入 `FormationController`，并新增
 `FormationAvoidanceCoordinator`。64001 沿既定实验航线作为领机；64002/64003 根据收到的
 领机实测 `UAV_STATE` 与编队偏移生成期望速度。期望速度必须先经过所选避障器，只有避障器
 输出可以成为最终 `AVOIDANCE_COMMAND`。本演示仍是软件仿真，不新增飞控或解锁入口。
@@ -27,7 +27,7 @@
 | `COLLISION_ALERT` / `SYSTEM_STATUS` | 沿用原检测告警和全机群新鲜度统计，DDS 通信页显示 Reader 实际 Topic/QoS 观测 |
 | 控制器 stdout → 网关侧带 | 仅传参考队位、阶段及误差指标；不传前端实际位置或替换 DDS Reader 数据 |
 
-`FORMATION_COMMAND` Topic、字段时效和原生收发由编队 PR1 提供并由其独立测试覆盖。本演示控制器在同一
+`FORMATION_COMMAND` Topic、字段时效和原生收发由编队模块提供并由其独立测试覆盖。本演示控制器在同一
 C++ 控制周期内构造等价的有效命令负载并调用同一个 `FormationController`，不额外创建多 Participant
 压力场景，也不把侧带当作控制通道。最终控制和状态反馈仍经 DDS 闭环。演示 Domain 为 84，原生测试
 Domain 为 85；保留仅本机可用的 HTTP start/stop 控制及固定白名单。旧节点 `--describe` 无
@@ -35,7 +35,7 @@ Domain 为 85；保留仅本机可用的 HTTP start/stop 控制及固定白名�
 
 ## 引导与降级规则
 
-- 固定配置 ID 为 `formation-fusion-v2:<scenario>:60000`，避免把旧虚拟参考实验与本轮测量领机实验错误比较；原 PR3 场景仍为 `pr3-v1`。
+- 固定配置 ID 为 `formation-fusion-v2:<scenario>:60000`，避免把旧虚拟参考实验与本轮测量领机实验错误比较；基础算法场景保留历史配置标识 `pr3-v1` 以兼容既有记录。
 - 高度 5 m；领机航线目标从 E=-14 m 向 E=14 m 以 0.8 m/s 推进。三角偏移为 `(0,0)、(-5,5)、(-5,-5)`；横队为 `(0,0)、(0,6)、(0,-6)`；纵队为 `(0,0)、(-6,0)、(-12,0)`，均按固定 ENU 的 E/N 表示。
 - 偏移采用 6 s smoothstep 插值，避免命令目标突变。跟随机控制律、状态投影、0.9/s 位置反馈和 3 m/s 限幅复用 `FormationController`；避障仍使用原规划器参数及 8 m/s 运动学限速，编队限幅不裁剪避障后的最终速度。
 - 穿越机由 E=-2、N=-20 飞向 N=20，高度 5 m，巡航 1.25 m/s；自身同样经过所选规划器。
@@ -87,4 +87,4 @@ Domain 为 85；保留仅本机可用的 HTTP start/stop 控制及固定白名�
 
 ## 实机待验收记录
 
-`HW-FORMATION-FUSION-01`：拿到硬件后，在任务状态机和飞控速度适配器的保护下验证领机失联 HOLD、避障优先、恢复阈值及 Domain 隔离。状态：待实机；本 PR 的原生 DDS 仿真不等同实机安全验收。
+`HW-FORMATION-FUSION-01`：拿到硬件后，在任务状态机和飞控速度适配器的保护下验证领机失联 HOLD、避障优先、恢复阈值及 Domain 隔离。状态：待实机；原生 DDS 仿真不等同实机安全验收。

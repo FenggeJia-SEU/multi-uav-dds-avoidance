@@ -1,6 +1,6 @@
 # Read-only 3D visualization dashboard
 
-PR5 adds a DDS formation view with scripted triangle/line/column transitions, crossing-traffic avoidance, slot errors and recovery metrics: [DdsFormationSimulation.md](DdsFormationSimulation.md).
+The DDS formation view provides scripted triangle/line/column transitions, crossing-traffic avoidance, slot errors and recovery metrics: [DdsFormationSimulation.md](DdsFormationSimulation.md).
 
 DDS Topic / QoS / event observability and the isolated-domain demonstration: [DdsObservability.md](DdsObservability.md).
 
@@ -13,7 +13,7 @@ age-dependent uncertainty bounds and subsequent-trajectory evidence. See
 measurement definitions and pending hardware checks. These observer forecasts
 do not publish commands or replace the existing DDS collision alerts.
 
-This dashboard includes optimization PR1 (explicit data sources and reliable history). It consumes the frozen `schema_version: "1.0"` contract
+This dashboard uses explicit data sources and bounded reliable history. It consumes the frozen `schema_version: "1.0"` contract
 from the visualization gateway and renders operational state in a browser. The
 dashboard has no DDS writer, command endpoint, or flight-control action.
 
@@ -96,7 +96,7 @@ Changing the selection or endpoint clears the prior history.
 - Pause keeps a fixed bounded history copy, while incoming data continues into a
   separate bounded live buffer. Return-to-latest displays that buffer.
 - Other sources hold 180 frames; the scene uses the latest 120 displayed frames.
-  PR3 algorithm experiments and the surveyed patrol retain and display up to
+  DDS algorithm experiments and the surveyed patrol retain and display up to
   900 frames.
   This is recent trajectory review, not full-flight recording.
 - Repeated gateway heartbeats update freshness without consuming history slots.
@@ -145,7 +145,7 @@ and [Windows state bridge](../real_uav/RealUavUdpStateBridge.md) for the source
 path. Use the actual aircraft's verified topic and axes.
 
 Do not run simulated and real publishers with overlapping identities in the
-same DDS domain: PR1's source label is not DDS domain isolation or per-UAV
+same DDS domain: the source label is not DDS domain isolation or per-UAV
 provenance verification. With no aircraft connected, the real view correctly
 stays empty.
 
@@ -159,10 +159,10 @@ stays empty.
 4. Pause, wait for incoming frames, and verify the selected timestamp stays fixed;
    return to latest to resume. Stop the gateway: preserve the last record.
 5. Native ZRDDS and actual ROS 2 telemetry acceptance must be completed on Windows
-   and the aircraft respectively. This PR's Linux tests do not substitute for them.
+   and the aircraft respectively. Linux tests do not substitute for them.
 
-PR3 的 C++ 原生 DDS 算法实验、无避障对照与完整轨迹回看见 [DdsAlgorithmSimulation.md](DdsAlgorithmSimulation.md)。
+C++ 原生 DDS 算法实验、无避障对照与完整轨迹回看见 [DdsAlgorithmSimulation.md](DdsAlgorithmSimulation.md)。
 
-PR6：[DDS 故障对照与离线记录](DefenseExperiments.md) · [答辩流程与实机待验收汇总](DefenseRunbook.md)。
+[DDS 故障对照与离线记录](DefenseExperiments.md) · [答辩流程与实机待验收汇总](DefenseRunbook.md)。
 
 成员成果吸收：[场景图层与参考平面投影](MemberFrontendAdoption.md)。

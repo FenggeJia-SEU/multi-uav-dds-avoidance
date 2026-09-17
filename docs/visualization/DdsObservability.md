@@ -1,4 +1,4 @@
-# DDS 通信观测（优化 PR2）
+# DDS 通信观测
 
 本页配合前端“DDS 通信观测”视图，解释实际 DDS 数据与无实机演示方法。
 源码入口：`CommunicationDiagnostics.hpp`、`ZrddsCommunication.cpp`、
@@ -61,7 +61,7 @@ dds
 | Domain | 本项目用途 |
 | --- | --- |
 | 80 | 现有业务默认域；原有无参 `ZrddsCommunication()` 继续使用 80 |
-| 81 | 本 PR 原生 DDS 通信样例，固定域，独立于默认业务域 |
+| 81 | 原生 DDS 通信观测样例，固定域，独立于默认业务域 |
 | 82 / 83 | 新增集成测试的同域通信 / 跨域隔离验证 |
 
 feed 和网关 `live` 支持 `--domain-id 0..230`，默认 80。浏览器的数据源选择不更改 DDS 域，需让 feed 与发布者处于相同域；`--source-kind` 仍是人工来源声明。
@@ -86,25 +86,23 @@ feed 和网关 `live` 支持 `--domain-id 0..230`，默认 80。浏览器的数�
 
 三个终端分别保留运行（下例使用现有 `out\build\x64-Debug-v140-ZRDDS\Debug`）：
 
-终端 B，前端：
+以下命令均从仓库根目录开始。终端 B，前端：
 
 ```powershell
-Set-Location D:\DDS_Project\multi-uav-dds-avoidance\visualization\dashboard
+Push-Location .\visualization\dashboard
 & .\node_modules\.bin\vite.cmd --host 127.0.0.1 --port 4173 --strictPort
 ```
 
 终端 C，DDS feed 网关，先启动：
 
 ```powershell
-Set-Location D:\DDS_Project\multi-uav-dds-avoidance
 python .\visualization\gateway.py live --source-kind simulation --domain-id 81 --feed-executable .\out\build\x64-Debug-v140-ZRDDS\Debug\visualization_dds_feed.exe
 ```
 
 终端 D，真实 DDS 通信样例：
 
 ```powershell
-Set-Location D:\DDS_Project\multi-uav-dds-avoidance\out\build\x64-Debug-v140-ZRDDS\Debug
-.\visualization_dds_demo.exe --duration-ms 60000
+& .\out\build\x64-Debug-v140-ZRDDS\Debug\visualization_dds_demo.exe --duration-ms 60000
 ```
 
 打开 `http://127.0.0.1:4173`，选择“DDS 仿真”及“DDS 通信观测”。约等待一次发现过程后：
@@ -124,8 +122,9 @@ Set-Location D:\DDS_Project\multi-uav-dds-avoidance\out\build\x64-Debug-v140-ZRD
 先结束之前的样例进程，在终端 D 使用返回的准确 PID：
 
 ```powershell
-Set-Location D:\DDS_Project\multi-uav-dds-avoidance\out\build\x64-Debug-v140-ZRDDS\Debug
-$ddsDemo = Start-Process -FilePath (Join-Path (Get-Location) 'visualization_dds_demo.exe') -ArgumentList '--duration-ms', '60000' -WorkingDirectory (Get-Location).Path -PassThru
+$exe = (Resolve-Path .\out\build\x64-Debug-v140-ZRDDS\Debug\visualization_dds_demo.exe).Path
+$workDir = Split-Path -Parent $exe
+$ddsDemo = Start-Process -FilePath $exe -ArgumentList '--duration-ms', '60000' -WorkingDirectory $workDir -PassThru
 $ddsDemo.Id
 ```
 
@@ -143,4 +142,4 @@ Stop-Process -Id $ddsDemo.Id -Force
 SDK 无关单元测试覆盖并发计数、非消费读取、保留上限、重置、时钟回退及序列化。
 Windows 原生集成测试现覆盖八类样本、目标过滤保持、原有消息与健康增量不被消费、实际本地 QoS、Domain 82 / 83 隔离及真实 Deadline 回调；已有 ZRDDS 集成测试继续负责进程失联场景回归。
 
-本次无实机时可完成上述软件验收。实机阶段另记录：Domain 80 真机状态经现有桥接到达、不同飞机身份与轨迹正确、停发 / 断链 / 恢复时的新鲜度和 DDS 事件正确、只读观测未影响原有控制链路。出现问题后另提 PR，不把尚未执行的步骤标成通过。
+无实机时可完成上述软件验收。实机阶段另记录：Domain 80 真机状态经现有桥接到达、不同飞机身份与轨迹正确、停发 / 断链 / 恢复时的新鲜度和 DDS 事件正确、只读观测未影响原有控制链路。出现问题后单独记录并修复，不把尚未执行的步骤标成通过。

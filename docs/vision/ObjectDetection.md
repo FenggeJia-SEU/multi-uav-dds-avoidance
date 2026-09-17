@@ -65,4 +65,4 @@ Topic 名称为 `OBJECT_DETECTION`，复合 Key 为：
     --interval-ms 100
 ```
 
-本 PR 的自动测试分别覆盖 `VisionNode` 校验与空帧、Mock 原子重组、原生 ZRDDS 字段往返、QoS、诊断和 Domain 隔离。
+自动测试分别覆盖 `VisionNode` 校验与空帧、Mock 原子重组、原生 ZRDDS 字段往返、QoS、诊断和 Domain 隔离。

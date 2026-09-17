@@ -2,8 +2,8 @@
 
 DDS Topic / QoS / event observability and the isolated-domain demonstration: [DdsObservability.md](DdsObservability.md).
 
-This gateway includes optimization PR1 source metadata. It freezes one browser-facing JSON contract and provides
-the data path required by the separate 3D dashboard PR. The gateway is a
+The gateway freezes one browser-facing JSON contract and provides
+the data path required by the 3D dashboard. It is a
 side-channel: it cannot publish `MISSION_COMMAND`, `AVOIDANCE_COMMAND`, or any
 flight-control output.
 
@@ -12,8 +12,8 @@ flight-control output.
 - `visualization_dds_feed` observes state, alert, command, status, formation,
   `ENVIRONMENT_MAP` and `OBJECT_DETECTION` diagnostics through the existing
   communication and monitoring interfaces. It writes one NDJSON snapshot per
-  interval. Detection boxes remain outside the browser snapshot until the
-  perception-fusion PR defines their map/aircraft association.
+  interval. Detection boxes enter the browser snapshot only after validated
+  perception fusion associates them with a map position and source aircraft.
 - `visualization/gateway.py` uses only the Python standard library. It serves
   HTTP and WebSocket clients and provides `live`, managed `algorithm`, and
   managed `patrol` sources. Synthetic and CSV trajectory sources are absent;
@@ -21,8 +21,8 @@ flight-control output.
 - `multi_uav_visualization` is a DDS-independent keyed snapshot store and JSON
   serializer. It is unit tested without ZRDDS.
 
-The HTTP server accepts only `127.0.0.1` or `localhost`. This PR intentionally
-does not provide a LAN listener option.
+The HTTP server accepts only `127.0.0.1` or `localhost`; it intentionally does
+not provide a LAN listener option.
 
 Real and DDS simulation views accept only provenance-matched gateway frames.
 Offline replay is performed in the browser from validated snapshots previously
@@ -151,8 +151,8 @@ All mutation endpoints remain disabled. Source selection only chooses which
 incoming data the browser displays; restarting the gateway with the desired
 source is an explicit terminal operation.
 
-PR3 新增显式 `algorithm` 模式管理本机软件仿真进程；仅该模式提供 `/api/v1/simulation`，`live` 保持只读。运行与证据边界见 [DdsAlgorithmSimulation.md](DdsAlgorithmSimulation.md)。
+`algorithm` 模式管理本机软件仿真进程；仅该模式提供 `/api/v1/simulation`，`live` 保持只读。运行与证据边界见 [DdsAlgorithmSimulation.md](DdsAlgorithmSimulation.md)。
 
-PR6：[DDS 故障对照与离线记录](DefenseExperiments.md) · [答辩流程与实机待验收汇总](DefenseRunbook.md)。
+[DDS 故障对照与离线记录](DefenseExperiments.md) · [答辩流程与实机待验收汇总](DefenseRunbook.md)。
 
 成员成果吸收：[场景图层与参考平面投影](MemberFrontendAdoption.md)。

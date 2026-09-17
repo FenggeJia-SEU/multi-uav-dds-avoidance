@@ -1,17 +1,16 @@
-# 编队 PR1：测量领机驱动的 Formation Controller
+# 测量领机驱动的 Formation Controller
 
-## 本 PR 的交付边界
+## 当前交付边界
 
-在本 PR 合并时，`FormationGuidance` / `formation-switch` / `formation-recovery` 演示使用虚拟参考点；后续 PR2 已升级该演示，见下文状态说明。
 新增模块位于 `multi_uav::formation`，使用指定领机发布的实际 `UAV_STATE` 计算跟随机目标。
 两套入口名称分开，原有仿真、避障参数、实机控制入口和任务生命周期保持原行为。
 
-本 PR 提供控制器、编队命令 Topic、Mock/ZRDDS 收发、独立三机闭环仿真、诊断兼容。
-后续编队 PR2 已新增 `FormationAvoidanceCoordinator`，并在 DDS 软件仿真中把
+当前实现提供控制器、编队命令 Topic、Mock/ZRDDS 收发、独立三机闭环仿真和诊断兼容。
+`FormationAvoidanceCoordinator` 在 DDS 软件仿真中把
 `preferred_velocity` 接到现有避障输入，由避障与安全策略决定最终执行速度；详见
 `docs/visualization/DdsFormationSimulation.md`。
 `FormationControlResult::tracking()` 为 false 时，调用方应采用 HOLD，不能继续使用旧期望速度。
-MISSION 的 PAUSE/ABORT/RETURN_HOME 等优先级应由 PR2 的应用编排统一处理。
+MISSION 的 PAUSE/ABORT/RETURN_HOME 等优先级由应用编排统一处理。
 
 ## 编队控制
 
@@ -27,8 +26,8 @@ MISSION 的 PAUSE/ABORT/RETURN_HOME 等优先级应由 PR2 的应用编排统一
 
 `formationOffset()` 支持 TRIANGLE、LINE、COLUMN，跟随机索引从 0 开始。
 偏移使用固定 ENU 米制坐标：东/北/上；不随领机航向旋转，不使用机体系偏移。
-领机自主移动，本 PR 不控制领机路线。偏移生成器保证静态槽位间距，不能保证切换过程无碰撞。
-平滑变队、加速度约束、全局可行性与避障优先级归 PR2。
+领机自主移动，纯控制器不控制领机路线。偏移生成器保证静态槽位间距，不能单独保证切换过程无碰撞。
+避障优先和恢复由 `FormationAvoidanceCoordinator` 提供；加速度约束与全局轨迹可行性仍不属于该比例控制器。
 
 `FormationFollower` 是独立端点上的最小编排：取编队命令、消费领机状态、调用控制器。
 它会取走该端点的 `takeReceivedStates()`；共享检测/监控链路应统一分发状态并直接调用纯控制器，
@@ -47,7 +46,7 @@ MISSION 的 PAUSE/ABORT/RETURN_HOME 等优先级应由 PR2 的应用编排统一
 | max_speed_mps | 正数速度上限，最大 100 m/s；仍受本地控制器更小上限约束 |
 
 业务结构 `core::FormationCommand` 使用 `offset` 三维对象，IDL 使用对应的三个 double 标量。
-新增的 ZRDDS 2.5 绑定沿用仓库现有标量类型支持模板，已包含在补丁中，无需本地先运行 IDL 生成器。
+ZRDDS 2.5 绑定沿用仓库现有标量类型支持模板并已提交，无需本地先运行 IDL 生成器。
 新增绑定仍必须由 VS2017/v140 的真实 SDK 编译和收发测试确认。
 
 发布 API：`publishFormationCommand(command)`。
@@ -68,7 +67,7 @@ MISSION 的 PAUSE/ABORT/RETURN_HOME 等优先级应由 PR2 的应用编排统一
 
 ## DDS QoS 与可观测性
 
-| 配置 | 本 PR 值 |
+| 配置 | 当前值 |
 | --- | --- |
 | Reliability | RELIABLE |
 | Durability | VOLATILE，后加入者等待新的续租消息 |
@@ -80,11 +79,11 @@ MISSION 的 PAUSE/ABORT/RETURN_HOME 等优先级应由 PR2 的应用编排统一
 建议每 500 ms 续租一次，业务有效期 1500 ms；演示及测试采用更短/不同周期验证边界。
 当前新增 Topic 只上报实际有效样本计数和本地 QoS，未新增 Deadline/Liveliness 业务回调。
 前端显示第六类 Topic；兼容旧五类 Topic 快照和录制。无编队发布端时样本数为 0 是正常现象。
-当前 UI 的编队场景已在后续 PR2 升级为测量领机 + 避障融合 v2；本节保留 PR1 的 Topic 边界说明。
+当前 UI 的编队场景使用测量领机 + 避障融合 v2；本节说明底层 Topic 边界。
 
 `ICommunication` 提供默认返回 false 的可选扩展，已有测试替身无需伪造编队能力。
 Mock/ZRDDS 实现完整收发。`FaultInjectingCommunication` 对新 Topic 透传，现有故障旋钮只影响其命名通道。
-本 PR 不将“新 Topic 支持故障注入”或“新增控制器已接入前端场景”作为完成项。
+现有故障旋钮不自动覆盖新增 Topic；其支持范围以具体故障场景和测试为准。
 
 ## 验收目标
 

@@ -1,4 +1,4 @@
-# PR7 Raspberry Pi ROS 2 state uplink
+# Raspberry Pi ROS 2 state uplink
 
 This read-only tool subscribes to `nav_msgs/msg/Odometry` and sends the existing
 ASCII `UAV_STATE_V1` protocol to one configured Windows IPv4 unicast endpoint.
@@ -25,11 +25,13 @@ python3 tools/ros2_udp_state_bridge.py \
   --velocity-axes +y,+x,+z
 ```
 
-For the verified UAV3 installation, `fcu_bridge_003` uses `/dev/ttyAMA0` at
-460800 baud. At this rate the bridge receives valid MAVLink heartbeat and
-battery telemetry and publishes `/odom_global_003` with `frame_id=map` at
-approximately 10 Hz after its telemetry handshake. The state ingress example
-port is 15003. Do not reuse the separate PR6 command-port example (16003).
+For the verified UAV3 installation, `fcu_bridge_003` uses `/dev/ttyAMA0`; the
+successful session used the vendor parameter `BANDRATE=115200`. The serial
+setting belongs to the vendor bridge, not this UDP uplink, so verify the live
+node parameter instead of assuming the vendor default. After its telemetry
+handshake, the bridge publishes `/odom_global_003` with `frame_id=map` at
+approximately 10 Hz. The state ingress port is 15003; do not reuse the command
+port 16003.
 
 `--source-ip` is required so the UDP socket binds the Raspberry Pi LAN address
 that the Windows ingress allow-list expects. Broadcast, multicast, unspecified

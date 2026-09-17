@@ -1,8 +1,8 @@
-# Windows real-UAV avoidance node (PR8)
+# Windows 实机避障节点
 
 ## Scope and safety boundary
 
-`real_uav_avoidance_node` implements the Windows-side PR8 chain:
+`real_uav_avoidance_node` implements the Windows-side detection and planning chain:
 
 ```text
 local and peer UAV_STATE
@@ -13,11 +13,11 @@ local and peer UAV_STATE
 
 The executable publishes DDS `AVOIDANCE_COMMAND` only. It contains no UDP
 socket, ROS 2 publisher, flight-controller API, arming logic or mode switch.
-Real UDP egress remains PR9, and Raspberry Pi flight-control adaptation remains
-PR10.
+UDP egress and Raspberry Pi flight-control adaptation are separate gated
+processes; see `RealUavZrddsUdpCommandSender.md` and `VendorMissionAdapter.md`.
 
 The later trajectory-prediction extension is deliberately opt-in. The default
-`--trajectory-prediction off` preserves this PR8 path exactly. With
+`--trajectory-prediction off` preserves the baseline path exactly. With
 `--trajectory-prediction on`, a bounded recent-motion model may propose an
 earlier horizontal preference, but the existing Delay-aware ORCA still solves
 the final command and all stale-state, communication-health, perception and
@@ -58,8 +58,8 @@ the target UAV state remains usable, the node publishes an explicit inactive
 zero-velocity command. It never refreshes the downstream watchdog with a
 pass-through flight velocity while planning without that peer.
 
-Distance values come from the reviewed PR7 `RealUavSafetyProfile`; see
-[`RealUavSafetyEnvelope.md`](RealUavSafetyEnvelope.md). The PR8 node applies
+Distance values come from the reviewed `RealUavSafetyProfile`; see
+[`RealUavSafetyEnvelope.md`](RealUavSafetyEnvelope.md). The node applies
 that profile through the shared configuration factories, then adds its runtime
 timing and speed limits. Existing experiment defaults are not changed.
 
@@ -77,12 +77,12 @@ Run from a VS2017 x64 Native Tools command prompt:
 
 ```powershell
 $env:ZRDDS_HOME = '<ZRDDS_INSTALL_ROOT>'
-cmake -S . -B ..\out\pr8z `
+cmake -S . -B .\out\build\windows-real `
   -G "Visual Studio 15 2017" -A x64 -T v140 `
   -DENABLE_ZRDDS=ON -DBUILD_TESTING=ON
-cmake --build ..\out\pr8z --config Debug --target real_uav_avoidance_node
-cmake --build ..\out\pr8z --config Debug --target real_uav_avoidance_node_tests
-cmake --build ..\out\pr8z --config Debug `
+cmake --build .\out\build\windows-real --config Debug --target real_uav_avoidance_node
+cmake --build .\out\build\windows-real --config Debug --target real_uav_avoidance_node_tests
+cmake --build .\out\build\windows-real --config Debug `
   --target real_uav_avoidance_node_zrdds_integration_tests
 ```
 
@@ -96,7 +96,7 @@ Start the state publishers before this node so the first planning cycle has both
 local and peer `UAV_STATE` samples:
 
 ```powershell
-& ..\out\pr8z\Debug\real_uav_avoidance_node.exe `
+& .\out\build\windows-real\Debug\real_uav_avoidance_node.exe `
   --uav-id 3 `
   --controller-id 9000 `
   --domain-id 80
@@ -129,15 +129,15 @@ The ZRDDS integration test uses production readers and writers for the complete
 state-to-command path:
 
 ```powershell
-Push-Location ..\out\pr8z
+Push-Location .\out\build\windows-real
 ctest -C Debug -R "real_uav_avoidance_node" --output-on-failure
 Pop-Location
 ```
 
-Run the full suite before submitting the PR:
+Run the full suite before merging or releasing:
 
 ```powershell
-Push-Location ..\out\pr8z
+Push-Location .\out\build\windows-real
 ctest -C Debug --output-on-failure
 Pop-Location
 ```

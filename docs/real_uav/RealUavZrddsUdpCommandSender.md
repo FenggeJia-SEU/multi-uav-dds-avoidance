@@ -2,7 +2,7 @@
 
 ## Scope and safety boundary
 
-`real_uav_zrdds_udp_command_sender` is the PR9 Windows command transport:
+`real_uav_zrdds_udp_command_sender` is the Windows command transport:
 
 ```text
 ZRDDS AVOIDANCE_COMMAND
@@ -17,8 +17,8 @@ address and port. Every datagram is sent through that connected socket; callers
 cannot provide a destination per command.
 
 This program opens a real UDP socket. It does not publish ROS 2 data, arm an
-aircraft, change a flight mode, or call a flight-control interface. Keep PR10
-and every other ROS 2 command-output adapter stopped during PR9 validation.
+aircraft, change a flight mode, or call a flight-control interface. Keep every
+ROS 2 command-output adapter stopped during sender-only validation.
 
 The existing `real_uav_zrdds_command_dry_run` remains the socket-free command
 observer. Use it first to inspect the command that will be sent.
@@ -55,13 +55,13 @@ AVOIDANCE_COMMAND_V1,uav_id,timestamp_ms,valid_until_ms,active,east_mps,north_mp
 Use a short out-of-tree path from a VS2017 x64 Native Tools prompt:
 
 ```powershell
-$env:ZRDDS_HOME = "D:\ZRDDS\ZRDDS-2.5.0"
+$env:ZRDDS_HOME = '<ZRDDS_INSTALL_ROOT>'
 
-cmake -S . -B ..\out\pr9z `
+cmake -S . -B .\out\build\windows-command `
   -G "Visual Studio 15 2017" -A x64 -T v140 `
   -DENABLE_ZRDDS=ON -DBUILD_TESTING=ON
 
-cmake --build ..\out\pr9z --config Debug `
+cmake --build .\out\build\windows-command --config Debug `
   --target real_uav_zrdds_udp_command_sender
 ```
 
@@ -70,16 +70,16 @@ CTest, because the runtime uses it to locate the licence file.
 
 ## Run
 
-Do not hardcode fleet addresses in this PR. Reconfirm the Raspberry Pi command
-endpoint and the Windows interface address used by PR6 before every session.
+Use the reviewed deployment profile or explicit per-session values. Reconfirm
+the Raspberry Pi command endpoint and Windows interface address before every session.
 
 ```powershell
-& ..\out\pr9z\Debug\real_uav_zrdds_udp_command_sender.exe `
+& .\out\build\windows-command\Debug\real_uav_zrdds_udp_command_sender.exe `
   --uav-id 3 `
   --domain-id 80 `
   --source-address <WINDOWS_IPV4> `
   --destination-address <RASPBERRY_PI_IPV4> `
-  --destination-port <PR6_COMMAND_PORT> `
+  --destination-port <COMMAND_PORT> `
   --max-horizontal-speed-mps 2.0 `
   --max-vertical-speed-mps 0.5
 ```
@@ -93,21 +93,21 @@ The startup output must contain both `REAL UDP OUTPUT ENABLED` and
 values. If startup rejects an endpoint, do not replace it with a wildcard,
 broadcast or multicast address.
 
-## PR6 dry-run validation
+## Raspberry Pi dry-run validation
 
-PR6 must already have passed its Raspberry Pi dry-run acceptance. Keep
+The Raspberry Pi receiver must already have passed its dry-run acceptance. Keep
 propellers removed and allow only one operator to control the test.
 
-1. Start the PR6 receiver with the exact Windows source IPv4 allow-list.
-2. Send and observe one direct zero-velocity V1 command, including the PR6
+1. Start the receiver with the exact Windows source IPv4 allow-list.
+2. Send and observe one direct zero-velocity V1 command, including the
    `accepted`, `watchdog=fresh`, and `watchdog=conservative_stop` evidence.
 3. Use the socket-free ZRDDS dry-run observer to confirm that the first command
-   from the PR8 path is an exact zero velocity command.
-4. Stop the observer, start this sender, then start the approved state and PR8
+   from the avoidance path is an exact zero velocity command.
+4. Stop the observer, start this sender, then start the approved state and avoidance
    processes. Confirm source IP, target port, timestamps, validity and ENU
    velocity fields on both Windows and Raspberry Pi logs.
 5. Only after zero velocity succeeds may a speed-limited small-velocity sample
-   be observed by the PR6 receiver. PR10 remains disabled throughout.
+   be observed by the dry-run receiver. The ROS 2 output adapter remains disabled throughout.
 
 Save evidence outside the repository. Do not commit build directories, logs,
 licence files, Visual Studio temporary files or local absolute paths.
