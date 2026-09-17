@@ -4,15 +4,15 @@
 
 本文档用于验证 Windows + ZRDDS 2.5.0 环境下的 DDS QoS 行为、异常通信事件和长时间稳定性。
 
-本阶段只使用独立实验程序：
+专项实验使用独立程序：
 
 ```text
 examples/zrdds_qos_probe.cpp
 ```
 
-本 PR 使用独立 `zrdds_qos_probe` 在 Windows + ZRDDS 2.5.0
-真实环境中验证 UAV_STATE 的 QoS 行为，并将本轮确定的 UAV_STATE
-QoS 参数接入正式 `ZrddsCommunication`。
+`zrdds_qos_probe` 在 Windows + ZRDDS 2.5.0 真实环境中验证
+`UAV_STATE` 的 QoS 行为；验证得到的参数已经接入正式
+`ZrddsCommunication`。本文后续长篇输出是当次实验记录，不是待执行计划。
 
 实验程序本身不修改公共通信接口、IDL、根 CMake 或主程序。
 
@@ -30,36 +30,27 @@ UAV_STATE_QOS_PROBE
 
 ### 正式通信层的异常事件感知边界
 
-本 PR 已将 UAV_STATE 的 Reliability、History、Deadline、Lifespan
+正式通信层已将 UAV_STATE 的 Reliability、History、Deadline、Lifespan
 和 Liveliness QoS 参数接入正式 `ZrddsCommunication`，并通过独立
 `zrdds_qos_probe` 在 Windows + ZRDDS 2.5.0 环境中验证对应 DDS
 QoS 行为和状态事件。
 
-当前正式 `ZrddsCommunication` 的 DataReader Listener 仅注册
-`DDS::DATA_AVAILABLE_STATUS`，用于接收 UAV_STATE 数据；
-DataWriter 当前未注册 Deadline、Liveliness、Incompatible QoS
-等状态 Listener。
+当前 `ZrddsCommunication` 的 `UAV_STATE` 和 `SYSTEM_STATUS`
+DataReader Listener 已注册 RequestedDeadlineMissed 与 LivelinessChanged
+回调。事件一方面进入可消费的 `ICommunicationHealthSource` 快照，供检测健康策略使用；
+另一方面进入非消费式通信诊断快照，供只读观测页面展示。停止/重启会清理旧增量，
+Liveliness 的零变化回调不会伪造丢失或恢复。
 
-因此，本阶段已经完成：
+需要区分以下边界：
 
-- UAV_STATE QoS 参数配置；
-- 独立 `zrdds_qos_probe` 下的 DDS QoS 行为实机验证；
-- Deadline、Liveliness、Reliability incompatible 等 DDS 状态事件验证。
-
-当前正式业务通信层尚未完成：
-
-- 将 Deadline miss 转换为业务层通信事件；
-- 将 Liveliness changed/lost 转换为业务层通信事件；
-- 将 Incompatible QoS 等状态转换为业务层通信事件；
-- 将上述状态统一接入 `CommunicationStatus` / `CommunicationEvent`。
-
-因此，本 PR 中的异常事件验证由独立 `zrdds_qos_probe` 完成；
-正式 `ZrddsCommunication` 当前负责应用 QoS 配置和 UAV_STATE
-数据收发，不声称业务层已经能够直接感知全部 QoS 异常事件。
+- `UAV_STATE`、`SYSTEM_STATUS`：正式业务层采集 Deadline/Liveliness；
+- 其他 Topic：展示本地 QoS 和样本统计，但不声称都采集状态回调；
+- Reliability incompatible 等专项行为：仍以 `zrdds_qos_probe` 的独立实测为证据；
+- Topic 级回调不是单机网络测量，必须结合每架 UAV 的状态年龄和业务时间戳判断。
 
 ### DDS Lifespan 与业务状态新鲜度的职责边界
 
-本 PR 中 UAV_STATE DataWriter 配置：
+当前 UAV_STATE DataWriter 配置：
 
 ```text
 DDS Lifespan = 500 ms
@@ -2040,13 +2031,13 @@ QoS：
 
 ## 11. 提交给负责人的结果
 
-完成实机测试后，建议给负责人提供四类信息：
+复现实验时应保存四类信息：
 
 1. **结论表**：每项 QoS 是否按预期工作；
 2. **参数建议依据**：例如 `UAV_STATE` 在 500 ms Deadline 以及正式 300 ms Deadline 参数下的实际表现；
 3. **异常现象**：ZRDDS 2.5.0 的事件触发时间、QoS 不兼容表现、进程强退后的恢复行为；
 4. **可复现证据**：命令、完整日志、Debug/Release、机器与网络环境。
 
-本 PR 已根据上述实测结果将确定的 UAV_STATE QoS 参数接入正式
+当前实现已根据上述实测结果将确定的 UAV_STATE QoS 参数接入正式
 `ZrddsCommunication`。独立 `zrdds_qos_probe` 仅作为 QoS 行为和
 DDS 状态事件的验证工具，不作为正式业务通信实现。

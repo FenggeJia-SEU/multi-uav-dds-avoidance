@@ -1,6 +1,6 @@
-# PR3：C++ 算法经 DDS 接入前端
+# C++ 算法经 DDS 接入前端
 
-PR5 新增的两种编队场景、自动队形切换及归队指标见 [DDS 编队仿真](DdsFormationSimulation.md)，沿用本文的原生进程与 Topic 链路。
+两种编队场景、自动队形切换及归队指标见 [DDS 编队仿真](DdsFormationSimulation.md)，沿用本文的原生进程与 Topic 链路。
 
 本轮把已有 C++ 规划器和运动学节点组成可交互实验。浏览器选择场景和算法，网关启动原生 ZRDDS 进程；轨迹、速度、指令、告警和 Topic/QoS 观测均来自 `visualization_dds_feed` 的 DDS Reader。本地合成 DEMO 已删除；`algorithm_simulation_benchmark` 使用 Mock，只用于可移植算法回归，不能作为真实 DDS 证据。
 
@@ -15,11 +15,11 @@ PR5 新增的两种编队场景、自动队形切换及归队指标见 [DDS 编�
 | COLLISION_ALERT | 每架 UAV 用本机观测和 DDS 邻机状态检测并发布；self_id 必须等于本机 Participant ID |
 | MISSION_COMMAND | 控制器发布 START / PAUSE；任务状态机控制仿真积分，停止后仍短暂发布状态心跳 |
 | SYSTEM_STATUS | 控制器发布必需 UAV 状态新鲜度及最大控制周期耗时；communication_healthy 表示本控制器本周期取得完整新鲜机群，不等同于完整 DDS QoS 健康判定 |
-| Reader 64010 | 独立进程订阅上述五类 Topic；沿用 PR2 的 Deadline / Liveliness / Topic 诊断面板 |
+| Reader 64010 | 独立进程订阅上述五类 Topic；复用 Deadline / Liveliness / Topic 诊断面板 |
 
 控制器 stdout 只输出实验配置、目标和采样指标，网关为其附加运行 ID，作为独立元数据通道。这个通道不承载前端位置、速度、DDS 告警或指令。UI 分别标明控制器统计与 Reader 实测观测，不能将 HTTP/WebSocket 连通解释为 DDS 健康。
 
-每个新实验结束旧进程、重建 DDS 参与者及前端会话；旧会话的迟到输出会丢弃。结束后保留本轮最多 900 帧轨迹供时间轴回看；结果表保留本次网关运行最近 20 轮，重启网关不保留该表。回放导出留给 PR6。
+每个新实验结束旧进程、重建 DDS 参与者及前端会话；旧会话的迟到输出会丢弃。结束后保留本轮最多 900 帧轨迹供时间轴回看；结果表保留本次网关运行最近 20 轮，重启网关不保留该表。需要跨会话保存时导出受校验 JSON/CSV 记录。
 
 ## 固定对照配置
 
@@ -53,15 +53,15 @@ PR5 新增的两种编队场景、自动队形切换及归队指标见 [DDS 编�
 
 构建需原项目的 Windows x64 + VS2017/v140 + ZRDDS SDK。CMake 已为原生目标复制 DLL 和 licence；每个仿真进程使用独立临时工作目录隔离 SDK 日志。演示仅使用 Domain 84，原生测试使用 85，启动器拒绝实机常用 Domain 80。HTTP 请求不能修改 Domain 或可执行文件路径。**同一网络 Domain 84 只运行一套本实验；不要把任何实机节点配置为 84/85。**
 
-使用补丁包 `PR3.ps1` 的 `Focused` 和 `All` 构建验收后，两个 PowerShell 窗口分别运行 `Gateway`、`Dashboard`。默认网关 `127.0.0.1:8765`，浏览器 `http://127.0.0.1:4173`，选择“DDS 仿真”，连接 `ws://127.0.0.1:8765/ws`。
+按根目录 `README.md` 完成 Windows ZRDDS 构建、CTest、前端测试和生产构建后，在两个 PowerShell 窗口分别运行 Gateway 与 Dashboard。默认网关为 `127.0.0.1:8765`，浏览器为 `http://127.0.0.1:4173`；页面选择“DDS 仿真”，连接 `ws://127.0.0.1:8765/ws`。
 
 网关原始命令（将 EXE 换为实际 Debug 输出绝对路径）：
 
 ```powershell
-python visualization/gateway.py --host 127.0.0.1 --port 8765 algorithm --node-executable "<algorithm_simulation_node.exe>" --feed-executable "<visualization_dds_feed.exe>" --log-dir "D:\DDS_Project\pr3-evidence\runs"
+python visualization/gateway.py --host 127.0.0.1 --port 8765 algorithm --node-executable ".\out\build\x64-Debug-v140-ZRDDS\Debug\algorithm_simulation_node.exe" --feed-executable ".\out\build\x64-Debug-v140-ZRDDS\Debug\visualization_dds_feed.exe" --log-dir ".\out\evidence\algorithm-runs"
 ```
 
-`live` 网关仍不允许 POST 控制，CSV 轨迹网关已删除。实机来源保持 PR1 只读遥测路径，不启用仿真控制。网关只绑定本机，算法控制 API 仅接受固定场景/算法和 start/stop，单次请求限 4096 字节。结束仅终止本次启动的子进程，不按进程名批量终止任何程序。运行日志保留在指定目录，临时 licence 不复制进证据目录。
+`live` 网关仍不允许 POST 控制，CSV 轨迹网关已删除。实机来源保持只读遥测路径，不启用仿真控制。网关只绑定本机，算法控制 API 仅接受固定场景/算法和 start/stop，单次请求限 4096 字节。结束仅终止本次启动的子进程，不按进程名批量终止任何程序。运行日志保留在指定目录，临时 licence 不复制进证据目录。
 
 ## 验证与答辩步骤
 
@@ -81,7 +81,7 @@ python visualization/gateway.py --host 127.0.0.1 --port 8765 algorithm --node-ex
 
 | 编号 | 状态 | 后续条件与验收 |
 | --- | --- | --- |
-| HW-PR3-01 | 待实机 | 启动原实机遥测链路，确认 REAL 来源、ENU 轨迹、断连/过期提示仍符合 PR1；实机运行保持原 Domain，验证演示 Domain 84/85 不影响实机 |
-| HW-PR3-02 | 待实机 | 在已有授权场地按原实机方案确认路线工作与指令超时停稳；本 PR 没有替代尚未合并的实机路线 PR，也未验证其效果 |
+| HW-PR3-01 | 待实机 | 启动实机遥测链路，确认 REAL 来源、ENU 轨迹、断连/过期提示符合只读遥测契约；实机运行保持原 Domain，验证演示 Domain 84/85 不影响实机 |
+| HW-PR3-02 | 待实机 | 在已有授权场地按受版本控制的部署 profile 确认任务工作与指令超时停稳；保存状态、指令和实际运动证据 |
 
-这些物理项不阻塞纯软件 PR3 的合并；Windows 原生 DDS 和页面人工验收必须记录结果。若后续物理验收失败，保留日志、提交号、配置和复现步骤，另提修复 PR。
+这些物理项不影响软件能力的独立验收；Windows 原生 DDS 和页面人工验收必须记录结果。若后续物理验收失败，保留日志、提交号、配置和复现步骤，单独修复。

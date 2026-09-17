@@ -1,4 +1,4 @@
-# Real-UAV safety envelope (PR7)
+# Real-UAV safety envelope
 
 ## Purpose
 
@@ -33,7 +33,7 @@ NaN and infinite values are rejected.
 Real-aircraft composition must construct configurations with
 `makeRealUavDetectionConfig`, `makeRealUavOrcaConfig`,
 `makeRealUavDelayAwareOrcaConfig`, or
-`makeRealUavVelocityObstacleConfig`. The Windows PR8 node follows this rule and
+`makeRealUavVelocityObstacleConfig`. The Windows real-UAV node follows this rule and
 then applies its independently validated timing and speed limits.
 
 Default-constructed algorithm configurations remain baseline experiment

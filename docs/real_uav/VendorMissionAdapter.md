@@ -1,10 +1,10 @@
-# PR10 transport-neutral vendor mission adapter
+# Transport-neutral vendor mission adapter
 
 ## Current safety boundary
 
-The transport-neutral PR10 core contains no ROS 2 dependency. The optional
+The transport-neutral core contains no ROS 2 dependency. The optional
 `real_uav_ros2_command_adapter` composition and ROS 2 sink exist behind
-`ENABLE_ROS2_VENDOR_MISSION_SINK=OFF`. They bind the PR6 socket receiver and
+`ENABLE_ROS2_VENDOR_MISSION_SINK=OFF`. They bind the validated socket receiver and
 watchdog to Odometry, the confirmed ENU-to-vendor transform, and one configured
 mission Topic. Real output is disabled unless `--enable-real-output` is passed;
 even then, nonzero velocity remains blocked unless the separate
@@ -19,9 +19,9 @@ mission publisher.
 No component calls `mav_send_target()`, arms, takes off, lands, changes mode,
 or sends direct MAVLink.
 
-The adapter reuses PR6 through a `RealUavVelocityResolver` callback. The
+The adapter reuses the receiver core through a `RealUavVelocityResolver` callback. The
 Raspberry Pi composition binds that callback directly to
-`RealUavUdpCommandSocketReceiver::resolveVelocity()`. Neither PR6 protocol
+`RealUavUdpCommandSocketReceiver::resolveVelocity()`. Neither protocol
 parsing nor its validation/watchdog logic is duplicated or modified.
 
 ## Confirmed vendor message shape
@@ -34,7 +34,7 @@ parsing nor its validation/watchdog logic is duplicated or modified.
 ```
 
 The transport-neutral `IVendorMissionVelocityMapper` owns conversion from the
-PR6 ENU velocity decision plus `CurrentVehicleState` and a held
+validated ENU velocity decision plus `CurrentVehicleState` and a held
 `PositionYawReference` to those fields. `IVendorMissionCommandSink` owns the
 eventual transport. Topic name and publish rate are runtime configuration; the
 core exposes the corresponding period but does not implement scheduling.
@@ -51,7 +51,7 @@ position/yaw with zero velocity so a prior nonzero target is not left latched.
 
 `IVendorMissionFrameTransform` is a separate gate. Odometry and its held
 position/yaw reference already use the vendor NEU frame and are preserved.
-The production `EnuToVendorNeuFrameTransform` swaps only the incoming PR6
+The production `EnuToVendorNeuFrameTransform` swaps only the incoming
 velocity from ENU `(E,N,U)` to vendor `(N,E,U)` without sign inversion.
 `UnresolvedVendorMissionFrameTransform` remains an explicit fail-closed choice, and
 `IdentityTestVendorMissionFrameTransform` is test-only.
@@ -87,12 +87,12 @@ mixed-control flight behaviour is safe.
 - IP: `192.168.1.144`
 - container: `fanciswarm`
 - bridge node: `/fcu_bridge_003`
-- serial: `/dev/ttyAMA0`, 460800 baud, channel 0
+- serial: `/dev/ttyAMA0`; the last successful bridge configuration used `BANDRATE=115200` (verify the live node parameter before every session)
 - `set_goal=false`, `simple_target=true`
 - Odometry: `/odom_global_003`, `nav_msgs/msg/Odometry`, `frame_id=map`
 - mission: `/mission_003`, `std_msgs/msg/Float32MultiArray`
 
-Current vendor mission axes are X=North, Y=East, Z=Up. PR6/PR10 input is ENU:
+Current vendor mission axes are X=North, Y=East, Z=Up. Adapter input is ENU:
 X=East, Y=North, Z=Up. Therefore the confirmed production mapping is
 `(E,N,U) -> (N,E,U)` with no sign inversion. The `path_target` visualization
 code's `y = -target_pos_y` is not part of the FCU control transform.
@@ -126,22 +126,22 @@ Only a sourced ROS 2/ament environment can enable the transport target. Source
 `ament_cmake`, `rclcpp`, `std_msgs` and `nav_msgs`. The integration test creates
 an Odometry publisher on `/pr10_test/odom` and observes the converted mission
 message on `/pr10_test/mission`. It checks the complete transport chain,
-fresh/stale/invalid timestamp handling, and ConservativeStop after the PR6
+fresh/stale/invalid timestamp handling, and ConservativeStop after the UDP
 watchdog expires. No automated test uses the real `/mission_003` Topic.
 
 For a clean Raspberry Pi Humble shell, the equivalent commands are:
 
 ```bash
 source /opt/ros/humble/setup.bash
-cd /home/pi/multi-uav-dds-avoidance-pr10
-cmake -S . -B out/build/pi-pr10 \
+cd <REPOSITORY_ROOT>
+cmake -S . -B out/build/pi-real \
   -DENABLE_ZRDDS=OFF -DENABLE_ROS2_VENDOR_MISSION_SINK=ON \
   -DBUILD_TESTING=ON
-cmake --build out/build/pi-pr10 --target \
+cmake --build out/build/pi-real --target \
   real_uav_ros2_command_adapter \
   ros2_vendor_mission_command_sink_tests \
   ros2_vendor_mission_adapter_integration_tests
-ctest --test-dir out/build/pi-pr10 \
+ctest --test-dir out/build/pi-real \
   -R '^(ros2_vendor_mission_.*|real_uav_ros2_command_adapter_.*)$' \
   --output-on-failure
 ```
@@ -149,7 +149,7 @@ ctest --test-dir out/build/pi-pr10 \
 First run with output disabled:
 
 ```bash
-./out/build/pi-pr10/real_uav_ros2_command_adapter \
+./out/build/pi-real/real_uav_ros2_command_adapter \
   --uav-id 3 --listen-address 0.0.0.0 --listen-port 16003 \
   --source-address <WINDOWS_IPV4> \
   --max-horizontal-speed-mps 2.0 --max-vertical-speed-mps 1.0 \

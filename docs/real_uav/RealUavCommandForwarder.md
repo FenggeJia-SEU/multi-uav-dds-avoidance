@@ -13,8 +13,8 @@ ICommunication::takeLatestAvoidanceCommand()
 ```
 
 The source may be `MockCommunication` in tests or `ZrddsCommunication` in the
-later Windows executable. The sink remains injected. This PR supplies no UDP
-socket and therefore creates no network or flight-control output. The source
+Windows executable. The sink remains injected. This reusable core supplies no
+UDP socket and therefore creates no network or flight-control output. The source
 and sink are non-owning dependencies and must outlive the forwarder; `step()`
 and `reset()` are called from one composition-loop thread.
 
@@ -44,9 +44,10 @@ project's `ICommunication` abstraction. It does not open a socket, publish a
 ROS 2 message, write a serial port, arm an aircraft, change flight mode or send
 flight-control output.
 
-A later Windows adapter may inject a real unicast UDP sink only after the
-Raspberry Pi socket receiver, source-address validation and vendor ROS 2
-control interface have been verified with propellers removed.
+The Windows `real_uav_zrdds_udp_command_sender` injects the fixed-unicast sink.
+It may be used only after the Raspberry Pi socket receiver, source-address
+validation and vendor ROS 2 control interface have been verified with
+propellers removed.
 
 Before that adapter is enabled, the production ZRDDS path can be observed with
 the console-only
